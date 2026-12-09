@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.43.0 — Layered backgrounds and richer surfaces (2026-12-09)
+
+- Replace the flat workspace background with a blue-grey canvas, restrained teal/indigo washes and a fine grid drawn entirely in CSS.
+- Give every page a navy-to-emerald header with decorative rings, a mint primary action and high-contrast secondary actions.
+- Add coordinated mint, blue, amber and lavender statistics, tinted metric cards and deeper task-board surfaces.
+- Extend the visual treatment to sign-in, shared panels, tables and workbook dialogs while preserving all workflows and API contracts.
+- Adjust foreground colours for the new backgrounds, preserve keyboard focus and reduced motion, and add forced-colour/print refinements.
+- No new dependencies, remote assets, database migrations or application logic. See `DESIGN_REFRESH.md` for verification and handoff.
+
 ## v0.42.0 — Visual refresh and responsive navigation (2026-12-09)
 
 - Apply a shared navy, teal and neutral visual system to the existing workspace, forms, tables, task board, reports and workbook dialogs.
