@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "start:dev": "nest start --watch",
-    "build": "nest build",
+    "build": "prisma generate && nest build",
     "start": "node dist/main",
     "test": "jest --runInBand",
     "test:watch": "jest --watch",
@@ -48,7 +48,7 @@
     "typescript": "^5.7.2"
   },
   "engines": {
-    "node": ">=20"
+    "node": "24.x"
   },
   "allowScripts": {
     "@nestjs/core@10.4.22": true,
