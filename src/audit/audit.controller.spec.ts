@@ -32,4 +32,12 @@ describe('AuditController private action-item history', () => {
       ]) }),
     ]));
   });
+
+  it('redacts legacy initiative task counts in both audit feeds', async () => {
+    prisma.auditLog.findMany.mockResolvedValue([{ entityType: 'Initiative', before: { name: 'Before', _count: { actionItems: 4 } }, after: { name: 'After', _count: { actionItems: 5 } } }]);
+    for (const rows of [await controller.list(req, {}), await controller.history(req, 'Initiative', 'initiative-1')]) {
+      expect(rows[0].before).toEqual({ name: 'Before' });
+      expect(rows[0].after).toEqual({ name: 'After' });
+    }
+  });
 });

@@ -1,5 +1,13 @@
 # Product OS 2.0 — next development priorities
 
+## Current checkpoint — v0.41.0 (9 December 2026)
+
+The combined requirements/action-points workbook workflow, linked requirement details, privacy corrections and local regression checks are implemented. See [WORKBOOK_RELEASE.md](WORKBOOK_RELEASE.md) for the precise files, behavior, test evidence and limitations.
+
+Next: review the remaining upstream dependency findings, then apply the additive migration and validate this version in the real staging/deployment environment. Production access was not supplied here. The wider authentication/session lifecycle, Microsoft Graph ingestion and operational work below must still be evaluated separately; this checkpoint does not declare the entire application production-ready.
+
+## Historical planning notes
+
 ## Completed in Increment 7
 - Legacy localStorage export preview and transactional import, including project/product and requirement/release/metric/action-point relationships.
 - Import fingerprinting, duplicate prevention, warnings, audit history and original payload retention.

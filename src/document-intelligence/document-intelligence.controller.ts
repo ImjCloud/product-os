@@ -1,4 +1,4 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, NotFoundException, Param, Patch, Post, Req, StreamableFile, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, NotFoundException, Param, Patch, Post, Req, StreamableFile, UploadedFile, UseFilters, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
@@ -6,6 +6,7 @@ import { OrganisationGuard, AuthenticatedRequest } from '../auth/organisation.gu
 import { assertCanWrite } from '../auth/roles';
 import { PrismaService } from '../database/prisma.service';
 import { extractDocument } from './document-extractor';
+import { UploadExceptionFilter } from '../shared/upload-exception.filter';
 
 const MAX_FILE = 15 * 1024 * 1024;
 type CandidateType = 'REQUIREMENT'|'ACTION_ITEM'|'FEEDBACK'|'DECISION'|'RISK'|'DEPENDENCY'|'QUESTION';
@@ -61,6 +62,7 @@ function extractPriority(line: string): string {
 }
 @Controller('document-intelligence')
 @UseGuards(OrganisationGuard)
+@UseFilters(UploadExceptionFilter)
 export class DocumentIntelligenceController {
   constructor(private readonly prisma: PrismaService) {}
 

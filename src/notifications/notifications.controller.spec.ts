@@ -9,7 +9,7 @@ describe('NotificationsController private action-item notifications', () => {
   beforeEach(() => {
     prisma = {
       actionItem: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue(null) },
-      notification: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue(null), update: jest.fn() },
+      notification: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue(null), update: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     };
     controller = new NotificationsController(prisma);
   });
@@ -33,5 +33,14 @@ describe('NotificationsController private action-item notifications', () => {
       where: expect.objectContaining({ id: 'private-task', organisationId: 'org-a', OR: expect.arrayContaining([{ visibility: 'SHARED' }, { createdById: 'user-b' }]) }),
     }));
     expect(prisma.notification.update).not.toHaveBeenCalled();
+  });
+
+  it('does not disclose hidden notification counts through mark-all-read', async () => {
+    expect(await controller.readAll(req)).toEqual({ updated: 0 });
+    expect(prisma.notification.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ organisationId: 'org-a', userId: 'user-b', readAt: null, OR: expect.arrayContaining([
+        { entityType: 'ActionItem', entityId: { in: [] } },
+      ]) }),
+    }));
   });
 });

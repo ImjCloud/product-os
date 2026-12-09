@@ -1,3 +1,4 @@
+import { visibleActionItemFilter } from '../action-items/action-item-access';
 import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
@@ -24,7 +25,7 @@ export class AnalysisRegistersController {
   const initiativeIds=[...new Set(requests.map(r=>r.initiativeId).filter((v):v is string=>!!v))];
   const models=['requirement','actionItem','decision','risk','dependency','stakeholder','issue','processAnalysis','testCase','benefitMeasure'] as const;
   const counts=await Promise.all(models.map(async model=>{
-   const rows=initiativeIds.length?await (this.prisma as any)[model].groupBy({by:['initiativeId'],where:{organisationId:org,productId,initiativeId:{in:initiativeIds}},_count:{_all:true}}):[];
+   const rows=initiativeIds.length?await (this.prisma as any)[model].groupBy({by:['initiativeId'],where:{organisationId:org,productId,initiativeId:{in:initiativeIds},...(model==='actionItem'?visibleActionItemFilter(req.organisationMembership!.userId):{})},_count:{_all:true}}):[];
    return [model,Object.fromEntries(rows.map((r:any)=>[r.initiativeId,r._count._all]))] as const;
   }));
   const countMap=Object.fromEntries(counts);
@@ -39,7 +40,7 @@ export class AnalysisRegistersController {
   const org=req.organisationMembership!.organisationId; await this.assertProduct(productId,org);
   const [initiatives,actions,risks,issues,dependencies,decisions,changes,releases,deployments,tests,benefits,stakeholders,engagements]=await Promise.all([
    this.prisma.initiative.findMany({where:{organisationId:org,productId},select:{id:true,name:true,status:true,stageKey:true,ownerLabel:true,targetDate:true}}),
-   this.prisma.actionItem.findMany({where:{organisationId:org,productId},select:{id:true,title:true,status:true,priority:true,dueAt:true,initiativeId:true}}),
+   this.prisma.actionItem.findMany({where:{organisationId:org,productId,...visibleActionItemFilter(req.organisationMembership!.userId)},select:{id:true,title:true,status:true,priority:true,dueAt:true,initiativeId:true}}),
    this.prisma.risk.findMany({where:{organisationId:org,productId},select:{id:true,title:true,status:true,probability:true,impact:true,reviewDate:true,initiativeId:true}}),
    this.prisma.issue.findMany({where:{organisationId:org,productId},select:{id:true,title:true,status:true,severity:true,dueAt:true,initiativeId:true}}),
    this.prisma.dependency.findMany({where:{organisationId:org,productId},select:{id:true,title:true,status:true,neededBy:true,initiativeId:true}}),

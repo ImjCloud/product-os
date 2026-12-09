@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.43.0 — Layered backgrounds and richer surfaces (2026-12-09)
+
+- Replace the flat workspace background with a blue-grey canvas, restrained teal/indigo washes and a fine grid drawn entirely in CSS.
+- Give every page a navy-to-emerald header with decorative rings, a mint primary action and high-contrast secondary actions.
+- Add coordinated mint, blue, amber and lavender statistics, tinted metric cards and deeper task-board surfaces.
+- Extend the visual treatment to sign-in, shared panels, tables and workbook dialogs while preserving all workflows and API contracts.
+- Adjust foreground colours for the new backgrounds, preserve keyboard focus and reduced motion, and add forced-colour/print refinements.
+- No new dependencies, remote assets, database migrations or application logic. See `DESIGN_REFRESH.md` for verification and handoff.
+
+## v0.42.0 — Visual refresh and responsive navigation (2026-12-09)
+
+- Apply a shared navy, teal and neutral visual system to the existing workspace, forms, tables, task board, reports and workbook dialogs.
+- Replace remote font loading and text-glyph navigation icons with system typography and a small local SVG icon set.
+- Improve readable status labels while preserving their API values; use Tasks consistently in the main navigation and workspace headings.
+- Add a mobile navigation drawer with keyboard focus management, backdrop/Escape closing and focus restoration.
+- Improve contrast, contained table scrolling, responsive card grids and requirement discussion spacing. Preserve existing data models, API boundaries and workflows.
+- Extend the existing browser regression for mobile navigation and sign-out. See `DESIGN_REFRESH.md` for verification and handoff details.
+
+## v0.41.0 — Combined requirements and action-point workbooks (2026-12-09)
+
+- Download, fill, preview and transactionally import one workbook containing requirements, linked tasks, owners, dates, comments and feedback.
+- Export current records for version-checked updates; preserve append-only discussions and idempotent retries.
+- Add requirement details with linked tasks/progress/comments and manual requirement/task linking.
+- Preserve grouped navigation and validate Overview links; render static statistics as ordinary cards.
+- Correct private-task exposure across summaries, traceability, notifications and saved digest history.
+- Harden upload parsing/decompression and collection bounds; update compatible upload dependencies.
+- Add PostgreSQL/API/browser regression checks and an additive database migration. See `WORKBOOK_RELEASE.md` for actual checks, residual dependency advisories and deployment handoff.
+
 ## Increment 6 — Product OS Web workspace
 
 - Added a Next.js 15 / React 19 frontend application in `apps/web`.
