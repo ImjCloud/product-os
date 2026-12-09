@@ -166,7 +166,7 @@ export class RequirementsController {
       where: { id: requirementId, organisationId }, include: { release: { select: { id: true, version: true, status: true } } },
     });
     if (!requirement) throw new NotFoundException('Requirement not found.');
-    const [actionItems, comments] = await Promise.all([
+    const [actionItems, comments, sourceFeedback, sourceFeedbackTotal] = await Promise.all([
       this.prisma.actionItem.findMany({
         where: { organisationId, requirementId, ...visibleActionItemFilter(userId) },
         include: { assignee: { select: { id: true, name: true, email: true } } },
@@ -177,8 +177,14 @@ export class RequirementsController {
         include: { author: { select: { id: true, name: true, email: true } } },
         orderBy: { createdAt: 'asc' },
       }),
+      this.prisma.feedback.findMany({
+        where: { organisationId, productId: requirement.productId, requirementId },
+        select: { id: true, text: true, source: true, status: true, severity: true, occurredAt: true },
+        orderBy: [{ occurredAt: 'desc' }, { id: 'asc' }], take: 50,
+      }),
+      this.prisma.feedback.count({ where: { organisationId, productId: requirement.productId, requirementId } }),
     ]);
-    return { requirement: withRiceScore(requirement), actionItems, comments };
+    return { requirement: withRiceScore(requirement), actionItems, comments, sourceFeedback, sourceFeedbackTotal };
   }
 
   @Post('requirements/:requirementId/comments')

@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 
 type Initiative = { id: string; name: string; objective?: string; status: string; ownerLabel?: string | null; targetDate?: string | null; milestones?: any[] };
@@ -8,26 +8,39 @@ type CommandData = { generatedAt: string; initiative: Initiative; counts: Record
 const title = (v: string) => (v || '').replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
 const date = (v?: string | null) => v ? new Date(v).toLocaleDateString() : '—';
 
-export default function InitiativeCommandPanel({ productId, organisationId, token, initiatives }: { productId: string; organisationId: string; token: string; initiatives: Initiative[] }) {
-  const [selected, setSelected] = useState('');
-  const [data, setData] = useState<CommandData | null>(null);
-  const [readiness, setReadiness] = useState<ReadinessData | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  useEffect(() => { if (!initiatives.length) { setSelected(''); setData(null); setReadiness(null); return; } if (!initiatives.some(x => x.id === selected)) setSelected(initiatives[0].id); }, [initiatives, selected]);
-  useEffect(() => {
-    if (!selected || !productId || !token || !organisationId) return;
-    let active = true; setLoading(true); setError(''); setData(null); setReadiness(null);
-    Promise.all([
-      api<CommandData>(`/products/${productId}/delivery-analysis/initiative-command/${selected}`, {}, organisationId, token),
-      api<ReadinessData>(`/initiatives/${selected}/stage-readiness`, {}, organisationId, token),
-    ])
-      .then(([command, gates]) => { if (active) { setData(command); setReadiness(gates); } })
-      .catch(e => { if (active) setError(e instanceof Error ? e.message : 'Unable to load initiative command view.'); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [selected, productId, organisationId, token]);
+export default function InitiativeCommandPanel({ productId, organisationId, token, initiatives, focusRecordId }: { productId: string; organisationId: string; token: string; initiatives: Initiative[]; focusRecordId?: string }) {
+  const scope = `${organisationId}:${productId}:${token}`;
+  const [selection, setSelection] = useState({ scope: '', request: '', id: '' });
+  const selected = selection.scope === scope && selection.request === (focusRecordId || '') ? selection.id : focusRecordId || initiatives[0]?.id || '';
+  const setSelected = (id: string) => setSelection({ scope, request: focusRecordId || '', id });
+  const [snapshot, setSnapshot] = useState<{ key: string; data?: CommandData; readiness?: ReadinessData; error?: string } | null>(null);
+  const [retry, setRetry] = useState(0);
+  const focused = useRef('');
+  const key = `${scope}:${selected}:${retry}`;
+  const data = snapshot?.key === key ? snapshot.data : undefined;
+  const readiness = snapshot?.key === key ? snapshot.readiness : undefined;
+  const error = snapshot?.key === key ? snapshot.error : undefined;
   const current = useMemo(() => initiatives.find(x => x.id === selected), [initiatives, selected]);
+  const loading = !!current && !data && !error;
+  useEffect(() => {
+    if (!focusRecordId && selected && !initiatives.some(x => x.id === selected)) setSelection({ scope, request: '', id: initiatives[0]?.id || '' });
+  }, [scope, initiatives, selected, focusRecordId]);
+  useEffect(() => {
+    if (!selected || !current || !productId || !token || !organisationId) return;
+    const controller = new AbortController();
+    Promise.all([
+      api<CommandData>(`/products/${productId}/delivery-analysis/initiative-command/${selected}`, { signal: controller.signal }, organisationId, token),
+      api<ReadinessData>(`/initiatives/${selected}/stage-readiness`, { signal: controller.signal }, organisationId, token),
+    ])
+      .then(([data, readiness]) => { if (!controller.signal.aborted) setSnapshot({ key, data, readiness }); })
+      .catch(error => { if (!controller.signal.aborted) setSnapshot({ key, error: error instanceof Error ? error.message : 'Unable to load initiative command view.' }); });
+    return () => controller.abort();
+  }, [key, selected, current?.id, productId, organisationId, token]);
+  useEffect(() => {
+    if (!data || selected !== focusRecordId || focused.current === `${scope}:${focusRecordId}`) return;
+    const element = document.getElementById(`initiative-record-${selected}`);
+    if (element) { element.scrollIntoView({ block: 'start' }); element.focus({ preventScroll: true }); focused.current = `${scope}:${focusRecordId}`; }
+  }, [data, scope, selected, focusRecordId]);
   if (!initiatives.length) return <section className="panel"><div className="panel-head"><div><h3>Initiative command view</h3><p>One place to understand the full position of an initiative.</p></div></div><div className="empty-line">Create an initiative in Project Studio to start using this view.</div></section>;
   const sections: { label: string; key: keyof CommandData; rows: any[]; render: (x: any) => string }[] = data ? [
     { label: 'Requirements', key: 'requirements', rows: data.requirements, render: x => `${x.title} · ${title(x.status)}${x.owner ? ` · ${x.owner}` : ''}` },
@@ -45,9 +58,10 @@ export default function InitiativeCommandPanel({ productId, organisationId, toke
   ] : [];
   return <div className="initiative-command">
     <section className="mission-hero"><div><div className="eyebrow">MISSION CONTROL / INITIATIVE COMMAND</div><h2>One initiative. One complete picture.</h2><p>Bring analysis, delivery, stakeholders, testing and outcomes together without merging their underlying records.</p></div><div className="mission-orbit"><span>INITIATIVES</span><b>{initiatives.length}</b><small>IN THIS PRODUCT</small></div></section>
-    <section className="panel"><div className="toolbar"><div><h3>Choose an initiative</h3><p className="muted">The view only includes records explicitly linked to the selected initiative.</p></div><select value={selected} onChange={e => setSelected(e.target.value)} aria-label="Select initiative">{initiatives.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div>
+    <section className="panel" id={`initiative-record-${selected}`} tabIndex={-1}><div className="toolbar"><div><h3>Choose an initiative</h3><p className="muted">The view only includes records explicitly linked to the selected initiative.</p></div><select value={selected} onChange={e => setSelected(e.target.value)} aria-label="Select initiative">{!current&&<option value={selected}>Choose an available initiative</option>}{initiatives.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div>
+      {selected&&!current&&<div className="alert error" role="alert">The requested initiative is no longer available in this product.</div>}
       {current && <div className="initiative-command-heading"><div><span className="pill blue">{title(current.status)}</span><h2>{current.name}</h2><p>{current.objective || 'No objective has been recorded.'}</p></div><div className="command-meta"><span>Owner<strong>{current.ownerLabel || 'Unassigned'}</strong></span><span>Target date<strong>{date(current.targetDate)}</strong></span></div></div>}
-      {loading && <div className="empty-line">Loading initiative records…</div>}{error && <div className="alert error">{error}</div>}
+      {loading && <div className="empty-line">Loading initiative records…</div>}{error && <div className="alert error" role="alert">{error}<button type="button" className="secondary" onClick={() => setRetry(value => value + 1)}>Try again</button></div>}
       {readiness && <section className="panel stage-readiness-panel"><div className="panel-head"><div><h3>Stage gate readiness</h3><p>See what is required before moving this initiative through its configured workflow.</p></div><span className="pill blue">Current: {title(readiness.currentStageKey)}</span></div><div className="stage-readiness-grid">{readiness.stages.map(stage=><article className={`stage-readiness-card ${stage.isGate?'is-gate':''}`} key={stage.key}><div className="stage-readiness-top"><div><b>{stage.name}</b><small>{stage.isGate?'Gate stage':'Workflow stage'}</small></div><span className={`pill ${stage.ready?'green':stage.isGate?'red':'blue'}`}>{stage.isGate?(stage.ready?'Ready':'Blocked'):'No gate'}</span></div>{stage.isGate && <>{stage.checks.length>0?<ul>{stage.checks.map(check=><li key={check.key} className={check.satisfied?'satisfied':'unsatisfied'}><span>{check.satisfied?'✓':'!'}</span>{check.label}: {check.count}</li>)}</ul>:<p className="muted small-text">{stage.note || 'No gate checks configured.'}</p>}{stage.blockers.length>0&&<small className="stage-blockers">{stage.blockers.join(' ')}</small>}</>}</article>)}</div><p className="muted small-text">Readiness is a live preview. The server rechecks the rules when a stage transition is submitted.</p></section>}
       {data && <><div className="stats-grid command-stats">{[['Requirements',data.counts.requirements],['Open actions',data.counts.actionsOpen],['Overdue actions',data.counts.actionsOverdue],['Pending decisions',data.counts.decisionsPending],['Open risks',data.counts.risksOpen],['Open issues',data.counts.issuesOpen],['Open dependencies',data.counts.dependenciesOpen],['Pending changes',data.counts.changesPending],['Evidence records',data.counts.evidence],['Unverified evidence',data.counts.evidenceUnverified]].map(([label,value])=><div className="stat-card" key={String(label)}><div className="stat-top"><span>{label}</span></div><strong>{value}</strong><small>Linked records</small></div>)}</div>
       <div className="content-grid"><section className="panel"><div className="panel-head"><div><h3>Delivery checkpoints</h3><p>Milestones recorded against this initiative.</p></div></div><div className="compact-list">{(data.initiative.milestones || []).map((m:any)=><div className="compact-item" key={m.id}><span className={`priority-dot ${m.status==='COMPLETED'?'':'urgent'}`}/><div><b>{m.title}</b><small>{title(m.status)} · Due {date(m.dueDate)}</small></div></div>)}{!data.initiative.milestones?.length&&<div className="empty-line">No milestones recorded.</div>}</div></section>

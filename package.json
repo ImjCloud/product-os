@@ -1,6 +1,6 @@
 {
   "name": "product-os-2-foundation",
-  "version": "0.45.0",
+  "version": "0.46.0",
   "private": true,
   "scripts": {
     "start:dev": "nest start --watch",
@@ -20,7 +20,7 @@
     "web:build": "npm --prefix apps/web run build",
     "web:start": "npm --prefix apps/web run start",
     "verify:source": "node ./scripts/verify-source.mjs",
-    "test:integration": "node test/workbook.integration.mjs && node test/action-visibility.integration.mjs && node test/completion-release.integration.mjs && node test/release-work.integration.mjs",
+    "test:integration": "node test/workbook.integration.mjs && node test/action-visibility.integration.mjs && node test/completion-release.integration.mjs && node test/release-work.integration.mjs && node test/feedback-linking.integration.mjs && node test/my-work.integration.mjs",
     "test:browser": "node test/workbook-browser.mjs"
   },
   "dependencies": {

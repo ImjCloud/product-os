@@ -59,6 +59,17 @@ export class ApprovalsController {
     return this.prisma.approvalRequest.findMany({ where, include: { requester: { select: { id: true, name: true, email: true } }, approver: { select: { id: true, name: true, email: true } } }, orderBy: [{ status: 'asc' }, { dueAt: 'asc' }, { createdAt: 'desc' }], take: 300 });
   }
 
+  @Get('products/:productId/approvals/:id')
+  async detail(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Param('id') id: string) {
+    const organisationId = req.organisationMembership!.organisationId;
+    const approval = await this.prisma.approvalRequest.findFirst({
+      where: { id, organisationId, productId, product: { organisationId, archivedAt: null } },
+      include: { requester: { select: { id: true, name: true, email: true } }, approver: { select: { id: true, name: true, email: true } } },
+    });
+    if (!approval) throw new NotFoundException('Approval request not found.');
+    return approval;
+  }
+
   @Post('products/:productId/approvals')
   async create(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Body() body: unknown) {
     assertCanWrite(req); const org = req.organisationMembership!.organisationId; const requesterId = req.organisationMembership!.userId;

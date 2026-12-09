@@ -1,5 +1,7 @@
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
+import { Prisma } from '@prisma/client';
+import { visiblePersonalActionFilter, personalTrackerTitle } from './personal-tracking-access';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
 import { assertCanWrite } from '../auth/roles';
@@ -42,54 +44,42 @@ export class PersonalTrackingController {
         actions: { where: { OR: [{ tracker: { is: { ownerId: user } } }, { shares: { some: { userId: user } } }, { tracker: { is: { shares: { some: { userId: user } } } } }] }, include: { shares: { include: { user: { select: { id: true, name: true, email: true } } } }, updates: { orderBy: { createdAt: 'desc' }, take: 8, include: { author: { select: { id: true, name: true, email: true } } } } }, orderBy: [{ dueAt: 'asc' }, { updatedAt: 'desc' }] } }, orderBy: { updatedAt: 'desc' },
     });
     const sharedActions = await this.prisma.personalActionItem.findMany({ where: { organisationId: org, tracker: { is: { productId, organisationId: org, ownerId: { not: user }, shares: { none: { userId: user } } } }, shares: { some: { userId: user } } }, include: { tracker: { select: { owner: { select: { name: true, email: true } } } }, shares: { where: { userId: user } }, updates: { orderBy: { createdAt: 'desc' }, take: 8, include: { author: { select: { id: true, name: true, email: true } } } } }, orderBy: { updatedAt: 'desc' } });
-    return { trackers: trackers.map(t => ({ ...t, myAccess: t.ownerId === user ? 'OWNER' : t.shares.find(s => s.userId === user)?.access || 'VIEW', isOwner: t.ownerId === user, shares: t.ownerId === user ? t.shares : [], actions: t.actions.map(a => { const grants = [t.shares.find(s => s.userId === user)?.access, a.shares.find(s => s.userId === user)?.access].filter(Boolean); return { ...a, myAccess: t.ownerId === user ? 'OWNER' : grants.includes('EDIT') ? 'EDIT' : grants.includes('VIEW') ? 'VIEW' : 'VIEW', shares: t.ownerId === user ? a.shares : [] }; }) })), sharedActions };
+    return { trackers: trackers.map(t => ({ ...t, myAccess: t.ownerId === user ? 'OWNER' : t.shares.find(s => s.userId === user)?.access || 'VIEW', isOwner: t.ownerId === user, shares: t.ownerId === user ? t.shares : [], actions: t.actions.map(a => { const grants = [t.shares.find(s => s.userId === user)?.access, a.shares.find(s => s.userId === user)?.access].filter(Boolean); return { ...a, isOwner: t.ownerId === user, myAccess: t.ownerId === user ? 'OWNER' : grants.includes('EDIT') ? 'EDIT' : grants.includes('VIEW') ? 'VIEW' : 'VIEW', shares: t.ownerId === user ? a.shares : [] }; }) })), sharedActions: sharedActions.map(action => ({ ...action, isOwner: false, myAccess: action.shares[0]?.access || 'VIEW' })) };
   }
 
   @Get('products/:productId/personal-follow-ups')
   async followUps(@Req() req: AuthenticatedRequest, @Param('productId') productId: string) {
     const org = this.org(req), user = this.user(req);
     await this.product(productId, org);
-    return this.prisma.personalActionItem.findMany({
-      where: {
-        organisationId: org, followUpAt: { not: null }, status: { notIn: ['DONE', 'CANCELLED'] },
-        tracker: { is: { productId, organisationId: org } },
-        OR: [
-          { tracker: { is: { ownerId: user } } },
-          { tracker: { is: { shares: { some: { userId: user } } } } },
-          { shares: { some: { userId: user } } },
-        ],
+    const actions = await this.prisma.personalActionItem.findMany({
+      where: { ...visiblePersonalActionFilter(org, user), tracker: { organisationId: org, productId }, followUpAt: { not: null }, status: { notIn: ['DONE', 'CANCELLED'] } },
+      select: { id: true, title: true, status: true, priority: true, dueAt: true, followUpAt: true,
+        tracker: { select: { id: true, title: true, ownerId: true, shares: { where: { organisationId: org, userId: user }, select: { access: true } } } },
       },
-      select: { id: true, title: true, status: true, priority: true, dueAt: true, followUpAt: true, tracker: { select: { id: true, title: true } } },
-      orderBy: [{ followUpAt: 'asc' }, { priority: 'desc' }], take: 200,
+      orderBy: [{ followUpAt: 'asc' }, { id: 'asc' }], take: 200,
     });
+    return actions.map(action => ({ ...action, tracker: { id: action.tracker.id, title: personalTrackerTitle(action.tracker, user) } }));
   }
 
   @Get('products/:productId/personal-timeline')
   async timeline(@Req() req: AuthenticatedRequest, @Param('productId') productId: string) {
     const org = this.org(req), user = this.user(req);
     await this.product(productId, org);
-    const actions = await this.prisma.personalActionItem.findMany({
-      where: {
-        organisationId: org,
-        tracker: { is: { productId, organisationId: org } },
-        OR: [
-          { tracker: { is: { ownerId: user } } },
-          { tracker: { is: { shares: { some: { userId: user } } } } },
-          { shares: { some: { userId: user } } },
-        ],
-      },
-      select: {
-        id: true, title: true, createdAt: true,
-        tracker: { select: { id: true, title: true } },
-        updates: { orderBy: { createdAt: 'desc' }, take: 30, include: { author: { select: { id: true, name: true, email: true } } } },
-      },
-      orderBy: { updatedAt: 'desc' }, take: 100,
-    });
-    const events = actions.flatMap(action => [
-      { id: `${action.id}:created`, type: 'CREATED', at: action.createdAt, actionId: action.id, actionTitle: action.title, trackerId: action.tracker.id, trackerTitle: action.tracker.title, note: 'Action point created.', author: null },
-      ...action.updates.map(update => ({ id: update.id, type: update.status ? 'STATUS' : 'UPDATE', at: update.createdAt, actionId: action.id, actionTitle: action.title, trackerId: action.tracker.id, trackerTitle: action.tracker.title, note: update.note, status: update.status, author: update.author })),
-    ]);
-    return events.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime()).slice(0, 100);
+    return this.prisma.$transaction(async tx => {
+      const where: Prisma.PersonalActionItemWhereInput = { ...visiblePersonalActionFilter(org, user), tracker: { organisationId: org, productId } };
+      const trackerSelect = { id: true, title: true, ownerId: true, shares: { where: { organisationId: org, userId: user }, select: { access: true } } } as const;
+      const authorSelect = { id: true, name: true, email: true } as const;
+      // At most 200 rows are merged; an update on an old action is not lost behind an action-list cap.
+      const [actions, updates] = await Promise.all([
+        tx.personalActionItem.findMany({ where, select: { id: true, title: true, createdAt: true, createdBy: { select: authorSelect }, tracker: { select: trackerSelect } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 100 }),
+        tx.personalActionUpdate.findMany({ where: { organisationId: org, actionItem: where }, select: { id: true, note: true, status: true, createdAt: true, author: { select: authorSelect }, actionItem: { select: { id: true, title: true, tracker: { select: trackerSelect } } } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 100 }),
+      ]);
+      const events = [
+        ...actions.map(action => ({ id: `${action.id}:created`, type: 'CREATED', at: action.createdAt, actionId: action.id, actionTitle: action.title, trackerId: action.tracker.id, trackerTitle: personalTrackerTitle(action.tracker, user), note: 'Action point created.', author: action.createdBy })),
+        ...updates.map(update => ({ id: update.id, type: update.status ? 'STATUS' : 'UPDATE', at: update.createdAt, actionId: update.actionItem.id, actionTitle: update.actionItem.title, trackerId: update.actionItem.tracker.id, trackerTitle: personalTrackerTitle(update.actionItem.tracker, user), note: update.note, status: update.status, author: update.author })),
+      ];
+      return events.sort((a, b) => b.at.getTime() - a.at.getTime() || b.id.localeCompare(a.id)).slice(0, 100);
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
   @Post('products/:productId/personal-trackers')
@@ -148,7 +138,7 @@ export class PersonalTrackingController {
     });
   }
   @Post('personal-actions/:actionId/updates')
-  async addUpdate(@Req() req: AuthenticatedRequest, @Param('actionId') id: string, @Body() body: unknown) { assertCanWrite(req); const { action } = await this.actionAccess(id, this.org(req), this.user(req), true); const parsed = updateSchema.safeParse(body); if (!parsed.success) throw new BadRequestException(parsed.error.flatten()); return this.prisma.$transaction(async tx => { const update = await tx.personalActionUpdate.create({ data: { organisationId: this.org(req), actionItemId: action.id, authorId: this.user(req), note: parsed.data.note, status: parsed.data.status } }); if (parsed.data.status) await tx.personalActionItem.update({ where: { id }, data: { status: parsed.data.status } }); return update; }); }
+  async addUpdate(@Req() req: AuthenticatedRequest, @Param('actionId') id: string, @Body() body: unknown) { assertCanWrite(req); const { action } = await this.actionAccess(id, this.org(req), this.user(req), true); const parsed = updateSchema.safeParse(body); if (!parsed.success) throw new BadRequestException(parsed.error.flatten()); return this.prisma.$transaction(async tx => { const update = await tx.personalActionUpdate.create({ data: { organisationId: this.org(req), actionItemId: action.id, authorId: this.user(req), note: parsed.data.note, status: parsed.data.status } }); await tx.personalActionItem.update({ where: { id }, data: { ...(parsed.data.status ? { status: parsed.data.status } : {}), updatedAt: new Date() } }); return update; }); }
   @Delete('personal-actions/:actionId')
   async deleteAction(@Req() req: AuthenticatedRequest, @Param('actionId') id: string) { assertCanWrite(req); const { action, owner } = await this.actionAccess(id, this.org(req), this.user(req)); if (!owner) throw new ForbiddenException('Only the tracker owner can delete an action point.'); await this.prisma.personalActionItem.delete({ where: { id: action.id } }); return { deleted: true }; }
 
