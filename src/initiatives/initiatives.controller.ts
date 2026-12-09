@@ -1,3 +1,4 @@
+import { visibleActionItemFilter } from '../action-items/action-item-access';
 import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Delete, Req, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
@@ -25,7 +26,7 @@ export class InitiativesController {
   async list(@Req() req: AuthenticatedRequest, @Param('productId') productId: string) {
     const org = req.organisationMembership!.organisationId;
     await this.assertProduct(productId, org);
-    return this.prisma.initiative.findMany({ where: { organisationId: org, productId }, include: { milestones: { orderBy: { sortOrder: 'asc' } }, _count: { select: { requirements: true, actionItems: true } } }, orderBy: [{ targetDate: 'asc' }, { createdAt: 'desc' }] });
+    return this.prisma.initiative.findMany({ where: { organisationId: org, productId }, include: { milestones: { orderBy: { sortOrder: 'asc' } }, _count: { select: { requirements: true, actionItems: { where: { organisationId: org, ...visibleActionItemFilter(req.organisationMembership!.userId) } } } } }, orderBy: [{ targetDate: 'asc' }, { createdAt: 'desc' }] });
   }
 
   @Post('products/:productId/initiatives')
@@ -35,8 +36,8 @@ export class InitiativesController {
     const status = body.status ?? 'PROPOSED'; if (!INITIATIVE_STATUSES.includes(status)) throw new BadRequestException('Invalid initiative status.');
     const data = { organisationId: org, productId, name: body.name.trim(), stageKey: 'INTAKE', objective: this.optionalText(body.objective, 3000), description: this.optionalText(body.description, 10000), status, ownerLabel: this.optionalText(body.ownerLabel, 160), startDate: this.date(body.startDate), targetDate: this.date(body.targetDate) };
     return this.prisma.$transaction(async tx => {
-      const row = await tx.initiative.create({ data, include: { milestones: true, _count: { select: { requirements: true, actionItems: true } } } });
-      await tx.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: 'Initiative', entityId: row.id, action: 'CREATED', after: row as unknown as Prisma.InputJsonValue } });
+      const row = await tx.initiative.create({ data, include: { milestones: true, _count: { select: { requirements: true, actionItems: { where: { organisationId: org, ...visibleActionItemFilter(req.organisationMembership!.userId) } } } } } });
+      await tx.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: 'Initiative', entityId: row.id, action: 'CREATED', after: { ...row, _count: undefined } as unknown as Prisma.InputJsonValue } });
       return row;
     });
   }
@@ -51,7 +52,7 @@ export class InitiativesController {
     if (body.status !== undefined) { if (!INITIATIVE_STATUSES.includes(body.status)) throw new BadRequestException('Invalid initiative status.'); data.status = body.status; if (body.status === 'COMPLETED') data.completedAt = new Date(); if (body.status !== 'COMPLETED') data.completedAt = null; }
     if (body.startDate !== undefined) data.startDate = this.date(body.startDate);
     if (body.targetDate !== undefined) data.targetDate = this.date(body.targetDate);
-    return this.prisma.$transaction(async tx => { const row = await tx.initiative.update({ where: { id }, data, include: { milestones: { orderBy: { sortOrder: 'asc' } }, _count: { select: { requirements: true, actionItems: true } } } }); await tx.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: 'Initiative', entityId: id, action: 'UPDATED', before: before as unknown as Prisma.InputJsonValue, after: row as unknown as Prisma.InputJsonValue } }); return row; });
+    return this.prisma.$transaction(async tx => { const row = await tx.initiative.update({ where: { id }, data, include: { milestones: { orderBy: { sortOrder: 'asc' } }, _count: { select: { requirements: true, actionItems: { where: { organisationId: org, ...visibleActionItemFilter(req.organisationMembership!.userId) } } } } } }); await tx.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: 'Initiative', entityId: id, action: 'UPDATED', before: before as unknown as Prisma.InputJsonValue, after: { ...row, _count: undefined } as unknown as Prisma.InputJsonValue } }); return row; });
   }
 
   @Delete('initiatives/:initiativeId')
@@ -82,7 +83,7 @@ export class InitiativesController {
   @Post('action-items/:actionItemId/promote')
   async promoteAction(@Req() req: AuthenticatedRequest, @Param('actionItemId') actionId: string, @Body() body: any) {
     assertCanWrite(req); const org = req.organisationMembership!.organisationId;
-    const action = await this.prisma.actionItem.findFirst({ where: { id: actionId, organisationId: org } }); if (!action) throw new NotFoundException('Action item not found.');
+    const action = await this.prisma.actionItem.findFirst({ where: { id: actionId, organisationId: org, ...visibleActionItemFilter(req.organisationMembership!.userId) } }); if (!action) throw new NotFoundException('Action item not found.');
     const initiative = await this.prisma.initiative.findFirst({ where: { id: body?.initiativeId, organisationId: org, productId: action.productId }, select: { id: true } }); if (!initiative) throw new BadRequestException('Choose an initiative in the same product and organisation.');
     if (action.initiativeId === initiative.id) return { promoted: true, actionItem: action };
     return this.prisma.$transaction(async tx => { const updated = await tx.actionItem.update({ where: { id: actionId }, data: { initiativeId: initiative.id } }); await tx.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: 'ActionItem', entityId: actionId, action: 'LINKED_TO_INITIATIVE', before: { initiativeId: action.initiativeId }, after: { initiativeId: initiative.id, initiativeName: (await tx.initiative.findUnique({ where: { id: initiative.id }, select: { name: true } }))?.name ?? null } as Prisma.InputJsonValue } }); return { promoted: true, actionItem: updated }; });
@@ -109,8 +110,8 @@ export class InitiativesController {
     };
     if (stage.isGate) {
       await Promise.all([
-        add('requireNoBlockedActions', 'Blocked actions', () => this.prisma.actionItem.count({ where: { organisationId, productId: initiative.productId, initiativeId: initiative.id, status: 'BLOCKED' } })),
-        add('requireNoOpenActions', 'Open actions', () => this.prisma.actionItem.count({ where: { organisationId, productId: initiative.productId, initiativeId: initiative.id, status: { not: 'DONE' } } })),
+        add('requireNoBlockedActions', 'Shared blocked actions', () => this.prisma.actionItem.count({ where: { organisationId, productId: initiative.productId, initiativeId: initiative.id, visibility: 'SHARED', status: 'BLOCKED' } })),
+        add('requireNoOpenActions', 'Shared open actions', () => this.prisma.actionItem.count({ where: { organisationId, productId: initiative.productId, initiativeId: initiative.id, visibility: 'SHARED', status: { not: 'DONE' } } })),
         add('requireAllRequirementsScoped', 'Requirements still in discovery', () => this.prisma.requirement.count({ where: { organisationId, productId: initiative.productId, initiativeId: initiative.id, status: 'DISCOVERY' } })),
         add('requireAllRequirementsShipped', 'Requirements not shipped', () => this.prisma.requirement.count({ where: { organisationId, productId: initiative.productId, initiativeId: initiative.id, status: { not: 'SHIPPED' } } })),
         add('requireAllMilestonesCompleted', 'Incomplete milestones', () => this.prisma.initiativeMilestone.count({ where: { initiativeId: initiative.id, status: { not: 'COMPLETED' } } })),

@@ -1,3 +1,4 @@
+import { visibleActionItemFilter } from '../action-items/action-item-access';
 import { BadRequestException, Body, Controller, Get, Post, Req, UseGuards, ConflictException, Param, ForbiddenException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -29,7 +30,7 @@ export class OrganisationsController {
     if (!ids.length) return { generatedAt: new Date().toISOString(), totals: { products: 0, initiatives: 0, actionsOpen: 0, actionsOverdue: 0, risksOpen: 0, issuesOpen: 0, decisionsPending: 0, dependenciesOpen: 0, changesPending: 0 }, products: [], attentionItems: [] };
     const [initiatives, actions, risks, issues, decisions, dependencies, changes] = await Promise.all([
       this.prisma.initiative.groupBy({ by: ['productId'], where: { organisationId, productId: { in: ids }, status: { notIn: ['COMPLETED', 'CANCELLED'] } }, _count: { _all: true } }),
-      this.prisma.actionItem.findMany({ where: { organisationId, productId: { in: ids }, status: { not: 'DONE' } }, select: { productId: true, dueAt: true } }),
+      this.prisma.actionItem.findMany({ where: { organisationId, productId: { in: ids }, ...visibleActionItemFilter(userId), status: { not: 'DONE' } }, select: { productId: true, dueAt: true } }),
       this.prisma.risk.groupBy({ by: ['productId'], where: { organisationId, productId: { in: ids }, status: { notIn: ['CLOSED', 'ACCEPTED'] } }, _count: { _all: true } }),
       this.prisma.issue.groupBy({ by: ['productId'], where: { organisationId, productId: { in: ids }, status: { notIn: ['RESOLVED', 'CLOSED'] } }, _count: { _all: true } }),
       this.prisma.decision.groupBy({ by: ['productId'], where: { organisationId, productId: { in: ids }, status: { in: ['PROPOSED', 'DEFERRED'] } }, _count: { _all: true } }),
@@ -38,7 +39,7 @@ export class OrganisationsController {
     ]);
     const now = new Date();
     const [attentionActions, attentionRisks, attentionIssues, attentionDecisions, attentionDependencies, attentionChanges] = await Promise.all([
-      this.prisma.actionItem.findMany({ where: { organisationId, productId: { in: ids }, status: { not: 'DONE' }, dueAt: { lt: now } }, select: { id: true, productId: true, title: true, status: true, dueAt: true, priority: true }, orderBy: { dueAt: 'asc' }, take: 12 }),
+      this.prisma.actionItem.findMany({ where: { organisationId, productId: { in: ids }, ...visibleActionItemFilter(userId), status: { not: 'DONE' }, dueAt: { lt: now } }, select: { id: true, productId: true, title: true, status: true, dueAt: true, priority: true }, orderBy: { dueAt: 'asc' }, take: 12 }),
       this.prisma.risk.findMany({ where: { organisationId, productId: { in: ids }, status: { notIn: ['CLOSED', 'ACCEPTED'] } }, select: { id: true, productId: true, title: true, status: true, reviewDate: true, probability: true, impact: true }, orderBy: { updatedAt: 'asc' }, take: 8 }),
       this.prisma.issue.findMany({ where: { organisationId, productId: { in: ids }, status: { notIn: ['RESOLVED', 'CLOSED'] } }, select: { id: true, productId: true, title: true, status: true, dueAt: true, severity: true }, orderBy: [{ severity: 'desc' }, { updatedAt: 'asc' }], take: 8 }),
       this.prisma.decision.findMany({ where: { organisationId, productId: { in: ids }, status: { in: ['PROPOSED', 'DEFERRED'] } }, select: { id: true, productId: true, title: true, status: true, updatedAt: true }, orderBy: { updatedAt: 'asc' }, take: 8 }),

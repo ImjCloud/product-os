@@ -1,3 +1,4 @@
+import { visibleActionItemFilter } from '../action-items/action-item-access';
 import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
@@ -68,7 +69,7 @@ export class AnalysisDeliveryController {
     const base = { organisationId: org, productId, initiativeId };
     const [requirements, actions, decisions, risks, dependencies, stakeholders, issues, changes, processes, testCases, benefits, evidence] = await Promise.all([
       this.prisma.requirement.findMany({ where: base, select: { id: true, title: true, status: true, owner: true, releaseId: true, updatedAt: true }, orderBy: { updatedAt: 'desc' } }),
-      this.prisma.actionItem.findMany({ where: base, select: { id: true, title: true, status: true, priority: true, assigneeLabel: true, dueAt: true }, orderBy: [{ dueAt: 'asc' }, { updatedAt: 'desc' }] }),
+      this.prisma.actionItem.findMany({ where: { ...base, ...visibleActionItemFilter(req.organisationMembership!.userId) }, select: { id: true, title: true, status: true, priority: true, assigneeLabel: true, dueAt: true }, orderBy: [{ dueAt: 'asc' }, { updatedAt: 'desc' }] }),
       this.prisma.decision.findMany({ where: base, select: { id: true, title: true, status: true, ownerLabel: true, rationale: true, decidedAt: true }, orderBy: { updatedAt: 'desc' } }),
       this.prisma.risk.findMany({ where: base, select: { id: true, title: true, status: true, probability: true, impact: true, ownerLabel: true, reviewDate: true }, orderBy: { updatedAt: 'desc' } }),
       this.prisma.dependency.findMany({ where: base, select: { id: true, title: true, status: true, dependsOn: true, ownerLabel: true, neededBy: true }, orderBy: { neededBy: 'asc' } }),
@@ -94,9 +95,9 @@ export class AnalysisDeliveryController {
     const org = req.organisationMembership!.organisationId;
     await this.assertProduct(productId, org);
     const [requirements, feedback, actions, decisions, risks, dependencies, testCases, releases, initiatives] = await Promise.all([
-      this.prisma.requirement.findMany({ where: { organisationId: org, productId }, include: { feedback: { select: { id: true, text: true, status: true } }, actionItems: { select: { id: true, title: true, status: true } }, testCases: { select: { id: true, key: true, title: true, status: true, executions: { orderBy: { executedAt: 'desc' }, take: 1, select: { status: true, executedAt: true, defectReference: true } } } }, release: { select: { id: true, version: true, status: true } }, initiative: { select: { id: true, name: true, status: true } } }, orderBy: { updatedAt: 'desc' } }),
+      this.prisma.requirement.findMany({ where: { organisationId: org, productId }, include: { feedback: { select: { id: true, text: true, status: true } }, actionItems: { where: { organisationId: org, ...visibleActionItemFilter(req.organisationMembership!.userId) }, select: { id: true, title: true, status: true } }, testCases: { select: { id: true, key: true, title: true, status: true, executions: { orderBy: { executedAt: 'desc' }, take: 1, select: { status: true, executedAt: true, defectReference: true } } } }, release: { select: { id: true, version: true, status: true } }, initiative: { select: { id: true, name: true, status: true } } }, orderBy: { updatedAt: 'desc' } }),
       this.prisma.feedback.findMany({ where: { organisationId: org, productId }, select: { id: true, text: true, status: true, requirementId: true } }),
-      this.prisma.actionItem.findMany({ where: { organisationId: org, productId }, select: { id: true, title: true, status: true, requirementId: true, feedbackId: true, releaseId: true, initiativeId: true } }),
+      this.prisma.actionItem.findMany({ where: { organisationId: org, productId, ...visibleActionItemFilter(req.organisationMembership!.userId) }, select: { id: true, title: true, status: true, requirementId: true, feedbackId: true, releaseId: true, initiativeId: true } }),
       this.prisma.decision.findMany({ where: { organisationId: org, productId }, select: { id: true, title: true, status: true, initiativeId: true } }),
       this.prisma.risk.findMany({ where: { organisationId: org, productId }, select: { id: true, title: true, status: true, initiativeId: true } }),
       this.prisma.dependency.findMany({ where: { organisationId: org, productId }, select: { id: true, title: true, status: true, initiativeId: true } }),
@@ -120,6 +121,7 @@ export class AnalysisDeliveryController {
   }
   @Post('uat-cycles') async createUatCycle(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Body() body: any) {
     assertCanWrite(req); const org = req.organisationMembership!.organisationId; await this.assertProduct(productId, org);
+    if (Array.isArray(body?.participants) && body.participants.length > 100) throw new BadRequestException('A UAT cycle can have at most 100 participants.');
     const schema = z.object({ name: z.string().trim().min(2).max(160), objective: z.string().max(5000).optional(), startDate: z.string().datetime().nullable().optional(), endDate: z.string().datetime().nullable().optional(), ownerLabel: z.string().max(160).nullable().optional(), participants: z.array(z.string().trim().min(1).max(160)).max(100).optional(), acceptanceCriteria: z.string().max(10000).optional() }).strict();
     const parsed = schema.safeParse(body); if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
     if (parsed.data.startDate && parsed.data.endDate && new Date(parsed.data.endDate) < new Date(parsed.data.startDate)) throw new BadRequestException('UAT end date cannot be earlier than its start date.');
@@ -128,6 +130,7 @@ export class AnalysisDeliveryController {
   }
   @Patch('uat-cycles/:cycleId') async updateUatCycle(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Param('cycleId') cycleId: string, @Body() body: any) {
     assertCanWrite(req); const org = req.organisationMembership!.organisationId; const before = await this.prisma.uatCycle.findFirst({ where: { id: cycleId, productId, organisationId: org } }); if (!before) throw new NotFoundException('UAT cycle not found.');
+    if (Array.isArray(body?.participants) && body.participants.length > 100) throw new BadRequestException('A UAT cycle can have at most 100 participants.');
     const schema = z.object({ name: z.string().trim().min(2).max(160).optional(), objective: z.string().max(5000).optional(), status: z.enum(['PLANNED','ACTIVE','COMPLETED','CANCELLED']).optional(), startDate: z.string().datetime().nullable().optional(), endDate: z.string().datetime().nullable().optional(), ownerLabel: z.string().max(160).nullable().optional(), participants: z.array(z.string().trim().min(1).max(160)).max(100).optional(), acceptanceCriteria: z.string().max(10000).optional() }).strict().refine(v => Object.keys(v).length > 0);
     const parsed = schema.safeParse(body); if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
     const data: any = { ...parsed.data }; if (data.startDate !== undefined) data.startDate = data.startDate ? new Date(data.startDate) : null; if (data.endDate !== undefined) data.endDate = data.endDate ? new Date(data.endDate) : null;

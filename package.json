@@ -1,6 +1,6 @@
 {
   "name": "product-os-2-foundation",
-  "version": "0.40.1",
+  "version": "0.41.0",
   "private": true,
   "scripts": {
     "start:dev": "nest start --watch",
@@ -19,17 +19,21 @@
     "web:dev": "npm --prefix apps/web run dev",
     "web:build": "npm --prefix apps/web run build",
     "web:start": "npm --prefix apps/web run start",
-    "verify:source": "node ./scripts/verify-source.mjs"
+    "verify:source": "node ./scripts/verify-source.mjs",
+    "test:integration": "node test/workbook.integration.mjs && node test/action-visibility.integration.mjs",
+    "test:browser": "node test/workbook-browser.mjs"
   },
   "dependencies": {
-    "@nestjs/common": "^10.4.15",
+    "@nestjs/common": "10.4.22",
     "@nestjs/core": "^10.4.15",
     "@nestjs/platform-express": "^10.4.15",
     "@prisma/client": "^6.19.3",
     "dotenv": "^16.6.1",
+    "exceljs": "4.4.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "zod": "^3.24.1"
+    "zod": "^3.24.1",
+    "multer": "2.5.0"
   },
   "devDependencies": {
     "@nestjs/cli": "^10.4.9",
@@ -51,5 +55,17 @@
     "@prisma/client@6.19.3": true,
     "@prisma/engines@6.12.0": true,
     "prisma@6.12.0": true
+  },
+  "overrides": {
+    "body-parser": "1.20.9",
+    "multer": "$multer",
+    "qs": "6.16.1",
+    "exceljs": {
+      "uuid": "11.1.1",
+      "unzipper": "0.12.5"
+    },
+    "@nestjs/common": {
+      "file-type": "21.3.2"
+    }
   }
 }

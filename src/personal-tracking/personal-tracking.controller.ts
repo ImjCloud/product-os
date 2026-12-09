@@ -108,6 +108,9 @@ export class PersonalTrackingController {
   async createActionsBulk(@Req() req: AuthenticatedRequest, @Param('trackerId') id: string, @Body() body: unknown) {
     assertCanWrite(req);
     const { tracker } = await this.trackerAccess(id, this.org(req), this.user(req), true);
+    if (body && typeof body === 'object' && 'actions' in body && Array.isArray(body.actions) && body.actions.length > 50) {
+      throw new BadRequestException('Add at most 50 actions at a time.');
+    }
     const parsed = bulkActionSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
     const rows = parsed.data.actions.map(action => ({

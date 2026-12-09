@@ -1,5 +1,7 @@
+import { visibleActionItemFilter } from '../action-items/action-item-access';
 import { BadRequestException, Controller, Get, NotFoundException, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
 
@@ -25,12 +27,12 @@ export class AuditController {
     const visibleItems = await this.prisma.actionItem.findMany({
       where: {
         organisationId: org,
-        OR: [{ visibility: 'SHARED' }, { createdById: userId }],
+        ...visibleActionItemFilter(userId),
       },
       select: { id: true },
     });
 
-    return this.prisma.auditLog.findMany({
+    const rows = await this.prisma.auditLog.findMany({
       where: {
         organisationId: org,
         AND: [{
@@ -46,6 +48,7 @@ export class AuditController {
       orderBy: { createdAt: 'desc' },
       take: p.data.limit,
     });
+    return rows.map(row => this.safeEntry(row));
   }
 
   @Get(':entityType/:entityId')
@@ -61,18 +64,30 @@ export class AuditController {
         where: {
           id: entityId,
           organisationId: org,
-          OR: [{ visibility: 'SHARED' }, { createdById: req.organisationMembership!.userId }],
+          ...visibleActionItemFilter(req.organisationMembership!.userId),
         },
         select: { id: true },
       });
       if (!item) throw new NotFoundException('Audit history not found.');
     }
 
-    return this.prisma.auditLog.findMany({
+    const rows = await this.prisma.auditLog.findMany({
       where: { organisationId: org, entityType, entityId },
       include: { actor: { select: { id: true, name: true, email: true } } },
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
+    return rows.map(row => this.safeEntry(row));
+  }
+
+  private safeEntry<T extends { entityType: string; before: Prisma.JsonValue; after: Prisma.JsonValue }>(row: T): T {
+    if (row.entityType !== 'Initiative') return row;
+    // Older initiative updates stored unfiltered relation counts in organisation-visible audit rows.
+    const removeCounts = (value: Prisma.JsonValue) => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+      const { _count, ...safe } = value;
+      return safe;
+    };
+    return { ...row, before: removeCounts(row.before), after: removeCounts(row.after) };
   }
 }

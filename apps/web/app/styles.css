@@ -102,3 +102,38 @@
 .product-settings-disclosure .panel{margin-top:10px}
 @media(max-width:900px){.starter-steps{grid-template-columns:1fr}.starter-steps>button{padding:11px}}
 @media(max-width:720px){.nav-more{display:flex;align-items:center;border-top:0;border-left:1px solid #293955;margin:0;padding:0 0 0 8px;flex:none}.nav-more-toggle{white-space:nowrap;width:auto;padding:8px 10px}.advanced-nav-group{display:flex;align-items:center;padding:0;margin:0}.advanced-nav-group>small{display:none}.getting-started{padding:16px}.getting-started-heading h3{font-size:15px}}
+/* Connected requirements, action points and workbook import. */
+.workbook-dialog{width:min(1000px,calc(100% - 32px));max-height:90vh;padding:26px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);box-shadow:0 25px 90px #101b3240;overflow:auto}
+.workbook-dialog::backdrop{background:#101b3280}
+.workbook-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:20px}
+.workbook-heading h2,.workbook-heading h3,.workbook-heading h4{margin:4px 0 10px}
+.workbook-heading>button{flex:none}
+.workbook-dialog>p{line-height:1.6}
+.workbook-upload{display:flex;align-items:flex-end;gap:16px;padding:18px 0;border-top:1px solid var(--line);margin-top:16px}
+.workbook-upload label{flex:1;min-width:0}
+.workbook-upload button{flex:none}
+.workbook-rows{max-height:320px;overflow:auto;margin:12px 0}
+.workbook-rows td{overflow-wrap:anywhere;white-space:normal}
+.workbook-dialog .table-panel th{white-space:nowrap}
+.workbook-dialog .table-panel caption{text-align:left}
+.workbook-dialog summary{cursor:pointer;font-weight:600;margin-top:18px}
+.workbook-dialog .alert{margin-top:16px}
+.requirement-detail{margin-bottom:20px;padding:24px}
+.requirement-summary{display:flex;flex-wrap:wrap;gap:12px;align-items:center;color:var(--muted);font-size:12px;margin-bottom:18px}
+.requirement-copy{line-height:1.6}
+.requirement-copy dt{font-weight:700;margin-top:14px}
+.requirement-copy dd{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.requirement-detail progress{width:100%;height:9px;accent-color:var(--green)}
+.linked-task{width:100%;background:transparent;border:0;border-bottom:1px solid var(--line);text-align:left;color:inherit}
+.linked-task>div{flex:1}
+.linked-task:hover{background:var(--surface-2)}
+.requirement-link{display:inline;text-align:left;background:none;border:0;padding:0;color:var(--blue);font-weight:700;line-height:1.5}
+.requirement-link:hover{text-decoration:underline}
+.comment-body{white-space:pre-wrap;overflow-wrap:anywhere}
+.task-card .task-meta{font-size:11px;color:var(--muted);line-height:1.5}
+.stat-link{text-align:left;color:inherit;cursor:pointer}
+.snapshot-link{width:100%;text-align:left;background:transparent;border:0;color:inherit;cursor:pointer}
+.stat-link:hover,.snapshot-link:hover{background:var(--surface-2)}
+.workbook-dialog button:focus-visible,.requirement-link:focus-visible,.linked-task:focus-visible,.stat-link:focus-visible,.snapshot-link:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media(max-width:720px){.workbook-dialog{padding:18px}.workbook-upload{align-items:stretch;flex-direction:column}.workbook-heading{gap:12px;flex-wrap:wrap}.requirement-detail{padding:17px}.workbook-dialog .row-actions{gap:8px}}

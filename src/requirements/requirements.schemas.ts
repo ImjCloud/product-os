@@ -14,6 +14,8 @@ export const createRequirementSchema = z.object({
   acceptance: z.string().trim().max(20000).optional(),
   status: z.enum(['DISCOVERY', 'SCOPED', 'IN_BUILD', 'SHIPPED']).optional(),
   owner: z.string().trim().max(160).nullable().optional(),
+  priority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'URGENT']).optional(),
+  dueAt: z.string().datetime().nullable().optional(),
   ...riceFields,
   releaseId: z.string().trim().min(1).nullable().optional(),
   initiativeId: z.string().trim().min(1).nullable().optional(),

@@ -8,6 +8,7 @@ import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.gu
 import { assertCanWrite } from '../auth/roles';
 import { calculateRice } from '../shared/prioritisation';
 import { createRequirementSchema, updateRequirementSchema } from './requirements.schemas';
+import { visibleActionItemFilter } from '../action-items/action-item-access';
 
 function parse<T>(schema: { safeParse: (value: unknown) => any }, value: unknown): T {
   const result = schema.safeParse(value);
@@ -104,7 +105,8 @@ export class RequirementsController {
       const created = await tx.requirement.create({ data: {
         organisationId, productId, title: data.title, problem: data.problem ?? '',
         userStory: data.userStory ?? '', acceptance: data.acceptance ?? '',
-        status: data.status, owner: data.owner, reach: data.reach ?? 100,
+        status: data.status, owner: data.owner, priority: data.priority,
+        dueAt: data.dueAt ? new Date(data.dueAt) : null, reach: data.reach ?? 100,
         impact: data.impact ?? 1, confidence: data.confidence ?? 50,
         effort: data.effort ?? 2, releaseId: data.releaseId, initiativeId: data.initiativeId,
       }});
@@ -150,6 +152,51 @@ export class RequirementsController {
       return result;
     });
     return withRiceScore(updated);
+  }
+
+  @Get('requirements/:requirementId/detail')
+  async detail(@Req() req: AuthenticatedRequest, @Param('requirementId') requirementId: string) {
+    const { organisationId, userId } = req.organisationMembership!;
+    const requirement = await this.prisma.requirement.findFirst({ where: { id: requirementId, organisationId } });
+    if (!requirement) throw new NotFoundException('Requirement not found.');
+    const [actionItems, comments] = await Promise.all([
+      this.prisma.actionItem.findMany({
+        where: { organisationId, requirementId, ...visibleActionItemFilter(userId) },
+        include: { assignee: { select: { id: true, name: true, email: true } } },
+        orderBy: [{ dueAt: 'asc' }, { createdAt: 'asc' }],
+      }),
+      this.prisma.requirementComment.findMany({
+        where: { organisationId, requirementId },
+        include: { author: { select: { id: true, name: true, email: true } } },
+        orderBy: { createdAt: 'asc' },
+      }),
+    ]);
+    return { requirement: withRiceScore(requirement), actionItems, comments };
+  }
+
+  @Post('requirements/:requirementId/comments')
+  async addComment(@Req() req: AuthenticatedRequest, @Param('requirementId') requirementId: string, @Body() body: unknown) {
+    assertCanWrite(req);
+    const { organisationId, userId } = req.organisationMembership!;
+    const text = (body as { body?: unknown })?.body;
+    if (typeof text !== 'string' || !text.trim() || text.trim().length > 5000) {
+      throw new BadRequestException('Comment must contain 1–5000 characters.');
+    }
+    return this.prisma.$transaction(async tx => {
+      const requirement = await tx.requirement.findFirst({
+        where: { id: requirementId, organisationId, product: { archivedAt: null } }, select: { id: true },
+      });
+      if (!requirement) throw new NotFoundException('Active requirement not found.');
+      const comment = await tx.requirementComment.create({
+        data: { organisationId, requirementId, authorId: userId, body: text.trim() },
+        include: { author: { select: { id: true, name: true, email: true } } },
+      });
+      await tx.auditLog.create({ data: {
+        organisationId, actorUserId: userId, entityType: 'Requirement', entityId: requirementId,
+        action: 'COMMENT_ADDED', after: { commentId: comment.id, body: comment.body },
+      } });
+      return comment;
+    });
   }
 
   private async assertProductExists(productId: string, organisationId: string) {

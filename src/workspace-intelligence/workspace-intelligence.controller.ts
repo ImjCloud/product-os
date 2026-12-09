@@ -1,3 +1,5 @@
+import { visibleActionItemFilter } from '../action-items/action-item-access';
+import { visibleNotificationFilter } from '../notifications/notification-access';
 import { BadRequestException, Controller, Get, NotFoundException, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
@@ -21,7 +23,7 @@ export class WorkspaceIntelligenceController {
     const now = new Date();
     const [actions, approvals, notifications] = await Promise.all([
       this.prisma.actionItem.findMany({
-        where: { organisationId, productId, assigneeId: userId, status: { not: 'DONE' } },
+        where: { organisationId, productId, ...visibleActionItemFilter(userId), assigneeId: userId, status: { not: 'DONE' } },
         select: { id: true, title: true, description: true, status: true, priority: true, dueAt: true, updatedAt: true, initiative: { select: { id: true, name: true } } },
         orderBy: [{ dueAt: 'asc' }, { updatedAt: 'desc' }], take: 100,
       }),
@@ -31,7 +33,7 @@ export class WorkspaceIntelligenceController {
         orderBy: [{ dueAt: 'asc' }, { createdAt: 'desc' }], take: 100,
       }),
       this.prisma.notification.findMany({
-        where: { organisationId, userId, readAt: null },
+        where: { ...await visibleNotificationFilter(this.prisma, organisationId, userId), readAt: null },
         select: { id: true, type: true, title: true, body: true, entityType: true, entityId: true, createdAt: true },
         orderBy: { createdAt: 'desc' }, take: 30,
       }),
@@ -81,7 +83,7 @@ export class WorkspaceIntelligenceController {
     }
     const [initiatives, actions, requirements, releases, deployments, metrics] = await Promise.all([
       this.prisma.initiative.findMany({ where: { organisationId, productId, ...(initiativeId ? { id: initiativeId } : {}) }, orderBy: { updatedAt: 'desc' } }),
-      this.prisma.actionItem.findMany({ where: base, orderBy: [{ dueAt: 'asc' }, { updatedAt: 'desc' }] }),
+      this.prisma.actionItem.findMany({ where: { ...base, ...visibleActionItemFilter(req.organisationMembership!.userId) }, orderBy: [{ dueAt: 'asc' }, { updatedAt: 'desc' }] }),
       this.prisma.requirement.findMany({ where: base, orderBy: { updatedAt: 'desc' } }),
       this.prisma.release.findMany({ where: { organisationId, productId }, orderBy: { createdAt: 'desc' } }),
       this.prisma.deployment.findMany({ where: { organisationId, productId }, orderBy: { createdAt: 'desc' } }),

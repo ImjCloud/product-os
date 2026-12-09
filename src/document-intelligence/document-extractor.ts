@@ -6,18 +6,36 @@ function cleanXml(xml: string): string {
 }
 function zipEntries(buffer: Buffer): Map<string, Buffer> {
   let eocd = -1;
-  for (let i = Math.max(0, buffer.length - 65558); i <= buffer.length - 22; i++) if (buffer.readUInt32LE(i) === 0x06054b50) eocd = i;
+  for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 65557); i--) {
+    if (buffer.readUInt32LE(i) === 0x06054b50 && i + 22 + buffer.readUInt16LE(i + 20) === buffer.length) { eocd = i; break; }
+  }
   if (eocd < 0) throw new Error('The uploaded Office file is not a valid ZIP-based document.');
-  const count = buffer.readUInt16LE(eocd + 10); if (count > 5000) throw new Error('The Office document contains too many ZIP entries.'); let totalUncompressed = 0; let offset = buffer.readUInt32LE(eocd + 16); const entries = new Map<string, Buffer>();
+  const count = buffer.readUInt16LE(eocd + 10);
+  const directory = buffer.readUInt32LE(eocd + 16);
+  if (!count || count > 5000 || buffer.readUInt16LE(eocd + 4) || buffer.readUInt16LE(eocd + 6) || buffer.readUInt16LE(eocd + 8) !== count || directory + buffer.readUInt32LE(eocd + 12) !== eocd) throw new Error('The Office document contains an invalid or oversized ZIP directory.');
+  let totalUncompressed = 0;
+  let offset = directory;
+  const entries = new Map<string, Buffer>();
   for (let n = 0; n < count; n++) {
-    if (buffer.readUInt32LE(offset) !== 0x02014b50) break;
-    const method = buffer.readUInt16LE(offset + 10), compressed = buffer.readUInt32LE(offset + 20), uncompressed = buffer.readUInt32LE(offset + 24), nameLen = buffer.readUInt16LE(offset + 28), extraLen = buffer.readUInt16LE(offset + 30), commentLen = buffer.readUInt16LE(offset + 32), localOffset = buffer.readUInt32LE(offset + 42);
-    totalUncompressed += uncompressed; if (uncompressed > 25000000 || totalUncompressed > 50000000) throw new Error('The Office document contains oversized compressed content.');
-    if (localOffset + 30 > buffer.length) throw new Error('The Office document contains an invalid ZIP entry offset.');
-    const name = buffer.subarray(offset + 46, offset + 46 + nameLen).toString('utf8'); const localName = buffer.readUInt16LE(localOffset + 26), localExtra = buffer.readUInt16LE(localOffset + 28); const start = localOffset + 30 + localName + localExtra; if (start + compressed > buffer.length) throw new Error('The Office document contains a truncated ZIP entry.'); const bytes = buffer.subarray(start, start + compressed);
-    if (method === 0) entries.set(name, Buffer.from(bytes)); else if (method === 8) entries.set(name, inflateRawSync(bytes));
+    if (offset + 46 > eocd || buffer.readUInt32LE(offset) !== 0x02014b50) throw new Error('The Office document contains a damaged ZIP entry.');
+    const flags = buffer.readUInt16LE(offset + 8), method = buffer.readUInt16LE(offset + 10), compressed = buffer.readUInt32LE(offset + 20), uncompressed = buffer.readUInt32LE(offset + 24), nameLen = buffer.readUInt16LE(offset + 28), extraLen = buffer.readUInt16LE(offset + 30), commentLen = buffer.readUInt16LE(offset + 32), localOffset = buffer.readUInt32LE(offset + 42);
+    if (offset + 46 + nameLen + extraLen + commentLen > eocd || localOffset + 30 > directory || buffer.readUInt32LE(localOffset) !== 0x04034b50) throw new Error('The Office document contains an invalid ZIP entry offset.');
+    if ((flags & 1) || ![0, 8].includes(method) || buffer.readUInt16LE(localOffset + 6) !== flags || buffer.readUInt16LE(localOffset + 8) !== method) throw new Error('Encrypted documents and unsupported ZIP compression cannot be imported.');
+    if (uncompressed > 25000000 || totalUncompressed + uncompressed > 50000000) throw new Error('The Office document contains oversized compressed content.');
+    const name = buffer.subarray(offset + 46, offset + 46 + nameLen).toString('utf8');
+    if (!name || entries.has(name) || name.startsWith('/') || name.includes('\\') || name.split('/').includes('..') || name.includes('\0')) throw new Error('The Office document contains an unsafe or duplicate ZIP entry.');
+    const localName = buffer.readUInt16LE(localOffset + 26), localExtra = buffer.readUInt16LE(localOffset + 28), start = localOffset + 30 + localName + localExtra;
+    if (start + compressed > directory || buffer.subarray(localOffset + 30, localOffset + 30 + localName).toString('utf8') !== name) throw new Error('The Office document contains a truncated or inconsistent ZIP entry.');
+    const bytes = buffer.subarray(start, start + compressed);
+    let decoded: Buffer;
+    try { decoded = method === 0 ? bytes : inflateRawSync(bytes, { maxOutputLength: Math.min(25000000, 50000000 - totalUncompressed) }); }
+    catch { throw new Error('The Office document contains damaged or oversized compressed content.'); }
+    if (decoded.length !== uncompressed) throw new Error('The Office document contains an incorrect expanded ZIP size.');
+    totalUncompressed += decoded.length;
+    entries.set(name, decoded);
     offset += 46 + nameLen + extraLen + commentLen;
   }
+  if (offset !== eocd) throw new Error('The Office document contains an inconsistent ZIP directory.');
   return entries;
 }
 function extractDocx(buffer: Buffer): string { const entries = zipEntries(buffer); const xml = entries.get('word/document.xml'); if (!xml) throw new Error('The Word document does not contain its main document body.'); return cleanXml(xml.toString('utf8')); }
@@ -38,10 +56,20 @@ function extractXlsx(buffer: Buffer): string {
   return output.join('\n');
 }
 function extractPdf(buffer: Buffer): ExtractedDocument {
-  const raw = buffer.toString('latin1'); const pieces: string[] = [];
+  const raw = buffer.toString('latin1'); const pieces: string[] = []; let totalExpanded = 0;
   for (const stream of raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
     let data = Buffer.from(stream[1], 'latin1'); const before = raw.slice(Math.max(0, (stream.index || 0) - 300), stream.index || 0);
-    if (/FlateDecode/.test(before)) { try { data = inflateSync(data, { maxOutputLength: 25000000 }); } catch { try { data = inflateRawSync(data, { maxOutputLength: 25000000 }); } catch { continue; } } }
+    if (/FlateDecode/.test(before)) {
+      const options = { maxOutputLength: Math.min(25000000, 50000000 - totalExpanded) };
+      try { data = inflateSync(data, options); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') throw new Error('The PDF contains oversized compressed content.');
+        try { data = inflateRawSync(data, options); }
+        catch (fallback) { if ((fallback as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') throw new Error('The PDF contains oversized compressed content.'); continue; }
+      }
+    }
+    totalExpanded += data.length;
+    if (totalExpanded >= 50000000) throw new Error('The PDF contains oversized expanded content.');
     const content = data.toString('latin1');
     for (const m of content.matchAll(/\(((?:\\.|[^\\)])*)\)\s*Tj/g)) pieces.push(m[1].replace(/\\([()\\])/g, '$1').replace(/\\n/g, '\n'));
     for (const arr of content.matchAll(/\[((?:.|\n)*?)\]\s*TJ/g)) for (const m of arr[1].matchAll(/\(((?:\\.|[^\\)])*)\)/g)) pieces.push(m[1].replace(/\\([()\\])/g, '$1'));
@@ -51,6 +79,7 @@ function extractPdf(buffer: Buffer): ExtractedDocument {
   return { text, note: 'PDF text extraction is best-effort. Verify page references and table ordering against the original document.' };
 }
 export function extractDocument(fileName: string, buffer: Buffer): ExtractedDocument {
+  if (buffer.length > 15 * 1024 * 1024) throw new Error('Choose a document no larger than 15 MB.');
   const ext = fileName.toLowerCase().split('.').pop();
   if (ext === 'docx') return { text: extractDocx(buffer), note: 'Word paragraphs and table text extracted. Review formatting and table context before approving records.' };
   if (ext === 'xlsx') return { text: extractXlsx(buffer), note: 'Workbook sheets and cell values extracted. Column references are retained; verify the header mapping and row meaning.' };

@@ -135,6 +135,8 @@ model Organisation {
   legacyImports             LegacyImport[]
   metricSnapshots           MetricSnapshot[]
   actionItemComments        ActionItemComment[]
+  requirementComments       RequirementComment[]
+  workbookImports           WorkbookImport[]
   notifications             Notification[]
   digestSnapshots           DigestSnapshot[]
   initiatives               Initiative[]
@@ -178,6 +180,8 @@ model User {
   assignedActionItems      ActionItem[]           @relation("ActionItemAssignee")
   createdActionItems       ActionItem[]           @relation("ActionItemCreator")
   actionItemComments       ActionItemComment[]
+  requirementComments      RequirementComment[]
+  workbookImports          WorkbookImport[]
   notifications            Notification[]
   workflowTransitions      WorkflowTransition[]
   approvalRequestsMade     ApprovalRequest[]      @relation("ApprovalRequester")
@@ -240,6 +244,8 @@ model Product {
   approvalRequests          ApprovalRequest[]
   personalTrackers          PersonalTracker[]
 
+  workbookImports           WorkbookImport[]
+
   @@unique([organisationId, name])
   @@index([organisationId, createdAt])
 }
@@ -283,6 +289,9 @@ model Requirement {
   acceptance     String            @default("")
   status         RequirementStatus @default(DISCOVERY)
   owner          String?
+  externalRef    String?
+  priority       ActionItemPriority @default(MEDIUM)
+  dueAt          DateTime?
   reach          Int               @default(100)
   impact         Float             @default(1)
   confidence     Float             @default(50)
@@ -296,12 +305,14 @@ model Requirement {
   feedback       Feedback[]
   testCases      TestCase[]
   actionItems    ActionItem[]
+  comments       RequirementComment[]
   initiativeId   String?
   initiative     Initiative?       @relation(fields: [initiativeId], references: [id], onDelete: SetNull)
 
   @@index([initiativeId])
   @@index([organisationId, productId, status])
   @@index([releaseId])
+  @@unique([organisationId, productId, externalRef])
 }
 
 model Release {
@@ -396,6 +407,9 @@ model ActionItem {
   visibility     ActionItemVisibility @default(PRIVATE)
   assigneeId     String?
   assigneeLabel  String?
+  externalRef    String?
+  startAt        DateTime?
+  followUpAt     DateTime?
   dueAt          DateTime?
   feedbackId     String?
   requirementId  String?
@@ -422,6 +436,7 @@ model ActionItem {
   @@index([feedbackId])
   @@index([requirementId])
   @@index([releaseId])
+  @@unique([organisationId, productId, externalRef])
 }
 
 model PersonalTracker {
@@ -565,6 +580,10 @@ model ActionItemComment {
   actionItemId   String
   authorId       String
   body           String
+  externalRef    String?
+  kind           String       @default("COMMENT")
+  sourceAuthor   String?
+  occurredAt     DateTime?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
@@ -572,6 +591,42 @@ model ActionItemComment {
   author         User         @relation(fields: [authorId], references: [id], onDelete: Restrict)
 
   @@index([organisationId, actionItemId, createdAt])
+  @@unique([actionItemId, externalRef])
+}
+
+model RequirementComment {
+  id             String       @id @default(cuid())
+  organisationId String
+  requirementId  String
+  authorId       String
+  body           String
+  externalRef    String?
+  kind           String       @default("COMMENT")
+  sourceAuthor   String?
+  occurredAt     DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  requirement    Requirement  @relation(fields: [requirementId], references: [id], onDelete: Cascade)
+  author         User         @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([organisationId, requirementId, createdAt])
+  @@unique([requirementId, externalRef])
+}
+
+model WorkbookImport {
+  id             String       @id @default(cuid())
+  organisationId String
+  productId      String
+  createdById    String
+  fingerprint    String
+  counts         Json
+  createdAt      DateTime     @default(now())
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  product        Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  createdBy      User         @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@unique([organisationId, productId, createdById, fingerprint], map: "WorkbookImport_scope_fingerprint_key")
 }
 
 model Notification {

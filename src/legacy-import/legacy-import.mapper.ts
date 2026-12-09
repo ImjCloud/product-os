@@ -7,13 +7,20 @@ const clean = (v: unknown, fallback = ''): string => typeof v === 'string' ? v.t
 const date = (v: unknown): Date | null => { if (!v) return null; const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? null : d; };
 const enumMap = (v: unknown, map: Record<string,string>, fallback: string) => map[clean(v).toLowerCase()] || fallback;
 export function normaliseLegacyState(input: unknown): LegacyState {
+  // Reject the batch before Zod 3 walks and allocates issues for every element.
+  if (input && typeof input === 'object') {
+    const collections = input as Record<string, unknown>;
+    let total = 0;
+    for (const key of ['fb', 'req', 'rel', 'met', 'proj']) {
+      if (Array.isArray(collections[key])) total += collections[key].length;
+      if (total > 5000) throw new Error('The export contains more than 5,000 records. Split the export into smaller batches before importing.');
+    }
+  }
   const recordArray = z.array(z.record(z.unknown())).max(5000).optional();
   const schema = z.object({ fb: recordArray, req: recordArray, rel: recordArray, met: recordArray, proj: recordArray }).passthrough();
   const parsed = schema.safeParse(input);
   if (!parsed.success) throw new Error(`Invalid Product OS export: ${parsed.error.issues.map(issue => `${issue.path.join('.')}: ${(issue.message.toLowerCase().includes('array') ? 'must be an array' : issue.message)}`).join('; ')}`);
   const normalized = { fb: arr(parsed.data.fb), req: arr(parsed.data.req), rel: arr(parsed.data.rel), met: arr(parsed.data.met), proj: arr(parsed.data.proj) };
-  const total = normalized.fb.length + normalized.req.length + normalized.rel.length + normalized.met.length + normalized.proj.length;
-  if (total > 5000) throw new Error('The export contains more than 5,000 records. Split the export into smaller batches before importing.');
   return normalized;
 }
 export function legacyFingerprint(state: LegacyState): string { return createHash('sha256').update(JSON.stringify(state)).digest('hex'); }

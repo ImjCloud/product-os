@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.41.0 — Combined requirements and action-point workbooks (2026-12-09)
+
+- Download, fill, preview and transactionally import one workbook containing requirements, linked tasks, owners, dates, comments and feedback.
+- Export current records for version-checked updates; preserve append-only discussions and idempotent retries.
+- Add requirement details with linked tasks/progress/comments and manual requirement/task linking.
+- Preserve grouped navigation and validate Overview links; render static statistics as ordinary cards.
+- Correct private-task exposure across summaries, traceability, notifications and saved digest history.
+- Harden upload parsing/decompression and collection bounds; update compatible upload dependencies.
+- Add PostgreSQL/API/browser regression checks and an additive database migration. See `WORKBOOK_RELEASE.md` for actual checks, residual dependency advisories and deployment handoff.
+
 ## Increment 6 — Product OS Web workspace
 
 - Added a Next.js 15 / React 19 frontend application in `apps/web`.
