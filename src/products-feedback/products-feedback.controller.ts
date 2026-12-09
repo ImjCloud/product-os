@@ -3,7 +3,24 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { OrganisationGuard, AuthenticatedRequest } from '../auth/organisation.guard';
 import { assertCanWrite } from '../auth/roles';
-import { createFeedbackSchema, createProductSchema, updateFeedbackSchema, updateProductSchema } from './products-feedback.schemas';
+import { createFeedbackSchema, createProductSchema, feedbackRequirementSchema, updateFeedbackSchema, updateProductSchema } from './products-feedback.schemas';
+import { lockProductForMutation } from '../releases/release-completion';
+import { calculateRice } from '../shared/prioritisation';
+import { z } from 'zod';
+
+const feedbackLink = { requirement: { select: {
+  id: true, title: true, status: true, organisationId: true, productId: true,
+  release: { select: { id: true, version: true, status: true, organisationId: true, productId: true } },
+} } } as const;
+type LinkedFeedback = Prisma.FeedbackGetPayload<{ include: typeof feedbackLink }>;
+function withFeedbackLink(row: LinkedFeedback) {
+  const requirement = row.requirement?.organisationId === row.organisationId && row.requirement.productId === row.productId ? row.requirement : null;
+  const release = requirement?.release?.organisationId === row.organisationId && requirement.release.productId === row.productId ? requirement.release : null;
+  return { ...row, requirementId: requirement?.id ?? null, requirement: requirement ? {
+    id: requirement.id, title: requirement.title, status: requirement.status,
+    release: release ? { id: release.id, version: release.version, status: release.status } : null,
+  } : null };
+}
 function parse<T>(schema: { safeParse: (value: unknown) => any }, value: unknown): T {
   const result = schema.safeParse(value);
   if (!result.success) throw new BadRequestException({
@@ -85,7 +102,53 @@ export class ProductsFeedbackController {
     const organisationId = req.organisationMembership!.organisationId;
     const product = await this.prisma.product.findFirst({ where: { id: productId, organisationId }, select: { id: true } });
     if (!product) throw new NotFoundException('Product not found.');
-    return this.prisma.feedback.findMany({ where: { organisationId, productId }, orderBy: { occurredAt: 'desc' } });
+    const rows = await this.prisma.feedback.findMany({ where: { organisationId, productId }, include: feedbackLink, orderBy: [{ occurredAt: 'desc' }, { id: 'asc' }] });
+    return rows.map(withFeedbackLink);
+  }
+
+  @Get('feedback/:feedbackId/detail')
+  async feedbackDetail(@Req() req: AuthenticatedRequest, @Param('feedbackId') id: string) {
+    const row = await this.prisma.feedback.findFirst({ where: { id, organisationId: req.organisationMembership!.organisationId }, include: feedbackLink });
+    if (!row) throw new NotFoundException('Feedback item not found.');
+    return withFeedbackLink(row);
+  }
+
+  @Post('feedback/:feedbackId/requirement')
+  async createRequirementFromFeedback(@Req() req: AuthenticatedRequest, @Param('feedbackId') id: string, @Body() body: unknown) {
+    assertCanWrite(req);
+    const { organisationId, userId } = req.organisationMembership!;
+    const data = parse<z.infer<typeof feedbackRequirementSchema>>(feedbackRequirementSchema, body);
+    const located = await this.prisma.feedback.findFirst({ where: { id, organisationId }, select: { productId: true } });
+    if (!located) throw new NotFoundException('Feedback item not found.');
+    return this.prisma.$transaction(async tx => {
+      await lockProductForMutation(tx, organisationId, located.productId);
+      const feedback = await tx.feedback.findFirst({ where: { id, organisationId, productId: located.productId } });
+      if (!feedback) throw new NotFoundException('Feedback item not found.');
+      // Rereading after the shared product guard makes double clicks and concurrent conversions a no-op.
+      if (feedback.requirementId) {
+        const requirement = await tx.requirement.findFirst({ where: { id: feedback.requirementId, organisationId, productId: feedback.productId }, include: { release: { select: { id: true, version: true, status: true, organisationId: true, productId: true } } } });
+        if (!requirement) throw new BadRequestException('The linked requirement is unavailable. Clear the feedback link before creating a requirement.');
+        const release = requirement.release?.organisationId === organisationId && requirement.release.productId === feedback.productId ? requirement.release : null;
+        return { created: false, requirement: { ...requirement, release: release ? { id: release.id, version: release.version, status: release.status } : null, riceScore: calculateRice(requirement) } };
+      }
+      const priority = feedback.severity === 'CRITICAL' ? 'URGENT' : feedback.severity === 'HIGH' ? 'HIGH' : feedback.severity === 'LOW' ? 'LOW' : 'MEDIUM';
+      const requirement = await tx.requirement.create({ data: {
+        organisationId, productId: feedback.productId, title: data.title,
+        problem: data.problem ?? feedback.text, acceptance: data.acceptance ?? '',
+        owner: data.owner === undefined ? feedback.owner : data.owner, priority: data.priority ?? priority,
+        dueAt: data.dueAt === undefined ? feedback.dueAt : data.dueAt ? new Date(data.dueAt) : null,
+      } });
+      const updated = await tx.feedback.update({ where: { id }, data: { requirementId: requirement.id } });
+      await tx.auditLog.create({ data: {
+        organisationId, actorUserId: userId, entityType: 'Requirement', entityId: requirement.id,
+        action: 'CREATED_FROM_FEEDBACK', after: { ...requirement, sourceFeedbackId: id } as unknown as Prisma.InputJsonValue,
+      } });
+      await tx.auditLog.create({ data: {
+        organisationId, actorUserId: userId, entityType: 'Feedback', entityId: id,
+        action: 'REQUIREMENT_LINKED', before: feedback as unknown as Prisma.InputJsonValue, after: updated as unknown as Prisma.InputJsonValue,
+      } });
+      return { created: true, requirement: { ...requirement, release: null, riceScore: calculateRice(requirement) } };
+    });
   }
 
   @Post('products/:productId/feedback')
@@ -117,13 +180,14 @@ export class ProductsFeedbackController {
     const ids = body?.ids; const status = body?.status;
     if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100 || ids.some((id: unknown) => typeof id !== 'string')) throw new BadRequestException('Provide between 1 and 100 feedback IDs.');
     if (!['OPEN','IN_PROGRESS','DONE'].includes(status)) throw new BadRequestException('Invalid feedback status.');
-    const rows = await this.prisma.feedback.findMany({ where: { id: { in: ids }, organisationId, productId }, select: { id: true } });
-    if (rows.length !== new Set(ids).size) throw new BadRequestException('Every feedback item must belong to this product and organisation.');
-    await this.prisma.$transaction(async tx => {
+    return this.prisma.$transaction(async tx => {
+      await lockProductForMutation(tx, organisationId, productId);
+      const rows = await tx.feedback.findMany({ where: { id: { in: ids }, organisationId, productId }, select: { id: true, status: true } });
+      if (rows.length !== new Set(ids).size) throw new BadRequestException('Every feedback item must belong to this product and organisation.');
       await tx.feedback.updateMany({ where: { id: { in: ids }, organisationId, productId }, data: { status } });
-      await tx.auditLog.create({ data: { organisationId, actorUserId: req.organisationMembership!.userId, entityType: 'Feedback', entityId: productId, action: 'BULK_STATUS_UPDATED', after: { ids, status } as unknown as Prisma.InputJsonValue } });
+      await tx.auditLog.create({ data: { organisationId, actorUserId: req.organisationMembership!.userId, entityType: 'Feedback', entityId: productId, action: 'BULK_STATUS_UPDATED', before: { feedback: rows } as Prisma.InputJsonValue, after: { ids, status } as unknown as Prisma.InputJsonValue } });
+      return { updated: rows.length, status };
     });
-    return { updated: rows.length, status };
   }
 
   @Patch('feedback/:feedbackId')
@@ -131,17 +195,29 @@ export class ProductsFeedbackController {
     assertCanWrite(req);
     const organisationId = req.organisationMembership!.organisationId;
     const data = parse<any>(updateFeedbackSchema, body);
-    const existing = await this.prisma.feedback.findFirst({ where: { id: feedbackId, organisationId } });
-    if (!existing) throw new NotFoundException('Feedback item not found.');
+    const located = await this.prisma.feedback.findFirst({ where: { id: feedbackId, organisationId }, select: { productId: true } });
+    if (!located) throw new NotFoundException('Feedback item not found.');
     return this.prisma.$transaction(async tx => {
-      const updated = await tx.feedback.update({ where: { id: feedbackId }, data });
+      await lockProductForMutation(tx, organisationId, located.productId);
+      const existing = await tx.feedback.findFirst({ where: { id: feedbackId, organisationId, productId: located.productId } });
+      if (!existing) throw new NotFoundException('Feedback item not found.');
+      if (data.requirementId) {
+        const requirement = await tx.requirement.findFirst({ where: { id: data.requirementId, organisationId, productId: existing.productId }, select: { id: true } });
+        if (!requirement) throw new BadRequestException('Requirement must belong to the same product and organisation.');
+      }
+      if (Object.keys(data).length === 1 && data.requirementId !== undefined && data.requirementId === existing.requirementId) {
+        const unchanged = await tx.feedback.findFirstOrThrow({ where: { id: feedbackId, organisationId }, include: feedbackLink });
+        return withFeedbackLink(unchanged);
+      }
+      const updated = await tx.feedback.update({ where: { id: feedbackId }, data, include: feedbackLink });
+      const { requirement: _, ...after } = updated;
       await tx.auditLog.create({ data: {
         organisationId, actorUserId: req.organisationMembership!.userId,
-        entityType: 'Feedback', entityId: feedbackId, action: 'UPDATED',
+        entityType: 'Feedback', entityId: feedbackId, action: data.requirementId !== undefined && data.requirementId !== existing.requirementId ? data.requirementId ? 'REQUIREMENT_LINKED' : 'REQUIREMENT_UNLINKED' : 'UPDATED',
         before: existing as unknown as Prisma.InputJsonValue,
-        after: updated as unknown as Prisma.InputJsonValue,
+        after: after as unknown as Prisma.InputJsonValue,
       }});
-      return updated;
+      return withFeedbackLink(updated);
     });
   }
 }

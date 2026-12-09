@@ -1,52 +1,93 @@
 import { visibleActionItemFilter } from '../action-items/action-item-access';
-import { visibleNotificationFilter } from '../notifications/notification-access';
+import { notificationPage } from '../notifications/notification-access';
+import { visiblePersonalActionFilter, personalTrackerTitle } from '../personal-tracking/personal-tracking-access';
+import { Prisma } from '@prisma/client';
+import { z } from 'zod';
 import { BadRequestException, Controller, Get, NotFoundException, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
+
+const page = z.string().regex(/^[1-9]\d{0,5}$/).transform(Number).refine(value => value <= 100000).default('1');
+export const myWorkQuerySchema = z.object({ actionPage: page, approvalPage: page, followUpPage: page, notificationPage: page }).strict();
+const PAGE_SIZE = 25;
 
 @Controller()
 @UseGuards(OrganisationGuard)
 export class WorkspaceIntelligenceController {
   constructor(private readonly prisma: PrismaService) {}
 
-  private async assertProduct(productId: string, organisationId: string) {
-    const product = await this.prisma.product.findFirst({ where: { id: productId, organisationId, archivedAt: null }, select: { id: true, name: true } });
+  private async assertProduct(productId: string, organisationId: string, db: Prisma.TransactionClient = this.prisma) {
+    const product = await db.product.findFirst({ where: { id: productId, organisationId, archivedAt: null }, select: { id: true, name: true } });
     if (!product) throw new NotFoundException('Product not found.');
     return product;
   }
 
   @Get('products/:productId/my-work')
-  async myWork(@Req() req: AuthenticatedRequest, @Param('productId') productId: string) {
-    const organisationId = req.organisationMembership!.organisationId;
-    const userId = req.organisationMembership!.userId;
-    await this.assertProduct(productId, organisationId);
+  async myWork(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Query() query: unknown = {}) {
+    const { organisationId, userId } = req.organisationMembership!;
+    const parsed = myWorkQuerySchema.safeParse(query);
+    if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
+    const pages = parsed.data;
     const now = new Date();
-    const [actions, approvals, notifications] = await Promise.all([
-      this.prisma.actionItem.findMany({
-        where: { organisationId, productId, ...visibleActionItemFilter(userId), assigneeId: userId, status: { not: 'DONE' } },
-        select: { id: true, title: true, description: true, status: true, priority: true, dueAt: true, updatedAt: true, initiative: { select: { id: true, name: true } } },
-        orderBy: [{ dueAt: 'asc' }, { updatedAt: 'desc' }], take: 100,
-      }),
-      this.prisma.approvalRequest.findMany({
-        where: { organisationId, productId, approverUserId: userId, status: 'PENDING' },
-        select: { id: true, title: true, targetType: true, targetId: true, rationale: true, dueAt: true, createdAt: true, requester: { select: { name: true, email: true } } },
-        orderBy: [{ dueAt: 'asc' }, { createdAt: 'desc' }], take: 100,
-      }),
-      this.prisma.notification.findMany({
-        where: { ...await visibleNotificationFilter(this.prisma, organisationId, userId), readAt: null },
-        select: { id: true, type: true, title: true, body: true, entityType: true, entityId: true, createdAt: true },
-        orderBy: { createdAt: 'desc' }, take: 30,
-      }),
-    ]);
-    const overdueActions = actions.filter(x => x.dueAt && x.dueAt < now).length;
-    const overdueApprovals = approvals.filter(x => x.dueAt && x.dueAt < now).length;
-    return {
-      generatedAt: now.toISOString(),
-      summary: { actionCount: actions.length, overdueActionCount: overdueActions, approvalCount: approvals.length, overdueApprovalCount: overdueApprovals, unreadNotificationCount: notifications.length },
-      actions: actions.map(x => ({ ...x, kind: 'ACTION', overdue: !!x.dueAt && x.dueAt < now })),
-      approvals: approvals.map(x => ({ ...x, kind: 'APPROVAL', overdue: !!x.dueAt && x.dueAt < now })),
-      notifications,
-    };
+    // Due dates are calendar days; work due today is not overdue at midnight.
+    const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const overdue = (dueAt: Date | null) => !!dueAt && dueAt < today;
+    return this.prisma.$transaction(async tx => {
+      await this.assertProduct(productId, organisationId, tx);
+      const actionWhere: Prisma.ActionItemWhereInput = { organisationId, productId, ...visibleActionItemFilter(userId), assigneeId: userId, status: { not: 'DONE' } };
+      const approvalWhere: Prisma.ApprovalRequestWhereInput = { organisationId, productId, approverUserId: userId, status: 'PENDING' };
+      const followUpWhere: Prisma.PersonalActionItemWhereInput = {
+        ...visiblePersonalActionFilter(organisationId, userId), tracker: { organisationId, productId },
+        followUpAt: { not: null }, status: { notIn: ['DONE', 'CANCELLED'] },
+      };
+      const releaseSelect = { id: true, version: true, status: true, organisationId: true, productId: true } as const;
+      const [actions, actionCount, overdueActionCount, approvals, approvalCount, overdueApprovalCount, followUps, followUpCount, dueFollowUpCount, inbox] = await Promise.all([
+        tx.actionItem.findMany({
+          where: actionWhere,
+          select: { id: true, productId: true, title: true, description: true, status: true, priority: true, visibility: true, startAt: true, dueAt: true, followUpAt: true, updatedAt: true,
+            initiative: { select: { id: true, name: true, organisationId: true, productId: true } },
+            requirement: { select: { id: true, title: true, organisationId: true, productId: true, release: { select: releaseSelect } } },
+            release: { select: releaseSelect },
+          },
+          orderBy: [{ dueAt: 'asc' }, { updatedAt: 'desc' }, { id: 'asc' }], skip: (pages.actionPage - 1) * PAGE_SIZE, take: PAGE_SIZE,
+        }),
+        tx.actionItem.count({ where: actionWhere }), tx.actionItem.count({ where: { ...actionWhere, dueAt: { lt: today } } }),
+        tx.approvalRequest.findMany({
+          where: approvalWhere,
+          select: { id: true, productId: true, title: true, targetType: true, targetId: true, rationale: true, dueAt: true, createdAt: true, requester: { select: { name: true, email: true } } },
+          orderBy: [{ dueAt: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }], skip: (pages.approvalPage - 1) * PAGE_SIZE, take: PAGE_SIZE,
+        }),
+        tx.approvalRequest.count({ where: approvalWhere }), tx.approvalRequest.count({ where: { ...approvalWhere, dueAt: { lt: today } } }),
+        tx.personalActionItem.findMany({
+          where: followUpWhere,
+          select: { id: true, title: true, status: true, priority: true, dueAt: true, followUpAt: true,
+            tracker: { select: { id: true, title: true, ownerId: true, shares: { where: { organisationId, userId }, select: { access: true } } } },
+          },
+          orderBy: [{ followUpAt: 'asc' }, { id: 'asc' }], skip: (pages.followUpPage - 1) * PAGE_SIZE, take: PAGE_SIZE,
+        }),
+        tx.personalActionItem.count({ where: followUpWhere }), tx.personalActionItem.count({ where: { ...followUpWhere, followUpAt: { lte: now } } }),
+        notificationPage(tx, organisationId, userId, pages.notificationPage, PAGE_SIZE, true),
+      ]);
+      const scopedRelease = (release: typeof actions[number]['release']) => release?.organisationId === organisationId && release.productId === productId ? { id: release.id, version: release.version, status: release.status } : null;
+      return {
+        generatedAt: now.toISOString(),
+        summary: { actionCount, overdueActionCount, approvalCount, overdueApprovalCount, unreadNotificationCount: inbox.unreadCount, followUpCount, dueFollowUpCount },
+        actions: actions.map(action => ({ ...action, kind: 'ACTION', overdue: overdue(action.dueAt),
+          initiative: action.initiative?.organisationId === organisationId && action.initiative.productId === productId ? { id: action.initiative.id, name: action.initiative.name } : null,
+          requirement: action.requirement?.organisationId === organisationId && action.requirement.productId === productId ? { id: action.requirement.id, title: action.requirement.title, release: scopedRelease(action.requirement.release) } : null,
+          release: scopedRelease(action.release),
+        })),
+        approvals: approvals.map(approval => ({ ...approval, kind: 'APPROVAL', overdue: overdue(approval.dueAt) })),
+        followUps: followUps.map(action => ({ ...action, productId, due: !!action.followUpAt && action.followUpAt <= now, tracker: { id: action.tracker.id, title: personalTrackerTitle(action.tracker, userId) } })),
+        notifications: inbox.notifications,
+        pagination: {
+          actions: { page: pages.actionPage, pageSize: PAGE_SIZE, total: actionCount },
+          approvals: { page: pages.approvalPage, pageSize: PAGE_SIZE, total: approvalCount },
+          followUps: { page: pages.followUpPage, pageSize: PAGE_SIZE, total: followUpCount },
+          notifications: inbox.pagination,
+        },
+      };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 15000 });
   }
 
   @Get('products/:productId/reports/:reportType')

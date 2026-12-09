@@ -1,46 +1,45 @@
-import { NotFoundException } from '@nestjs/common';
-import { NotificationsController } from './notifications.controller';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { NotificationsController, inboxQuerySchema } from './notifications.controller';
+import { resolveNotificationTarget, visibleNotificationSql } from './notification-access';
+import { myWorkQuerySchema } from '../workspace-intelligence/workspace-intelligence.controller';
 
-describe('NotificationsController private action-item notifications', () => {
+describe('My Work and notification boundaries', () => {
   const req: any = { organisationMembership: { organisationId: 'org-a', userId: 'user-b' } };
-  let prisma: any;
-  let controller: NotificationsController;
-
-  beforeEach(() => {
-    prisma = {
-      actionItem: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue(null) },
-      notification: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue(null), update: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
-    };
-    controller = new NotificationsController(prisma);
+  it.each(['0', '-1', '01', '1.5', '1e2', '100001', '', ['1'], null])('rejects noncanonical or out-of-range inbox pages: %p', value => {
+    expect(inboxQuerySchema.safeParse({ page: value }).success).toBe(false);
+    expect(myWorkQuerySchema.safeParse({ actionPage: value }).success).toBe(false);
   });
-
-  it('limits notification feed to action items visible to the recipient', async () => {
-    await controller.list(req);
-    expect(prisma.actionItem.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ organisationId: 'org-a', OR: expect.arrayContaining([{ visibility: 'SHARED' }, { createdById: 'user-b' }]) }),
-    }));
-    expect(prisma.notification.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ organisationId: 'org-a', userId: 'user-b', OR: expect.arrayContaining([
-        { entityType: null }, { entityType: { not: 'ActionItem' } }, { entityType: 'ActionItem', entityId: { in: [] } },
-      ]) }),
-    }));
+  it('provides independent page defaults and rejects unexpected query fields', () => {
+    expect(myWorkQuerySchema.parse({ approvalPage: '2' })).toEqual({ actionPage: 1, approvalPage: 2, followUpPage: 1, notificationPage: 1 });
+    expect(myWorkQuerySchema.safeParse({ productId: 'foreign' }).success).toBe(false);
+    expect(inboxQuerySchema.safeParse({ page: '1', limit: '10000' }).success).toBe(false);
   });
-
-  it('does not mark an inaccessible private-task notification as read', async () => {
-    prisma.notification.findFirst.mockResolvedValue({ id: 'n-1', entityType: 'ActionItem', entityId: 'private-task', readAt: null });
-    await expect(controller.markRead(req, 'n-1')).rejects.toBeInstanceOf(NotFoundException);
-    expect(prisma.actionItem.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ id: 'private-task', organisationId: 'org-a', OR: expect.arrayContaining([{ visibility: 'SHARED' }, { createdById: 'user-b' }]) }),
-    }));
-    expect(prisma.notification.update).not.toHaveBeenCalled();
+  it('does not issue a database query for invalid inbox parameters', async () => {
+    const prisma: any = { $transaction: jest.fn() };
+    await expect(new NotificationsController(prisma).inbox(req, { page: '0' })).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
-
-  it('does not disclose hidden notification counts through mark-all-read', async () => {
-    expect(await controller.readAll(req)).toEqual({ updated: 0 });
-    expect(prisma.notification.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ organisationId: 'org-a', userId: 'user-b', readAt: null, OR: expect.arrayContaining([
-        { entityType: 'ActionItem', entityId: { in: [] } },
-      ]) }),
-    }));
+  it('never treats an unsupported stored entity type as an executable destination', async () => {
+    expect(await resolveNotificationTarget({} as any, 'org-a', 'user-b', 'javascript:alert(1)', 'anything')).toBeNull();
+  });
+  it('binds untrusted selectors as SQL values while retaining all private-record boundaries', () => {
+    const organisationId = "org' OR TRUE --";
+    const userId = "user' OR TRUE --";
+    const sql = visibleNotificationSql(organisationId, userId);
+    expect(sql.text).not.toContain(organisationId);
+    expect(sql.text).not.toContain(userId);
+    expect(sql.values).toContain(organisationId);
+    expect(sql.values).toContain(userId);
+    expect(sql.text).toContain('"PersonalActionShare"');
+    expect(sql.text).toContain('"PersonalTrackerShare"');
+    expect(sql.text).toContain('"createdById"');
+    expect(sql.text).toContain('"archivedAt" IS NULL');
+  });
+  it('does not return or mark a notification outside the visible recipient boundary', async () => {
+    const prisma: any = { $queryRaw: jest.fn().mockResolvedValue([]) };
+    await expect(new NotificationsController(prisma).markRead(req, 'n-1')).rejects.toBeInstanceOf(NotFoundException);
+    const query = prisma.$queryRaw.mock.calls[0][0];
+    expect(query.values).toEqual(expect.arrayContaining(['n-1', 'org-a', 'user-b']));
+    expect(query.text).toContain('COALESCE');
   });
 });

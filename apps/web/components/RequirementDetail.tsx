@@ -5,13 +5,14 @@ import { api, json } from '@/lib/api';
 import type { ActionItem, Release, Requirement } from '@/lib/types';
 
 type Comment = { id: string; body: string; kind?: string; sourceAuthor?: string | null; occurredAt?: string | null; createdAt: string; author?: { id: string; name?: string | null; email: string } };
-type Detail = { requirement: Requirement; actionItems: ActionItem[]; comments: Comment[] };
+type SourceFeedback = { id: string; text: string; source: string; status: string; severity: string; occurredAt: string };
+type Detail = { requirement: Requirement; actionItems: ActionItem[]; comments: Comment[]; sourceFeedback?: SourceFeedback[]; sourceFeedbackTotal?: number };
 const label = (value: string) => value.replaceAll('_', ' ').toLowerCase();
 const date = (value?: string | null) => value ? new Date(value).toLocaleDateString(undefined, { timeZone: 'UTC' }) : 'Not set';
 
-export default function RequirementDetail({ requirementId, organisationId, token, canWrite, revision, releases, onChanged, onClose, onOpenTask, onAddTask, onOpenRelease }: {
+export default function RequirementDetail({ requirementId, organisationId, token, canWrite, revision, releases, onChanged, onClose, onOpenTask, onAddTask, onOpenRelease, onOpenFeedback }: {
   requirementId: string; organisationId: string; token: string; canWrite: boolean; revision: number; releases: Release[]; onChanged: () => Promise<void>;
-  onClose: () => void; onOpenTask: (id: string) => void; onAddTask: (id: string) => void; onOpenRelease: (id: string) => void;
+  onClose: () => void; onOpenTask: (id: string) => void; onAddTask: (id: string) => void; onOpenRelease: (id: string) => void; onOpenFeedback: (id: string) => void;
 }) {
   const [data, setData] = useState<Detail | null>(null);
   const [error, setError] = useState('');
@@ -73,6 +74,7 @@ export default function RequirementDetail({ requirementId, organisationId, token
       <div className="requirement-summary"><span className="pill">{label(data.requirement.status)}</span><span>Owner: {data.requirement.owner || 'Unassigned'}</span><span>Priority: {label(data.requirement.priority || 'MEDIUM')}</span><span>Due: {date(data.requirement.dueAt)}</span>{data.requirement.externalRef && <span>Reference: {data.requirement.externalRef}</span>}</div>
       <dl className="requirement-copy">{data.requirement.problem && <><dt>Problem</dt><dd>{data.requirement.problem}</dd></>}<dt>Acceptance criteria</dt><dd>{data.requirement.acceptance || 'Describe how you will check that this requirement is complete.'}</dd></dl>
       {data.requirement.userStory && <details><summary>Additional context</summary><dl className="requirement-copy"><dt>User story</dt><dd>{data.requirement.userStory}</dd></dl></details>}
+      {!!data.sourceFeedback?.length && <section className="source-feedback"><h4>Source requests</h4><p className="muted small-text">{data.sourceFeedbackTotal || data.sourceFeedback.length} linked requests{(data.sourceFeedbackTotal || 0) > data.sourceFeedback.length ? ` · latest ${data.sourceFeedback.length} shown` : ''}</p><div className="compact-list">{data.sourceFeedback.map(feedback => <button type="button" className="compact-item linked-task" key={feedback.id} onClick={() => onOpenFeedback(feedback.id)}><div><b>{feedback.text}</b><small>{feedback.source} · {label(feedback.status)} · {new Date(feedback.occurredAt).toLocaleDateString()}</small></div><span aria-hidden="true">→</span></button>)}</div></section>}
       {canWrite && <form className="requirement-release-plan" onSubmit={saveRelease}>
         <label>Release plan<select aria-label="Release plan" value={releaseChoice} disabled={busy || releaseLocked} onChange={e => { setReleaseChoice(e.target.value); setLinkNotice(''); }}><option value="">Automatic draft on completion</option>{releaseOptions.map(release => <option key={release.id} value={release.id}>{release.version}{release.status !== 'PLANNING' ? ` · ${label(release.status)}` : ''}</option>)}</select></label>
         <button type="submit" className="secondary" disabled={busy || releaseLocked || releaseChoice === (data.requirement.releaseId || '')}>Save release link</button>

@@ -19,10 +19,12 @@ const ExcelJS = require('exceljs');
 const { PrismaClient } = require('@prisma/client');
 if (!process.env.DATABASE_URL) throw new Error('Use a disposable migrated DATABASE_URL.');
 const work = await mkdtemp(resolve(tmpdir(), 'product-os-browser-'));
+const screenshot = process.env.BROWSER_SCREENSHOT_PATH;
 const prisma = new PrismaClient();
 const children = [];
 const logs = [];
 const errors = [];
+const delayedReleases = [];
 let browser;
 let organisation;
 let checks = 0;
@@ -64,13 +66,31 @@ async function navigate(page, group, item) {
   await page.locator('nav button:not([aria-expanded])').filter({ hasText: new RegExp(`${item}$`) }).click();
   await page.locator('nav button[aria-current=page]').filter({ hasText: new RegExp(`${item}$`) }).waitFor({ state: 'attached' });
 }
+async function selectProduct(page, option) {
+  const selector = page.getByLabel('Product', { exact: true });
+  const menu = page.locator('.mobile-nav-toggle');
+  if (!await selector.isVisible()) await menu.click();
+  await selector.selectOption(option);
+  if (await menu.isVisible() && await menu.getAttribute('aria-expanded') === 'true') await page.keyboard.press('Escape');
+}
+async function withDeadline(promise, label) {
+  let timer;
+  try { return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`Timed out waiting for ${label}`)), 15000); })]); }
+  finally { clearTimeout(timer); }
+}
+async function settleFrames(page) {
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
 async function login(page, email, password) {
+  await page.bringToFront();
   await page.goto('http://localhost:3002', { waitUntil: 'domcontentloaded' });
   await page.getByLabel('Email address').fill(email);
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
-  // Wait for the selected workspace to finish loading before testing its navigation.
+  // New products sort first. Choose the original fixture explicitly, including in the mobile drawer.
+  await page.getByLabel('Product', { exact: true }).locator('option').filter({ hasText: /^Workbook browser product$/ }).waitFor({ state: 'attached' });
+  await selectProduct(page, { label: 'Workbook browser product' });
   await page.getByRole('heading', { name: 'Workbook browser product', exact: true }).waitFor();
 }
 try {
@@ -88,7 +108,10 @@ try {
   const launch = { headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] };
   if (process.env.CHROMIUM_PACKAGE_PATH) {
     const { default: binary } = await import(pathToFileURL(require.resolve(process.env.CHROMIUM_PACKAGE_PATH)).href);
-    launch.executablePath = await binary.executablePath(); launch.args = binary.args;
+    launch.executablePath = await binary.executablePath();
+    // Retain constrained-runtime defaults, while exercising normal web security.
+    launch.args = [...new Set([...binary.args, ...launch.args])]
+      .filter(flag => !['--disable-web-security', '--allow-running-insecure-content'].includes(flag));
   } else if (process.env.CHROMIUM_EXECUTABLE) launch.executablePath = process.env.CHROMIUM_EXECUTABLE;
   browser = await chromium.launch(launch);
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } }); context.setDefaultTimeout(15000);
@@ -230,9 +253,183 @@ try {
   check((await plannedCard.locator('.release-work-warning').innerText()).includes('1 shared action point needs completion'), 'Reopened work is clearly shown before release readiness');
   console.log('Browser check: release assignment and linked-work navigation verified.');
 
+  // A request becomes a requirement and keeps its source and release navigation.
+  const requestText = 'Customers cannot find the onboarding checklist after signing in';
+  await navigate(page, 'Requirements', 'Requests & feedback');
+  const feedbackForm = page.locator('#feedback-form');
+  await feedbackForm.getByLabel('Feedback description', { exact: true }).fill(requestText);
+  await feedbackForm.getByLabel('Source', { exact: true }).fill('Browser customer interview');
+  const feedbackResponse = page.waitForResponse(response => response.url().endsWith(`/api/products/${product.id}/feedback`) && response.request().method() === 'POST');
+  await feedbackForm.getByRole('button', { name: 'Save feedback', exact: true }).click();
+  const sourceFeedback = await (await feedbackResponse).json();
+  const feedbackDetail = page.locator('.feedback-detail');
+  await feedbackDetail.getByRole('heading', { name: 'Request details', exact: true }).waitFor();
+  check(await feedbackForm.getByLabel('Feedback description', { exact: true }).inputValue() === '', 'Feedback creation resets the form and opens the saved request');
+  await feedbackDetail.getByRole('button', { name: 'Create requirement from request', exact: true }).click();
+  await feedbackDetail.getByLabel('Requirement title', { exact: true }).fill('Make onboarding checklist discoverable');
+  await feedbackDetail.getByLabel('Acceptance criteria', { exact: true }).fill('A new user can open the checklist from the first screen');
+  const convertedResponse = page.waitForResponse(response => response.url().endsWith(`/api/feedback/${sourceFeedback.id}/requirement`) && response.request().method() === 'POST');
+  await feedbackDetail.getByRole('button', { name: 'Create and open requirement', exact: true }).click();
+  const converted = await (await convertedResponse).json();
+  await detail.getByRole('heading', { name: 'Make onboarding checklist discoverable', exact: true }).waitFor();
+  check(converted.created && await detail.locator('.requirement-copy').getByText(requestText, { exact: true }).isVisible(), 'Converting a request opens its requirement with the source text as Problem');
+  await detail.locator('.source-feedback').getByRole('button', { name: new RegExp(`^${requestText}`) }).click();
+  await feedbackDetail.getByRole('heading', { name: 'Request details', exact: true }).waitFor();
+  check(await feedbackDetail.getByLabel('Linked requirement', { exact: true }).inputValue() === converted.requirement.id, 'Source request backlink opens the same linked feedback record');
+  await feedbackDetail.getByLabel('Linked requirement', { exact: true }).selectOption(taskRow.requirementId);
+  const relinkResponse = page.waitForResponse(response => response.url().endsWith(`/api/feedback/${sourceFeedback.id}`) && response.request().method() === 'PATCH');
+  await feedbackDetail.getByRole('button', { name: 'Save requirement link', exact: true }).click();
+  check((await relinkResponse).status() === 200, 'A request can link to an existing requirement');
+  await feedbackDetail.getByRole('button', { name: 'Improve onboarding →', exact: true }).waitFor();
+  await feedbackDetail.getByRole('button', { name: 'View release Planned joint release →', exact: true }).click();
+  await plannedCard.getByRole('heading', { name: 'Planned joint release', exact: true }).waitFor();
+  check(await plannedCard.isVisible(), 'Request delivery link opens the requirement’s planned release');
+  check((await prisma.feedback.findUnique({ where: { id: sourceFeedback.id } })).status === 'OPEN', 'Connecting delivery preserves the feedback’s own status');
+  console.log('Browser check: request, requirement and release connections verified.');
+
+  // Assigned work opens the exact task and completion removes it from the personal queue.
+  await navigate(page, 'My Work', 'My Work');
+  const assignedQueue = page.locator('#my-work-actions');
+  await assignedQueue.getByRole('button', { name: /^Validate onboarding/ }).click();
+  await linkedCard.waitFor();
+  check((await linkedCard.getAttribute('class')).includes('task-card-focused'), 'My Work opens and focuses the assigned task');
+  const queueCompletedResponse = page.waitForResponse(response => response.url().endsWith(`/api/action-items/${taskRow.id}`) && response.request().method() === 'PATCH');
+  await linkedCard.locator('select').first().selectOption('DONE');
+  check((await queueCompletedResponse).status() === 200, 'Assigned task can be completed through its task card');
+  await navigate(page, 'My Work', 'My Work');
+  await assignedQueue.waitFor();
+  check(await assignedQueue.getByRole('button', { name: /^Validate onboarding/ }).count() === 0, 'Completed task disappears from My Work without reloading the page');
+  await navigate(page, 'My Work', 'Tasks');
+  const restoreTaskResponse = page.waitForResponse(response => response.url().endsWith(`/api/action-items/${taskRow.id}`) && response.request().method() === 'PATCH');
+  await linkedCard.locator('select').first().selectOption('IN_PROGRESS');
+  check((await restoreTaskResponse).status() === 200, 'Task can be reopened for the remaining release and viewer checks');
+
+  // Personal activity and scheduled follow-ups lead back to the accessible action.
+  const tracker = await api(`/products/${product.id}/personal-trackers`, 'POST', { title: 'Private browser follow-up tracker' }, owner.accessToken, organisation.id);
+  const personalAction = await api(`/personal-trackers/${tracker.id}/actions`, 'POST', { title: 'Private browser follow-up action', priority: 'HIGH', followUpAt: new Date(Date.now() - 86400000).toISOString() }, owner.accessToken, organisation.id);
+  await navigate(page, 'My Work', 'My Work');
+  const followUpQueue = page.locator('#my-work-follow-ups');
+  await followUpQueue.getByRole('button', { name: /^Private browser follow-up action/ }).click();
+  const personalCard = page.locator(`#personal-action-record-${personalAction.id}`);
+  await personalCard.waitFor();
+  check((await personalCard.getAttribute('class')).includes('task-card-focused'), 'My Work follow-up opens and focuses the personal action');
+  await personalCard.locator('input[name=note]').fill('Confirmed the browser follow-up and recorded the next step');
+  const personalUpdateResponse = page.waitForResponse(response => response.url().endsWith(`/api/personal-actions/${personalAction.id}/updates`) && response.request().method() === 'POST');
+  await personalCard.getByRole('button', { name: 'Add update', exact: true }).click();
+  check((await personalUpdateResponse).status() === 201, 'Personal action accepts a progress update');
+  const timelineEvent = page.locator('.personal-timeline-event').filter({ hasText: 'Confirmed the browser follow-up and recorded the next step' });
+  await timelineEvent.waitFor();
+  await page.getByLabel('Filter personal action points', { exact: true }).selectOption('DONE');
+  check(await personalCard.count() === 0, 'Personal action filtering is active before following its activity link');
+  await timelineEvent.getByRole('button', { name: 'Private browser follow-up action', exact: true }).click();
+  await personalCard.waitFor();
+  check(await page.getByLabel('Filter personal action points', { exact: true }).inputValue() === 'ALL' && (await personalCard.getAttribute('class')).includes('task-card-focused'), 'Activity backlink resets filters and focuses the correct personal action');
+  const trackerCard = page.locator(`#personal-tracker-record-${tracker.id}`);
+  await trackerCard.getByRole('button', { name: '＋ Capture from notes', exact: true }).click();
+  await trackerCard.getByLabel('Paste meeting notes', { exact: true }).fill('Review captured actions');
+  await trackerCard.getByRole('button', { name: 'Prepare action drafts', exact: true }).click();
+  const capturedInput = trackerCard.getByLabel('Draft action 1', { exact: true });
+  await capturedInput.fill('');
+  await capturedInput.pressSequentially('Keep every typed character');
+  check(await capturedInput.inputValue() === 'Keep every typed character' && await capturedInput.evaluate(element => element === document.activeElement), 'Typing a captured action preserves every character and input focus');
+  console.log('Browser check: My Work task, follow-up and personal activity connections verified.');
+
+  // Create another product after sign-in so its first notification tests the cached-product fallback.
+  const secondary = await api('/products', 'POST', { name: 'Secondary browser product' }, owner.accessToken, organisation.id);
+  const secondaryTask = await api(`/products/${secondary.id}/action-items`, 'POST', { title: 'Cross-product task from an update', visibility: 'SHARED', assigneeId: owner.user.id }, owner.accessToken, organisation.id);
+  const crossNotification = await prisma.notification.create({ data: { organisationId: organisation.id, userId: owner.user.id, type: 'ACTION_ASSIGNED', title: 'Browser cross-product assignment', body: 'Open the task in the second product', entityType: 'ActionItem', entityId: secondaryTask.id } });
+  await navigate(page, 'My Work', 'My Work');
+  const crossUpdate = page.locator('#my-work-notifications .compact-item').filter({ hasText: 'Browser cross-product assignment' });
+  await crossUpdate.getByRole('button', { name: 'Open related record', exact: true }).click();
+  const secondaryCard = page.locator(`#action-record-${secondaryTask.id}`);
+  await secondaryCard.waitFor();
+  check(await page.getByLabel('Product', { exact: true }).inputValue() === secondary.id && (await secondaryCard.getAttribute('class')).includes('task-card-focused'), 'Workspace-wide update opens the correct product and task without a page reload');
+  check(!!(await prisma.notification.findUnique({ where: { id: crossNotification.id } })).readAt, 'Opening a My Work update marks it read');
+  const returnNotification = await prisma.notification.create({ data: { organisationId: organisation.id, userId: owner.user.id, type: 'ACTION_ASSIGNED', title: 'Browser return to original task', body: 'Review the original task', entityType: 'ActionItem', entityId: taskRow.id } });
+  await navigate(page, 'My Work', 'Notifications');
+  await page.locator(`#notification-record-${returnNotification.id}`).getByRole('button', { name: 'Open record', exact: true }).click();
+  await linkedCard.waitFor();
+  check(await page.getByLabel('Product', { exact: true }).inputValue() === product.id && (await linkedCard.getAttribute('class')).includes('task-card-focused'), 'Notifications inbox opens its actual record in the original product');
+  check(!!(await prisma.notification.findUnique({ where: { id: returnNotification.id } })).readAt, 'Opening an inbox record synchronizes read status');
+
+  // Hold the second product’s feedback response while switching away, then release it late.
+  const secondaryFeedback = await api(`/products/${secondary.id}/feedback`, 'POST', { text: 'Secondary browser signal', source: 'Browser test' }, owner.accessToken, organisation.id);
+  await navigate(page, 'Requirements', 'Requests & feedback');
+  await page.getByRole('button', { name: requestText, exact: true }).waitFor();
+  let releaseFeedback, feedbackStarted, feedbackDone, delayedFeedback = false;
+  const feedbackGate = new Promise(resolve => { releaseFeedback = resolve; delayedReleases.push(resolve); });
+  const feedbackIntercepted = new Promise(resolve => { feedbackStarted = resolve; });
+  const feedbackHandled = new Promise(resolve => { feedbackDone = resolve; });
+  const secondaryFeedbackUrl = `http://localhost:3000/api/products/${secondary.id}/feedback`;
+  const delayFeedback = async route => {
+    if (route.request().method() !== 'GET' || delayedFeedback) return route.continue();
+    delayedFeedback = true; feedbackStarted(); await feedbackGate;
+    // Aborted obsolete fetches may discard the interception before it is fulfilled.
+    try { await route.fulfill({ status: 200, contentType: 'application/json', json: [{ ...secondaryFeedback, text: 'Late secondary response must stay hidden' }] }); } catch (error) { if (!/closed|interception|handled|cancel/i.test(error.message)) throw error; } finally { feedbackDone(); }
+  };
+  await page.route(secondaryFeedbackUrl, delayFeedback);
+  await selectProduct(page, secondary.id);
+  await withDeadline(feedbackIntercepted, 'delayed product feedback request');
+  await page.getByText('Loading this product…', { exact: true }).waitFor();
+  check(await page.getByRole('button', { name: requestText, exact: true }).count() === 0, 'Product loading gate hides records from the previous product');
+  const primaryReload = page.waitForResponse(response => response.url().endsWith(`/api/products/${product.id}/feedback`) && response.request().method() === 'GET');
+  await selectProduct(page, product.id);
+  await primaryReload;
+  await page.getByRole('button', { name: requestText, exact: true }).waitFor();
+  releaseFeedback(); await withDeadline(feedbackHandled, 'late product feedback response'); await page.unroute(secondaryFeedbackUrl, delayFeedback); await settleFrames(page);
+  check(await page.getByRole('button', { name: requestText, exact: true }).isVisible() && !((await page.locator('main').innerText()).includes('Late secondary response must stay hidden')), 'Late old-product response cannot overwrite the current product');
+
+  // A late discussion response must not replace the task discussion selected afterward.
+  await api(`/action-items/${manualTask.id}/comments`, 'POST', { body: 'Current second-task discussion stays visible' }, owner.accessToken, organisation.id);
+  await navigate(page, 'My Work', 'Tasks');
+  let releaseDiscussion, discussionStarted, discussionDone;
+  const discussionGate = new Promise(resolve => { releaseDiscussion = resolve; delayedReleases.push(resolve); });
+  const discussionIntercepted = new Promise(resolve => { discussionStarted = resolve; });
+  const discussionHandled = new Promise(resolve => { discussionDone = resolve; });
+  const originalDiscussionUrl = `http://localhost:3000/api/action-items/${taskRow.id}/comments`;
+  const delayDiscussion = async route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    discussionStarted(); await discussionGate;
+    try { await route.fulfill({ status: 200, contentType: 'application/json', json: [{ id: 'late-discussion', body: 'Late original discussion must stay hidden', kind: 'COMMENT', createdAt: new Date().toISOString(), author: { name: 'Browser Owner', email: owner.user.email } }] }); } catch (error) { if (!/closed|interception|handled|cancel/i.test(error.message)) throw error; } finally { discussionDone(); }
+  };
+  await page.route(originalDiscussionUrl, delayDiscussion);
+  await linkedCard.getByRole('button', { name: 'Discussion / comments', exact: true }).click();
+  await withDeadline(discussionIntercepted, 'delayed task discussion request');
+  await page.locator(`#action-record-${manualTask.id}`).getByRole('button', { name: 'Discussion / comments', exact: true }).click();
+  await page.getByText('Current second-task discussion stays visible', { exact: true }).waitFor();
+  releaseDiscussion(); await withDeadline(discussionHandled, 'late task discussion response'); await page.unroute(originalDiscussionUrl, delayDiscussion); await settleFrames(page);
+  check(await page.getByText('Current second-task discussion stays visible', { exact: true }).isVisible() && await page.getByText('Late original discussion must stay hidden', { exact: true }).count() === 0, 'Late task discussion cannot replace the current task’s comments');
+  console.log('Browser check: notification routing and stale-response isolation verified.');
+
+  const viewerApproval = await api(`/products/${product.id}/approvals`, 'POST', { targetType: 'REQUIREMENT', targetId: taskRow.requirementId, title: 'Review browser onboarding requirement', rationale: 'Confirm the requirement is suitable for the next delivery step', approverUserId: viewer.user.id }, owner.accessToken, organisation.id);
+
+  if (screenshot) await page.screenshot({ path: screenshot, fullPage: true });
+  // These sessions run sequentially. Release finished pages before starting another
+  // so constrained headless Chromium can keep actionability frames responsive.
+  await context.close();
+
   const viewerContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } }); viewerContext.setDefaultTimeout(15000);
   const viewerPage = await viewerContext.newPage(); viewerPage.on('pageerror', error => errors.push(error.message));
   await login(viewerPage, viewer.user.email, password);
+  await navigate(viewerPage, 'My Work', 'My Work');
+  const viewerQueue = viewerPage.locator('#my-work-approvals');
+  await viewerQueue.getByRole('button', { name: /^Review browser onboarding requirement/ }).waitFor();
+  check(!(await viewerPage.locator('#my-work-follow-ups').innerText()).includes('Private browser follow-up action'), 'Viewer My Work excludes another member’s private personal follow-up');
+  await viewerQueue.getByRole('button', { name: /^Review browser onboarding requirement/ }).click();
+  const approvalRow = viewerPage.locator(`#approval-record-${viewerApproval.id}`);
+  await approvalRow.waitFor();
+  check((await approvalRow.getAttribute('class')).includes('register-row-focused'), 'My Work approval opens and focuses its exact request');
+  check(await viewerPage.getByRole('button', { name: 'Submit approval request', exact: true }).count() === 0, 'Viewer cannot create approval requests');
+  await approvalRow.getByRole('button', { name: 'Approve', exact: true }).click();
+  await approvalRow.getByLabel('Decision note for Review browser onboarding requirement', { exact: true }).fill('The requirement is clear and the source request is traceable');
+  const decisionResponse = viewerPage.waitForResponse(response => response.url().endsWith(`/api/products/${product.id}/approvals/${viewerApproval.id}/decision`) && response.request().method() === 'PATCH');
+  await approvalRow.getByRole('button', { name: 'Confirm approval', exact: true }).click();
+  check((await decisionResponse).status() === 200, 'Assigned viewer can record the explicitly authorised approval decision');
+  await approvalRow.getByText('approved', { exact: true }).waitFor();
+  await navigate(viewerPage, 'My Work', 'My Work');
+  await viewerQueue.getByText('No approvals are waiting for your decision.', { exact: true }).waitFor();
+  check(await viewerQueue.getByRole('button', { name: /^Review browser onboarding requirement/ }).count() === 0, 'Decided approval leaves the My Work queue immediately');
+  console.log('Browser check: assigned approval decision and private follow-up boundary verified.');
   await navigate(viewerPage, 'Requirements', 'Requirements');
   await viewerPage.getByRole('button', { name: 'Import / export workbook' }).click();
   const viewerDialog = viewerPage.getByRole('dialog');
@@ -249,6 +446,7 @@ try {
   await viewerRelease.getByRole('button', { name: 'View linked work', exact: true }).click();
   await viewerRelease.getByRole('progressbar', { name: '0 of 1 shared action points complete', exact: true }).waitFor();
   check(!(await viewerRelease.locator('.release-work').innerText()).includes('Private build note') && await viewerRelease.locator('.check-row input:not(:disabled)').count() === 0, 'Viewer can inspect shared release work but cannot edit readiness');
+  await viewerContext.close();
 
   const mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }); mobileContext.setDefaultTimeout(15000);
   const mobilePage = await mobileContext.newPage(); mobilePage.on('pageerror', error => errors.push(error.message));
@@ -274,6 +472,14 @@ try {
   await mobileRelease.getByRole('button', { name: 'View linked work', exact: true }).click();
   await mobileRelease.getByRole('progressbar', { name: '0 of 1 shared action points complete', exact: true }).waitFor();
   check(await mobilePage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Expanded linked work fits a mobile viewport');
+  await navigate(mobilePage, 'My Work', 'My Work');
+  const mobileAssigned = mobilePage.locator('#my-work-actions').getByRole('button', { name: /^Validate onboarding/ });
+  await mobileAssigned.waitFor();
+  check(await mobilePage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'My Work queues fit a mobile viewport');
+  await mobileAssigned.click();
+  const mobileTask = mobilePage.locator(`#action-record-${taskRow.id}`);
+  await mobileTask.waitFor();
+  check((await mobileTask.getAttribute('class')).includes('task-card-focused'), 'Mobile My Work opens the selected task');
 
   await menu.click();
   await mobilePage.getByRole('button', { name: 'Sign out', exact: true }).click();
@@ -281,15 +487,24 @@ try {
   check(await mobilePage.locator('.sidebar').count() === 0, 'Signing out from mobile navigation returns to sign-in');
   check(await mobilePage.evaluate(() => document.body.style.overflow) === originalOverflow, 'Mobile sign-out restores body scrolling');
   console.log('Browser check: mobile navigation and responsive layout verified.');
-  const screenshot = process.env.BROWSER_SCREENSHOT_PATH || resolve(work, 'workbook-workflow.png');
-  await page.screenshot({ path: screenshot, fullPage: true });
   check(errors.length === 0, `No browser runtime errors: ${errors.join('; ')}`);
-  console.log(`PASS: ${checks} Chromium workflow checks. Screenshot: ${screenshot}`);
+  console.log(`PASS: ${checks} Chromium workflow checks.${screenshot ? ` Screenshot: ${screenshot}` : ''}`);
 } catch (error) {
-  if (browser) for (const context of browser.contexts()) for (const page of context.pages()) console.error((await page.locator('body').innerText()).slice(0,11000));
+  if (browser) for (const context of browser.contexts()) for (const page of context.pages()) {
+    console.error('Browser focus state:', await page.evaluate(() => ({
+      tag: document.activeElement?.tagName, id: document.activeElement?.id,
+      label: document.activeElement?.getAttribute('aria-label'),
+      inDrawer: document.getElementById('workspace-navigation')?.contains(document.activeElement),
+      menuExpanded: document.querySelector('.mobile-nav-toggle')?.getAttribute('aria-expanded'),
+      documentVisible: document.visibilityState, documentFocused: document.hasFocus(),
+      mainInert: document.querySelector('main')?.hasAttribute('inert'),
+    })));
+    console.error((await page.locator('body').innerText()).slice(0,11000));
+  }
   console.error(logs.join('').slice(-6000));
   throw error;
 } finally {
+  for (const release of delayedReleases) release();
   await browser?.close();
   for (const child of children) child.kill('SIGTERM');
   if (organisation) {
