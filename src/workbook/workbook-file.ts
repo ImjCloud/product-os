@@ -12,6 +12,13 @@ export const HEADERS = {
   'Comments & Feedback': ['Reference', 'Record type', 'Record reference', 'Type', 'Comment', 'Provided by', 'Comment date', 'Record ID'],
 } as const;
 export type WorkbookSheet = keyof typeof HEADERS;
+// Keep the complete accepted format above for older workbooks and safe exports.
+// New templates contain only these everyday development fields.
+export const VISIBLE_HEADERS = {
+  Requirements: ['Reference', 'Title', 'Acceptance criteria', 'Owner', 'Priority', 'Status', 'Due date'],
+  'Action Points': ['Reference', 'Requirement reference', 'Title', 'Description', 'Owner email', 'Priority', 'Status', 'Due date', 'Visibility'],
+  'Comments & Feedback': ['Reference', 'Record type', 'Record reference', 'Type', 'Comment'],
+} as const satisfies Record<WorkbookSheet, readonly string[]>;
 export type WorkbookIssue = { sheet: string; row: number; column: string; message: string };
 export type WorkbookRow = { sheet: WorkbookSheet; row: number; values: Record<string, string | number> };
 export type ParsedWorkbook = { rows: WorkbookRow[]; issues: WorkbookIssue[] };
@@ -197,44 +204,44 @@ export async function parseWorkbook(buffer: Buffer): Promise<ParsedWorkbook> {
   return { rows, issues };
 }
 
-export async function writeWorkbook(data: WorkbookData = {}): Promise<Buffer> {
+/** No data produces a clean template; supplying data preserves export fields out of view. */
+export async function writeWorkbook(data?: WorkbookData): Promise<Buffer> {
+  const isExport = data !== undefined;
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Product OS';
   const instructions = workbook.addWorksheet('Instructions');
   instructions.columns = [{ header: 'Step / field', key: 'field', width: 30 }, { header: 'How to use this workbook', key: 'help', width: 115 }];
   const guidance = [
-    ['1. Fill the relevant sheets', 'Requirements describe what to build. Action Points are tasks needed to deliver a requirement. Fill any combination of the three data sheets; leave unused sheets empty. Examples appear only here and are not imported.'],
-    ['2. Give each row a reference', 'Use unique references such as REQ-001, TASK-001 and NOTE-001. Reference and Title are required for requirements/tasks. References connect related records without depending on row order.'],
-    ['3. Link tasks', 'Set Requirement reference to a requirement Reference from this workbook or the selected product. Example: TASK-001 → REQ-001. Leave it blank for a standalone task.'],
-    ['4. Add comments / feedback', 'Enter Reference, Record type, Record reference and Comment. Use REQUIREMENT or ACTION_POINT as the Record type. Comments are appended to the correct record; existing comments cannot be overwritten.'],
-    ['5. Preview, then import', 'Upload the .xlsx file in the selected product. Review counts, changes and row errors. Nothing is saved until you confirm a valid preview. The complete batch succeeds or no records are changed.'],
-    ['Updating existing records', 'Download Export current data, edit it, then upload it. Keep Record ID and Updated at unchanged. New rows leave both blank. Repeating the same reference with identical data is unchanged; changed existing records need an export. If data changed since export, download a fresh export.'],
-    ['Owners', 'Owner on a requirement is an accountable-owner label. Owner email on a task must exactly match an existing member of the selected organisation. Leave it blank for an unassigned task.'],
-    ['Task visibility', 'PRIVATE is the default and keeps the task visible to its creator. Choose SHARED to assign another organisation member and allow the team to access the task. Private tasks cannot be assigned to another member through this workbook.'],
-    ['Dates', 'Use real Excel dates or YYYY-MM-DD (for example 2026-12-15). Start date must not follow Due date. Updated at is the exported UTC version timestamp, not a date to edit.'],
-    ['Comments: attribution', 'Provided by and Comment date describe the original source. Product OS records the signed-in importer separately. They do not impersonate another account or change the audit history.'],
-    ['Optional fields', 'Blank optional fields use sensible defaults for new records. Exported existing rows represent their complete editable values; clearing an optional value clears it on import. Missing optional columns preserve existing values.'],
-    ['Initiative ID', 'Optional. Use an initiative ID belonging to this same product, or retain the value from an export.'],
-    ['RICE prioritisation', 'Reach: whole number 0–1,000,000; Impact: 0–10; Confidence: percentage 0–100; Effort: greater than 0 up to 100,000. New defaults are 100, 1, 50 and 2.'],
-    ['Limits / safety', 'Maximum 5 MB and 1,000 populated rows in total. Keep sheet names and headers. No formulas, hyperlinks, macros, merged cells or external connections. Save as .xlsx. Omitted records are never deleted.'],
+    ['1. Describe the work', 'Requirements describe what to build; Acceptance criteria describe how to know it works. Action Points are the tasks needed to deliver it. Fill only the sheets you need. Reference and Title are required for each requirement or task.'],
+    ['2. Connect the tasks', 'Use unique references such as REQ-001 and TASK-001. Put REQ-001 in a task’s Requirement reference to link it. Leave that field blank for a standalone task. Keep references unchanged when updating.'],
+    ['3. Add optional feedback', 'Use Comments & Feedback for notes on either a requirement or a task. Enter a unique note Reference, Record type (REQUIREMENT or ACTION_POINT), Record reference and Comment. Choose FEEDBACK if needed; blank Type means COMMENT. Add a new row for a correction; existing notes cannot be overwritten.'],
+    ['4. Preview and import', 'Upload the .xlsx file in the selected product and review the preview. Correct any row errors, then confirm. The complete batch succeeds or no records are changed. Examples below are not imported.'],
+    ['Owners and visibility', 'Owner is a label on a requirement. Owner email on a task must match a current organisation member. Tasks default to PRIVATE, visible only to their creator. Choose SHARED to make a task visible to the team or assign another member. Leave Owner email blank for an unassigned task.'],
+    ['Dates and defaults', 'Use Excel dates or YYYY-MM-DD, for example 2026-12-15. Priority defaults to MEDIUM; new requirements start in DISCOVERY and tasks in TODO. Optional details and due dates can stay blank. Use the dropdowns for other values.'],
+    ['Updating existing work', 'Choose Export current records, edit the visible cells and upload it. Exports keep matching and version details in hidden columns automatically: leave those columns intact. If a record changed since export, export again. Use a fresh template for new work. Older templates are still accepted.'],
+    ['Keeping existing details', 'Exports retain other saved details out of view. Clearing optional text or a due date removes that value; blank dropdowns keep the current value or use defaults. Removing a column preserves its existing values. Missing records are never deleted. Existing comments and attribution are preserved.'],
+    ['File limits', 'Save as .xlsx, up to 5 MB and 1,000 populated rows across all data sheets. Keep sheet names and headers. Use plain text, numbers and dates; no formulas, hyperlinks, macros, merged cells or external connections.'],
     ['Requirement example', 'Reference: REQ-001 | Title: Customers can reset their password | Acceptance criteria: A valid reset link allows a new password | Owner: Product lead | Status: SCOPED'],
     ['Task example', 'Reference: TASK-001 | Requirement reference: REQ-001 | Title: Build reset-password form | Owner email: existing.member@example.com | Due date: 2026-12-15 | Visibility: SHARED'],
-    ['Comment example', 'Reference: NOTE-001 | Record type: ACTION_POINT | Record reference: TASK-001 | Type: FEEDBACK | Comment: Add a clear success message | Provided by: Usability review'],
+    ['Comment example', 'Reference: NOTE-001 | Record type: ACTION_POINT | Record reference: TASK-001 | Type: FEEDBACK | Comment: Add a clear success message'],
   ];
   guidance.forEach(([field, help]) => instructions.addRow({ field, help }));
   instructions.eachRow(row => { row.alignment = { vertical: 'top', wrapText: true }; if (row.number > 1) row.height = 45; });
   for (const name of Object.keys(HEADERS) as WorkbookSheet[]) {
     const sheet = workbook.addWorksheet(name);
-    sheet.columns = HEADERS[name].map(header => ({ header, key: header, width: ['Problem', 'User story', 'Acceptance criteria', 'Description', 'Comment'].includes(header) ? 55 : header === 'Title' ? 42 : 24 }));
+    const visible: readonly string[] = VISIBLE_HEADERS[name];
+    const headers = [...visible, ...(isExport ? HEADERS[name].filter(header => !visible.includes(header)) : [])];
+    sheet.columns = headers.map(header => ({ header, key: header, hidden: !visible.includes(header), width: ['Problem', 'User story', 'Acceptance criteria', 'Description', 'Comment'].includes(header) ? 55 : header === 'Title' ? 42 : 24 }));
     sheet.views = [{ state: 'frozen', ySplit: 1 }];
-    sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: HEADERS[name].length } };
+    // Include hidden fields in the filter range so sorting keeps them with their record.
+    sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: (data?.[name]?.length || 0) + 1, column: headers.length } };
     sheet.columns.forEach(column => { column.alignment = { vertical: 'top', wrapText: true }; column.numFmt = '@'; });
-    for (const entry of data[name] || []) {
+    for (const entry of data?.[name] || []) {
       // ExcelJS string values stay string cells, including text beginning =, +, - or @.
-      sheet.addRow(HEADERS[name].map(header => entry[header] ?? null));
+      sheet.addRow(headers.map(header => entry[header] ?? null));
     }
     for (const [header, options] of Object.entries(lists[name] || {})) {
-      const column = (HEADERS[name] as readonly string[]).indexOf(header) + 1;
+      const column = headers.indexOf(header) + 1;
       for (let row = 2; row <= MAX_WORKBOOK_ROWS + 1; row++) sheet.getCell(row, column).dataValidation = {
         type: 'list', allowBlank: true, formulae: [`"${options.join(',')}"`],
         showErrorMessage: true, errorStyle: 'stop', errorTitle: 'Choose a listed value', error: 'Use the dropdown or leave this optional field blank.',
@@ -248,6 +255,7 @@ export async function writeWorkbook(data: WorkbookData = {}): Promise<Buffer> {
       cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
       cell.alignment = { vertical: 'middle', wrapText: true };
       if (sheet.name !== 'Instructions' && requiredHeaders[sheet.name as WorkbookSheet].includes(String(cell.value))) cell.note = 'Required column. See Instructions for guidance.';
+      else if (sheet.getColumn(cell.col).hidden) cell.note = 'Preserved export detail. Leave hidden columns unchanged when editing the visible fields.';
     });
   }
   return Buffer.from(await workbook.xlsx.writeBuffer());

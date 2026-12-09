@@ -5,6 +5,7 @@ import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.gu
 import { assertCanWrite } from '../auth/roles';
 import { createActionItemSchema, updateActionItemSchema } from './action-items.schemas';
 import { buildActionItemActivity } from './action-item-activity';
+import { createReleasesForCompletedRequirements, isCompletionTransition, lockProductForMutation } from '../releases/release-completion';
 function parse(schema: any, value: unknown) { const p = schema.safeParse(value); if (!p.success) throw new BadRequestException(p.error.flatten()); return p.data; }
 @Controller()
 @UseGuards(OrganisationGuard)
@@ -16,29 +17,78 @@ export class ActionItemsController {
     if (priority && !['LOW','MEDIUM','HIGH','URGENT'].includes(priority)) throw new BadRequestException('Invalid action item priority.');
     const rows = await this.prisma.actionItem.findMany({ where: { organisationId: org, productId, OR: [{ visibility: 'SHARED' }, { createdById: req.organisationMembership!.userId }], ...(status ? { status: status as any } : {}), ...(priority ? { priority: priority as any } : {}) }, include: { assignee: { select: { id: true, name: true, email: true } }, feedback: { select: { id: true, text: true } }, requirement: { select: { id: true, title: true } }, release: { select: { id: true, version: true } }, initiative: { select: { id: true, name: true } } }, orderBy: [{ createdAt: 'desc' }] }); const rank: Record<string, number> = { URGENT: 4, HIGH: 3, MEDIUM: 2, LOW: 1 }; return rows.sort((a, b) => rank[b.priority] - rank[a.priority] || (a.dueAt?.getTime() ?? Number.MAX_SAFE_INTEGER) - (b.dueAt?.getTime() ?? Number.MAX_SAFE_INTEGER));
   }
-  @Post('products/:productId/action-items/bulk-update') async bulkUpdate(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Body() body: unknown) {
-    assertCanWrite(req); const org = req.organisationMembership!.organisationId; await this.assertProduct(productId, org);
+  @Post('products/:productId/action-items/bulk-update')
+  async bulkUpdate(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Body() body: unknown) {
+    assertCanWrite(req);
+    const { organisationId: org, userId } = req.organisationMembership!;
     const ids = (body as any)?.ids; const status = (body as any)?.status;
     if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100 || ids.some((id: unknown) => typeof id !== 'string') || new Set(ids).size !== ids.length) throw new BadRequestException('Provide 1–100 unique action item IDs.');
     if (!['TODO','IN_PROGRESS','BLOCKED','DONE'].includes(status)) throw new BadRequestException('Invalid action item status.');
-    const rows = await this.prisma.actionItem.findMany({ where: { id: { in: ids }, organisationId: org, productId, OR: [{ visibility: 'SHARED' }, { createdById: req.organisationMembership!.userId }] }, select: { id: true } });
-    if (rows.length !== ids.length) throw new BadRequestException('Every action item must belong to this product and organisation.');
-    await this.prisma.$transaction(async tx => {
-      await tx.actionItem.updateMany({ where: { id: { in: ids }, organisationId: org, productId, OR: [{ visibility: 'SHARED' }, { createdById: req.organisationMembership!.userId }] }, data: { status } });
-      await tx.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: 'ActionItem', entityId: productId, action: 'BULK_STATUS_UPDATED', after: { ids, status } as unknown as Prisma.InputJsonValue } });
+    return this.prisma.$transaction(async tx => {
+      await lockProductForMutation(tx, org, productId);
+      const where = { id: { in: ids }, organisationId: org, productId, OR: [{ visibility: 'SHARED' as const }, { createdById: userId }] };
+      const rows = await tx.actionItem.findMany({ where, select: { id: true, status: true, visibility: true, requirementId: true } });
+      if (rows.length !== ids.length) throw new BadRequestException('Every action item must belong to this product and organisation.');
+      await tx.actionItem.updateMany({ where, data: { status } });
+      await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'ActionItem', entityId: productId, action: 'BULK_STATUS_UPDATED', after: { ids, status } as Prisma.InputJsonValue } });
+      const completed = rows.filter(row => isCompletionTransition(row, { ...row, status })).map(row => row.requirementId!);
+      const releaseDrafts = await createReleasesForCompletedRequirements(tx, { organisationId: org, productId, userId }, completed);
+      return { updated: rows.length, status, releaseDrafts };
     });
-    return { updated: rows.length, status };
   }
-  @Post('products/:productId/action-items') async create(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Body() body: unknown) {
-    assertCanWrite(req); const org = req.organisationMembership!.organisationId; await this.assertProduct(productId, org); const d = parse(createActionItemSchema, body); await this.assertLinks(d, productId, org); this.assertTaskDates(d); this.assertVisibility(d, req.organisationMembership!.userId);
-    return this.prisma.$transaction(async tx => { const created = await tx.actionItem.create({ data: { organisationId: org, productId, title: d.title, description: d.description ?? '', status: d.status, priority: d.priority, visibility: d.visibility, startAt: d.startAt ? new Date(d.startAt) : null, followUpAt: d.followUpAt ? new Date(d.followUpAt) : null, assigneeId: d.assigneeId, assigneeLabel: d.assigneeLabel, dueAt: d.dueAt ? new Date(d.dueAt) : null, feedbackId: d.feedbackId, requirementId: d.requirementId, releaseId: d.releaseId, initiativeId: d.initiativeId, createdById: req.organisationMembership!.userId }, include: { assignee: { select: { id: true, name: true, email: true } } } }); await tx.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: 'ActionItem', entityId: created.id, action: 'CREATED', after: created as unknown as Prisma.InputJsonValue } }); if (created.visibility === 'SHARED' && created.assigneeId && created.assigneeId !== req.organisationMembership!.userId) await tx.notification.create({ data: { organisationId: org, userId: created.assigneeId, type: 'ACTION_ASSIGNED', title: 'You have a new action item', body: created.title, entityType: 'ActionItem', entityId: created.id } }); return created; });
+
+  @Post('products/:productId/action-items')
+  async create(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Body() body: unknown) {
+    assertCanWrite(req);
+    const { organisationId: org, userId } = req.organisationMembership!;
+    const d = parse(createActionItemSchema, body);
+    this.assertTaskDates(d); this.assertVisibility(d, userId);
+    return this.prisma.$transaction(async tx => {
+      await lockProductForMutation(tx, org, productId);
+      await this.assertLinks(d, productId, org, tx);
+      const created = await tx.actionItem.create({ data: {
+        organisationId: org, productId, title: d.title, description: d.description ?? '', status: d.status,
+        priority: d.priority, visibility: d.visibility, startAt: d.startAt ? new Date(d.startAt) : null,
+        followUpAt: d.followUpAt ? new Date(d.followUpAt) : null, assigneeId: d.assigneeId, assigneeLabel: d.assigneeLabel,
+        dueAt: d.dueAt ? new Date(d.dueAt) : null, feedbackId: d.feedbackId, requirementId: d.requirementId,
+        releaseId: d.releaseId, initiativeId: d.initiativeId, createdById: userId,
+      }, include: { assignee: { select: { id: true, name: true, email: true } } } });
+      await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'ActionItem', entityId: created.id, action: 'CREATED', after: created as unknown as Prisma.InputJsonValue } });
+      if (created.visibility === 'SHARED' && created.assigneeId && created.assigneeId !== userId) {
+        await tx.notification.create({ data: { organisationId: org, userId: created.assigneeId, type: 'ACTION_ASSIGNED', title: 'You have a new action item', body: created.title, entityType: 'ActionItem', entityId: created.id } });
+      }
+      const releaseDrafts = await createReleasesForCompletedRequirements(tx, { organisationId: org, productId, userId }, isCompletionTransition(null, created) ? [created.requirementId!] : []);
+      return { ...created, releaseDrafts };
+    });
   }
-  @Patch('action-items/:actionItemId') async update(@Req() req: AuthenticatedRequest, @Param('actionItemId') id: string, @Body() body: unknown) {
-    assertCanWrite(req); const org = req.organisationMembership!.organisationId; const d = parse(updateActionItemSchema, body); const before = await this.prisma.actionItem.findFirst({ where: { id, organisationId: org, OR: [{ visibility: 'SHARED' }, { createdById: req.organisationMembership!.userId }] } }); if (!before) throw new NotFoundException('Action item not found.');
-    await this.assertLinks({ ...before, ...d }, before.productId, org);
-    this.assertTaskDates({ ...before, ...d });
-    this.assertVisibility({ ...before, ...d }, req.organisationMembership!.userId, before);
-    const updated = await this.prisma.$transaction(async tx => { const result = await tx.actionItem.update({ where: { id }, data: { ...d, startAt: d.startAt === undefined ? undefined : d.startAt ? new Date(d.startAt) : null, followUpAt: d.followUpAt === undefined ? undefined : d.followUpAt ? new Date(d.followUpAt) : null, dueAt: d.dueAt === undefined ? undefined : d.dueAt ? new Date(d.dueAt) : null }, include: { assignee: { select: { id: true, name: true, email: true } } } }); await tx.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: 'ActionItem', entityId: id, action: 'UPDATED', before: before as unknown as Prisma.InputJsonValue, after: result as unknown as Prisma.InputJsonValue } }); if (result.visibility === 'SHARED' && d.assigneeId && d.assigneeId !== before.assigneeId && d.assigneeId !== req.organisationMembership!.userId) await tx.notification.create({ data: { organisationId: org, userId: d.assigneeId, type: 'ACTION_ASSIGNED', title: 'An action item was assigned to you', body: result.title, entityType: 'ActionItem', entityId: id } }); return result; }); return updated;
+
+  @Patch('action-items/:actionItemId')
+  async update(@Req() req: AuthenticatedRequest, @Param('actionItemId') id: string, @Body() body: unknown) {
+    assertCanWrite(req);
+    const { organisationId: org, userId } = req.organisationMembership!;
+    const d = parse(updateActionItemSchema, body);
+    const where = { id, organisationId: org, OR: [{ visibility: 'SHARED' as const }, { createdById: userId }] };
+    const located = await this.prisma.actionItem.findFirst({ where, select: { productId: true } });
+    if (!located) throw new NotFoundException('Action item not found.');
+    return this.prisma.$transaction(async tx => {
+      await lockProductForMutation(tx, org, located.productId);
+      // Reread after taking the lock: another member may have changed status, links or visibility.
+      const before = await tx.actionItem.findFirst({ where });
+      if (!before) throw new NotFoundException('Action item not found.');
+      await this.assertLinks({ ...before, ...d }, before.productId, org, tx);
+      this.assertTaskDates({ ...before, ...d }); this.assertVisibility({ ...before, ...d }, userId, before);
+      const result = await tx.actionItem.update({ where: { id }, data: {
+        ...d, startAt: d.startAt === undefined ? undefined : d.startAt ? new Date(d.startAt) : null,
+        followUpAt: d.followUpAt === undefined ? undefined : d.followUpAt ? new Date(d.followUpAt) : null,
+        dueAt: d.dueAt === undefined ? undefined : d.dueAt ? new Date(d.dueAt) : null,
+      }, include: { assignee: { select: { id: true, name: true, email: true } } } });
+      await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'ActionItem', entityId: id, action: 'UPDATED', before: before as unknown as Prisma.InputJsonValue, after: result as unknown as Prisma.InputJsonValue } });
+      if (result.visibility === 'SHARED' && d.assigneeId && d.assigneeId !== before.assigneeId && d.assigneeId !== userId) {
+        await tx.notification.create({ data: { organisationId: org, userId: d.assigneeId, type: 'ACTION_ASSIGNED', title: 'An action item was assigned to you', body: result.title, entityType: 'ActionItem', entityId: id } });
+      }
+      const releaseDrafts = await createReleasesForCompletedRequirements(tx, { organisationId: org, productId: before.productId, userId }, isCompletionTransition(before, result) ? [result.requirementId!] : []);
+      return { ...result, releaseDrafts };
+    });
   }
   @Get('action-items/:actionItemId/comments') async listComments(@Req() req: AuthenticatedRequest, @Param('actionItemId') id: string) { const org = req.organisationMembership!.organisationId; const item = await this.prisma.actionItem.findFirst({ where: { id, organisationId: org, OR: [{ visibility: 'SHARED' }, { createdById: req.organisationMembership!.userId }] }, select: { id: true } }); if (!item) throw new NotFoundException('Action item not found.'); return this.prisma.actionItemComment.findMany({ where: { organisationId: org, actionItemId: id }, include: { author: { select: { id: true, name: true, email: true } } }, orderBy: { createdAt: 'asc' } }); }
   @Post('action-items/:actionItemId/comments')
@@ -84,7 +134,23 @@ export class ActionItemsController {
       return comment;
     });
   }
-  @Delete('action-items/:actionItemId') async remove(@Req() req: AuthenticatedRequest, @Param('actionItemId') id: string) { assertCanWrite(req); const org = req.organisationMembership!.organisationId; const before = await this.prisma.actionItem.findFirst({ where: { id, organisationId: org, OR: [{ visibility: 'SHARED' }, { createdById: req.organisationMembership!.userId }] } }); if (!before) throw new NotFoundException('Action item not found.'); await this.prisma.$transaction(async tx => { await tx.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: 'ActionItem', entityId: id, action: 'DELETED', before: before as unknown as Prisma.InputJsonValue } }); await tx.actionItem.delete({ where: { id } }); }); return { deleted: true }; }
+  @Delete('action-items/:actionItemId')
+  async remove(@Req() req: AuthenticatedRequest, @Param('actionItemId') id: string) {
+    assertCanWrite(req);
+    const { organisationId: org, userId } = req.organisationMembership!;
+    const where = { id, organisationId: org, OR: [{ visibility: 'SHARED' as const }, { createdById: userId }] };
+    const located = await this.prisma.actionItem.findFirst({ where, select: { productId: true } });
+    if (!located) throw new NotFoundException('Action item not found.');
+    await this.prisma.$transaction(async tx => {
+      await lockProductForMutation(tx, org, located.productId);
+      const before = await tx.actionItem.findFirst({ where });
+      if (!before) throw new NotFoundException('Action item not found.');
+      await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'ActionItem', entityId: id, action: 'DELETED', before: before as unknown as Prisma.InputJsonValue } });
+      await tx.actionItem.delete({ where: { id } });
+      // Deleting unfinished work is not a completion event.
+    });
+    return { deleted: true };
+  }
   @Get('action-items/:actionItemId/activity')
   async activity(@Req() req: AuthenticatedRequest, @Param('actionItemId') id: string) {
     const org = req.organisationMembership!.organisationId;
@@ -131,8 +197,8 @@ export class ActionItemsController {
     }
   }
   private async assertProduct(id: string, org: string) { const p = await this.prisma.product.findFirst({ where: { id, organisationId: org }, select: { id: true } }); if (!p) throw new NotFoundException('Product not found.'); }
-  private async assertLinks(d: any, productId: string, org: string) {
-    if (d.assigneeId) { const m = await this.prisma.membership.findUnique({ where: { organisationId_userId: { organisationId: org, userId: d.assigneeId } }, select: { id: true } }); if (!m) throw new BadRequestException('Assignee must be a member of this organisation.'); }
-    for (const [field, model] of [['feedbackId','feedback'],['requirementId','requirement'],['releaseId','release'],['initiativeId','initiative']] as const) { const id = d[field]; if (!id) continue; const row = await (this.prisma as any)[model].findFirst({ where: { id, productId, organisationId: org }, select: { id: true } }); if (!row) throw new BadRequestException(`${field} must belong to the same product and organisation.`); }
+  private async assertLinks(d: any, productId: string, org: string, db: Prisma.TransactionClient = this.prisma) {
+    if (d.assigneeId) { const m = await db.membership.findUnique({ where: { organisationId_userId: { organisationId: org, userId: d.assigneeId } }, select: { id: true } }); if (!m) throw new BadRequestException('Assignee must be a member of this organisation.'); }
+    for (const [field, model] of [['feedbackId','feedback'],['requirementId','requirement'],['releaseId','release'],['initiativeId','initiative']] as const) { const id = d[field]; if (!id) continue; const row = await (db as any)[model].findFirst({ where: { id, productId, organisationId: org }, select: { id: true } }); if (!row) throw new BadRequestException(`${field} must belong to the same product and organisation.`); }
   }
 }

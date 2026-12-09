@@ -9,6 +9,8 @@ import { assertCanWrite } from '../auth/roles';
 import { calculateRice } from '../shared/prioritisation';
 import { createRequirementSchema, updateRequirementSchema } from './requirements.schemas';
 import { visibleActionItemFilter } from '../action-items/action-item-access';
+import { lockProductForMutation } from '../releases/release-completion';
+import { assessRequirementQuality } from './requirement-quality';
 
 function parse<T>(schema: { safeParse: (value: unknown) => any }, value: unknown): T {
   const result = schema.safeParse(value);
@@ -41,7 +43,7 @@ export class RequirementsController {
     }
     const items = await this.prisma.requirement.findMany({
       where: { organisationId, productId, ...(status ? { status: status as any } : {}) },
-      include: { initiative: { select: { id: true, name: true } } },
+      include: { initiative: { select: { id: true, name: true } }, release: { select: { id: true, version: true, status: true } } },
       orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
     });
     return items.map(withRiceScore);
@@ -57,20 +59,7 @@ export class RequirementsController {
       orderBy: { updatedAt: 'desc' }, take: 500,
     });
     const normalise = (value: string) => value.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((word: string) => word.length > 2 && !['the','and','for','with','that','this','from','into'].includes(word));
-    const quality = rows.map(row => {
-      const checks: { code: string; severity: 'HIGH' | 'MEDIUM' | 'LOW'; message: string }[] = [];
-      const title = row.title.trim(); const problem = row.problem.trim(); const story = row.userStory.trim(); const acceptance = row.acceptance.trim();
-      if (title.length < 8) checks.push({ code: 'TITLE_TOO_SHORT', severity: 'MEDIUM', message: 'Use a specific title that describes the capability or outcome.' });
-      if (!problem || problem.length < 20) checks.push({ code: 'PROBLEM_UNCLEAR', severity: 'HIGH', message: 'Explain the user or business problem and why it matters.' });
-      if (!story) checks.push({ code: 'NO_USER_STORY', severity: 'MEDIUM', message: 'Add a user need or an equivalent statement of intended value.' });
-      else if (!/\b(as a|as an|when |the user|customer|administrator|operator|system must)\b/i.test(story)) checks.push({ code: 'STORY_CONTEXT', severity: 'LOW', message: 'Clarify who needs this and the outcome they expect.' });
-      if (!acceptance || acceptance.length < 15) checks.push({ code: 'NO_ACCEPTANCE_CRITERIA', severity: 'HIGH', message: 'Add observable acceptance criteria before implementation.' });
-      else if (/\b(user friendly|fast|easy|intuitive|seamless|etc\.?|and so on|as needed)\b/i.test(acceptance)) checks.push({ code: 'VAGUE_ACCEPTANCE', severity: 'MEDIUM', message: 'Replace subjective wording with observable conditions or measurable thresholds.' });
-      if (!row.owner) checks.push({ code: 'NO_OWNER', severity: 'LOW', message: 'Assign an accountable requirement owner.' });
-      if (!row.initiativeId) checks.push({ code: 'NOT_LINKED_TO_INITIATIVE', severity: 'LOW', message: 'Consider linking this requirement to an initiative for end-to-end traceability.' });
-      const score = Math.max(0, 100 - checks.reduce((sum, item) => sum + (item.severity === 'HIGH' ? 25 : item.severity === 'MEDIUM' ? 12 : 5), 0));
-      return { ...row, qualityScore: score, checks };
-    });
+    const quality = rows.map(row => ({ ...row, ...assessRequirementQuality(row) }));
     const tokenSets = rows.map(row => new Set(normalise(row.title)));
     const possibleDuplicates: any[] = [];
     for (let i = 0; i < rows.length; i++) for (let j = i + 1; j < rows.length; j++) {
@@ -98,10 +87,10 @@ export class RequirementsController {
     assertCanWrite(req);
     const organisationId = req.organisationMembership!.organisationId;
     const data = parse<any>(createRequirementSchema, body);
-    await this.assertProductExists(productId, organisationId);
-    await this.assertRelease(data.releaseId, productId, organisationId);
-    await this.assertInitiative(data.initiativeId, productId, organisationId);
     const requirement = await this.prisma.$transaction(async tx => {
+      await lockProductForMutation(tx, organisationId, productId);
+      await this.assertRelease(data.releaseId, productId, organisationId, tx);
+      await this.assertInitiative(data.initiativeId, productId, organisationId, tx);
       const created = await tx.requirement.create({ data: {
         organisationId, productId, title: data.title, problem: data.problem ?? '',
         userStory: data.userStory ?? '', acceptance: data.acceptance ?? '',
@@ -122,14 +111,23 @@ export class RequirementsController {
 
   @Post('products/:productId/requirements/bulk-update')
   async bulkUpdate(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Body() body: any) {
-    assertCanWrite(req); const organisationId = req.organisationMembership!.organisationId; await this.assertProductExists(productId, organisationId);
+    assertCanWrite(req); const organisationId = req.organisationMembership!.organisationId;
     const ids = body?.ids; const status = body?.status;
     if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100 || ids.some((id: unknown) => typeof id !== 'string')) throw new BadRequestException('Provide between 1 and 100 requirement IDs.');
     if (!['DISCOVERY','SCOPED','IN_BUILD','SHIPPED'].includes(status)) throw new BadRequestException('Invalid requirement status.');
-    const rows = await this.prisma.requirement.findMany({ where: { id: { in: ids }, organisationId, productId }, select: { id: true } });
-    if (rows.length !== new Set(ids).size) throw new BadRequestException('Every requirement must belong to this product and organisation.');
-    await this.prisma.$transaction(async tx => { await tx.requirement.updateMany({ where: { id: { in: ids }, organisationId, productId }, data: { status } }); await tx.auditLog.create({ data: { organisationId, actorUserId: req.organisationMembership!.userId, entityType: 'Requirement', entityId: productId, action: 'BULK_STATUS_UPDATED', after: { ids, status } as unknown as Prisma.InputJsonValue } }); });
-    return { updated: rows.length, status };
+    return this.prisma.$transaction(async tx => {
+      await lockProductForMutation(tx, organisationId, productId);
+      const rows = await tx.requirement.findMany({ where: { id: { in: ids }, organisationId, productId }, select: { id: true, status: true } });
+      if (rows.length !== new Set(ids).size) throw new BadRequestException('Every requirement must belong to this product and organisation.');
+      await tx.requirement.updateMany({ where: { id: { in: ids }, organisationId, productId }, data: { status } });
+      await tx.auditLog.create({ data: {
+        organisationId, actorUserId: req.organisationMembership!.userId,
+        entityType: 'Requirement', entityId: productId, action: 'BULK_STATUS_UPDATED',
+        before: { requirements: rows } as unknown as Prisma.InputJsonValue,
+        after: { ids, status } as unknown as Prisma.InputJsonValue,
+      } });
+      return { updated: rows.length, status };
+    });
   }
 
   @Patch('requirements/:requirementId')
@@ -137,11 +135,14 @@ export class RequirementsController {
     assertCanWrite(req);
     const organisationId = req.organisationMembership!.organisationId;
     const data = parse<any>(updateRequirementSchema, body);
-    const existing = await this.prisma.requirement.findFirst({ where: { id: requirementId, organisationId } });
-    if (!existing) throw new NotFoundException('Requirement not found.');
-    if (Object.prototype.hasOwnProperty.call(data, 'releaseId')) { await this.assertRelease(data.releaseId, existing.productId, organisationId); }
-    if (Object.prototype.hasOwnProperty.call(data, 'initiativeId')) { await this.assertInitiative(data.initiativeId, existing.productId, organisationId); }
+    const reference = await this.prisma.requirement.findFirst({ where: { id: requirementId, organisationId }, select: { productId: true } });
+    if (!reference) throw new NotFoundException('Requirement not found.');
     const updated = await this.prisma.$transaction(async tx => {
+      await lockProductForMutation(tx, organisationId, reference.productId);
+      const existing = await tx.requirement.findFirst({ where: { id: requirementId, organisationId, productId: reference.productId } });
+      if (!existing) throw new NotFoundException('Requirement not found.');
+      if (Object.prototype.hasOwnProperty.call(data, 'releaseId')) { await this.assertRelease(data.releaseId, existing.productId, organisationId, tx); }
+      if (Object.prototype.hasOwnProperty.call(data, 'initiativeId')) { await this.assertInitiative(data.initiativeId, existing.productId, organisationId, tx); }
       const result = await tx.requirement.update({ where: { id: requirementId }, data });
       await tx.auditLog.create({ data: {
         organisationId, actorUserId: req.organisationMembership!.userId,
@@ -157,7 +158,9 @@ export class RequirementsController {
   @Get('requirements/:requirementId/detail')
   async detail(@Req() req: AuthenticatedRequest, @Param('requirementId') requirementId: string) {
     const { organisationId, userId } = req.organisationMembership!;
-    const requirement = await this.prisma.requirement.findFirst({ where: { id: requirementId, organisationId } });
+    const requirement = await this.prisma.requirement.findFirst({
+      where: { id: requirementId, organisationId }, include: { release: { select: { id: true, version: true, status: true } } },
+    });
     if (!requirement) throw new NotFoundException('Requirement not found.');
     const [actionItems, comments] = await Promise.all([
       this.prisma.actionItem.findMany({
@@ -204,11 +207,11 @@ export class RequirementsController {
     if (!product) throw new NotFoundException('Product not found in this organisation.');
   }
 
-  private async assertInitiative(initiativeId: string | null | undefined, productId: string, organisationId: string) { if (!initiativeId) return; const initiative = await this.prisma.initiative.findFirst({ where: { id: initiativeId, productId, organisationId }, select: { id: true } }); if (!initiative) throw new BadRequestException('Initiative must belong to the same product and organisation.'); }
+  private async assertInitiative(initiativeId: string | null | undefined, productId: string, organisationId: string, db: Prisma.TransactionClient) { if (!initiativeId) return; const initiative = await db.initiative.findFirst({ where: { id: initiativeId, productId, organisationId }, select: { id: true } }); if (!initiative) throw new BadRequestException('Initiative must belong to the same product and organisation.'); }
 
-  private async assertRelease(releaseId: string | null | undefined, productId: string, organisationId: string) {
+  private async assertRelease(releaseId: string | null | undefined, productId: string, organisationId: string, db: Prisma.TransactionClient) {
     if (!releaseId) return;
-    const release = await this.prisma.release.findFirst({
+    const release = await db.release.findFirst({
       where: { id: releaseId, productId, organisationId }, select: { id: true },
     });
     if (!release) throw new BadRequestException('Release must belong to the same product and organisation.');

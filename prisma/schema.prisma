@@ -301,7 +301,8 @@ model Requirement {
   updatedAt      DateTime          @updatedAt
   organisation   Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   product        Product           @relation(fields: [productId], references: [id], onDelete: Cascade)
-  release        Release?          @relation(fields: [releaseId], references: [id], onDelete: SetNull)
+  release        Release?          @relation("RequirementRelease", fields: [releaseId], references: [id], onDelete: SetNull)
+  completionRelease Release?       @relation("RequirementCompletionRelease")
   feedback       Feedback[]
   testCases      TestCase[]
   actionItems    ActionItem[]
@@ -327,7 +328,9 @@ model Release {
   updatedAt      DateTime       @updatedAt
   organisation   Organisation   @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   product        Product        @relation(fields: [productId], references: [id], onDelete: Cascade)
-  requirements   Requirement[]
+  requirements   Requirement[]  @relation("RequirementRelease")
+  sourceRequirementId String?    @unique
+  sourceRequirement Requirement? @relation("RequirementCompletionRelease", fields: [sourceRequirementId], references: [id], onDelete: SetNull)
   checks         ReleaseCheck[]
   metrics        Metric[]
   actionItems    ActionItem[]
