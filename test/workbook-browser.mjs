@@ -54,11 +54,13 @@ function setRow(sheet, number, values) {
   sheet.getRow(1).eachCell((cell, column) => { if (Object.hasOwn(values, cell.text)) sheet.getRow(number).getCell(column).value = values[cell.text]; });
 }
 async function navigate(page, group, item) {
+  const menu = page.locator('.mobile-nav-toggle');
+  if (await menu.isVisible() && await menu.getAttribute('aria-expanded') !== 'true') await menu.click();
   await page.locator('nav button[aria-current=page]').waitFor();
   const toggle = page.locator('nav button[aria-expanded]').filter({ hasText: new RegExp(`^${group}`) });
   if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
   await page.locator('nav button:not([aria-expanded])').filter({ hasText: new RegExp(`${item}$`) }).click();
-  await page.locator('nav button[aria-current=page]').filter({ hasText: new RegExp(`${item}$`) }).waitFor();
+  await page.locator('nav button[aria-current=page]').filter({ hasText: new RegExp(`${item}$`) }).waitFor({ state: 'attached' });
 }
 async function login(page, email, password) {
   await page.goto('http://localhost:3002');
@@ -89,7 +91,7 @@ try {
   const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
   await login(page, owner.user.email, password); console.log('Browser check: signed in.');
   await page.getByRole('heading', { name: product.name, exact: true }).waitFor();
-  for (const [label, target] of [['Feedback items', 'Feedback'], ['Requirements', 'Requirements'], ['Action items', 'Action items'], ['Releases', 'Releases']]) {
+  for (const [label, target] of [['Feedback items', 'Requests & feedback'], ['Requirements', 'Requirements'], ['Tasks', 'Tasks'], ['Releases', 'Releases']]) {
     await page.locator('button.stat-card').filter({ hasText: label }).click();
     await page.getByRole('heading', { name: target, exact: true }).first().waitFor(); checks += 1;
     await navigate(page, 'Home', 'Overview');
@@ -126,7 +128,7 @@ try {
   await detail.getByRole('button', { name: /^Validate onboarding/ }).waitFor();
   check((await detail.innerText()).includes('Browser Owner'), 'Requirement detail shows the owner');
   await detail.getByRole('button', { name: /^Validate onboarding/ }).click();
-  await page.getByRole('heading', { name: 'Action items', exact: true, level: 1 }).waitFor();
+  await page.getByRole('heading', { name: 'Tasks', exact: true, level: 1 }).waitFor();
   const action = page.locator('.task-card').filter({ hasText: 'Validate onboarding' });
   await action.waitFor(); check((await action.getAttribute('class')).includes('task-card-focused'), 'Linked task navigation focuses the task');
   check((await action.innerText()).includes('Shared'), 'Shared task is labelled');
@@ -140,7 +142,7 @@ try {
   const createForm = page.locator('#create-action-item');
   await createForm.getByLabel('Task title', { exact: true }).fill('Review acceptance results');
   check(await createForm.locator('select[name=requirementId]').inputValue() !== '', 'New action form keeps the selected requirement link');
-  await createForm.getByRole('button', { name: 'Create action item', exact: true }).click();
+  await createForm.getByRole('button', { name: 'Create task', exact: true }).click();
   await page.getByText('Review acceptance results', { exact: true }).waitFor(); checks += 1;
   const manualTask = await prisma.actionItem.findFirst({ where: { productId: product.id, title: 'Review acceptance results' } });
   check(manualTask.requirementId === taskRow.requirementId, 'Manually created action point retains its requirement link');
@@ -163,6 +165,31 @@ try {
   await viewerPage.locator('.requirement-detail').getByRole('button', { name: /^Validate onboarding/ }).waitFor();
   check(!(await viewerPage.locator('.requirement-detail').innerText()).includes('Private build note'), 'Requirement detail must not expose another member\'s private tasks');
   check(await viewerPage.locator('.requirement-detail').getByRole('button', { name: 'Add linked action point' }).count() === 0, 'Viewer cannot add linked work');
+  const mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }); mobileContext.setDefaultTimeout(15000);
+  const mobilePage = await mobileContext.newPage(); mobilePage.on('pageerror', error => errors.push(error.message));
+  await login(mobilePage, owner.user.email, password);
+  const originalOverflow = await mobilePage.evaluate(() => document.body.style.overflow);
+  const menu = mobilePage.locator('.mobile-nav-toggle');
+  await menu.focus(); await menu.press('Enter');
+  await mobilePage.getByRole('button', { name: 'Close navigation', exact: true }).waitFor();
+  check(await menu.getAttribute('aria-expanded') === 'true', 'Mobile menu opens from the keyboard');
+  await mobilePage.waitForFunction(() => document.getElementById('workspace-navigation')?.contains(document.activeElement));
+  check(await mobilePage.evaluate(() => document.getElementById('workspace-navigation').contains(document.activeElement)), 'Opening mobile navigation moves focus into the drawer');
+  await mobilePage.keyboard.press('Escape');
+  check(await menu.getAttribute('aria-expanded') === 'false', 'Escape closes mobile navigation');
+  await mobilePage.waitForFunction(() => document.activeElement?.matches('.mobile-nav-toggle'));
+  check(await menu.evaluate(element => element === document.activeElement), 'Closing mobile navigation restores focus to its button');
+  check(await mobilePage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Mobile Overview fits the page width');
+  await navigate(mobilePage, 'Requirements', 'Requirements');
+  await mobilePage.getByRole('heading', { name: 'Requirements', exact: true, level: 1 }).waitFor();
+  check(await menu.getAttribute('aria-expanded') === 'false', 'Choosing a mobile navigation destination closes the drawer');
+  check(await mobilePage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Mobile requirements table scrolls within the page');
+  await menu.click();
+  await mobilePage.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await mobilePage.getByLabel('Email address').waitFor();
+  check(await mobilePage.locator('.sidebar').count() === 0, 'Signing out from mobile navigation returns to sign-in');
+  check(await mobilePage.evaluate(() => document.body.style.overflow) === originalOverflow, 'Mobile sign-out restores body scrolling');
+  console.log('Browser check: mobile navigation and responsive layout verified.');
   const screenshot = process.env.BROWSER_SCREENSHOT_PATH || resolve(work, 'workbook-workflow.png');
   await page.screenshot({ path: screenshot, fullPage: true });
   check(errors.length === 0, `No browser runtime errors: ${errors.join('; ')}`);

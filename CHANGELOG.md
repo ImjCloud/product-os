@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.42.0 — Visual refresh and responsive navigation (2026-12-09)
+
+- Apply a shared navy, teal and neutral visual system to the existing workspace, forms, tables, task board, reports and workbook dialogs.
+- Replace remote font loading and text-glyph navigation icons with system typography and a small local SVG icon set.
+- Improve readable status labels while preserving their API values; use Tasks consistently in the main navigation and workspace headings.
+- Add a mobile navigation drawer with keyboard focus management, backdrop/Escape closing and focus restoration.
+- Improve contrast, contained table scrolling, responsive card grids and requirement discussion spacing. Preserve existing data models, API boundaries and workflows.
+- Extend the existing browser regression for mobile navigation and sign-out. See `DESIGN_REFRESH.md` for verification and handoff details.
+
 ## v0.41.0 — Combined requirements and action-point workbooks (2026-12-09)
 
 - Download, fill, preview and transactionally import one workbook containing requirements, linked tasks, owners, dates, comments and feedback.
