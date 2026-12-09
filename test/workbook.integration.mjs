@@ -73,8 +73,8 @@ try {
   const blank = await parseWorkbook(template.data);
   check(blank.rows.length === 0 && blank.issues.length === 0, 'Template examples are never import rows');
   const expectedVisibleHeaders = {
-    Requirements: ['Reference', 'Title', 'Acceptance criteria', 'Owner', 'Priority', 'Status', 'Due date'],
-    'Action Points': ['Reference', 'Requirement reference', 'Title', 'Description', 'Owner email', 'Priority', 'Status', 'Due date', 'Visibility'],
+    Requirements: ['Reference', 'Title', 'Problem', 'Acceptance criteria', 'Owner', 'Priority', 'Status', 'Due date'],
+    'Action Points': ['Reference', 'Requirement reference', 'Title', 'Description', 'Owner email', 'Priority', 'Status', 'Start date', 'Due date', 'Visibility'],
     'Comments & Feedback': ['Reference', 'Record type', 'Record reference', 'Type', 'Comment'],
   };
   const downloadedTemplate = new ExcelJS.Workbook(); await downloadedTemplate.xlsx.load(template.data);
@@ -145,7 +145,7 @@ try {
     check(sheet.getColumn(sheet.getRow(1).values.indexOf('Record ID')).hidden, `${name} export keeps record matching metadata hidden`);
   }
   const exportedRequirements = exportedModel.getWorksheet('Requirements');
-  check(['Problem', 'User story', 'Initiative ID', 'Reach', 'Impact', 'Confidence', 'Effort', 'Updated at'].every(header => exportedRequirements.getColumn(exportedRequirements.getRow(1).values.indexOf(header)).hidden), 'Detailed requirement fields and stale-update metadata are preserved out of the main export view');
+  check(['User story', 'Initiative ID', 'Reach', 'Impact', 'Confidence', 'Effort', 'Updated at'].every(header => exportedRequirements.getColumn(exportedRequirements.getRow(1).values.indexOf(header)).hidden), 'Detailed requirement fields and stale-update metadata are preserved out of the main export view');
   preview = await request(`${path}/preview`, { method: 'POST', body: upload(freshExport.data) });
   check(preview.data.issues.length === 0 && preview.data.counts.requirements.unchanged === 1 && preview.data.counts.actionPoints.unchanged === 2 && preview.data.counts.comments.unchanged === 3, `Export/reimport is unchanged: ${JSON.stringify(preview.data.issues)}`);
   const exportedRows = await parseWorkbook(freshExport.data);
@@ -165,7 +165,7 @@ try {
   check(updated.status === 201 && updated.data.counts.requirements.update === 1 && (await prisma.requirement.findUnique({ where: { id: requirement.id } })).title === 'Improved account recovery', 'Current export updates the existing requirement');
   const retainedRequirement = await prisma.requirement.findUnique({ where: { id: requirement.id } });
   const retainedTask = await prisma.actionItem.findUnique({ where: { id: task.id } });
-  check(retainedRequirement.problem === 'Changed after the export' && retainedRequirement.reach === 0 && retainedTask.startAt.toISOString().startsWith('2026-12-10') && retainedTask.followUpAt.toISOString().startsWith('2026-12-15'), 'Editing a visible export field preserves hidden context, RICE scores and task dates');
+  check(retainedRequirement.problem === 'Changed after the export' && retainedRequirement.reach === 0 && retainedTask.startAt.toISOString().startsWith('2026-12-10') && retainedTask.followUpAt.toISOString().startsWith('2026-12-15'), 'Editing a visible export field preserves saved context, RICE scores and task dates');
   check(await prisma.actionItem.count({ where: { productId: product.id } }) === 2 && await prisma.requirementComment.count({ where: { requirementId: requirement.id } }) === 2, 'Safe update preserves linked tasks and discussion history');
   check((await request(`/action-items/${task.id}`, { method: 'PATCH', token: tokens.Contributor, body: { visibility: 'PRIVATE', assigneeId: null } })).status === 400, 'Another member cannot make the creator’s shared task private');
   const invalid = await writeWorkbook({ Requirements: [{ Reference: 'REQ-BAD', Title: 'A valid requirement' }], 'Action Points': [{ Reference: 'TASK-BAD', Title: 'Incorrect assignment', 'Requirement reference': 'REQ-BAD', 'Owner email': outsider.email, Visibility: 'SHARED', 'Due date': '2026-02-30' }] });

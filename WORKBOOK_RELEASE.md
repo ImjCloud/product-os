@@ -1,84 +1,97 @@
-# Product OS 2.0 — v0.44.0 requirements and release workflow
+# Product OS 2.0 — v0.45.0 templates and connected release work
 
-Development checkpoint: 9 December 2026. This increment simplifies requirements and action-point entry and connects completed delivery work to a release draft. It retains the approved v0.43 design and the existing dashboard, feedback, backlog, release readiness, metrics, digest and Microsoft integration code.
+Development checkpoint: 9 December 2026. This increment restores the requested workbook fields and connects requirements, shared action points and releases through the existing workspace. It retains the approved visual design and the current dashboard, feedback, backlog, performance, digest and Microsoft integration code.
 
-## Everyday workflow
+## Download, fill and import
 
-Open **Requirements** or **Tasks**, then **Import / export workbook**. Download the template, fill the sheets needed, upload, review the preview and confirm. The blank workbook contains Instructions and three data sheets, with no example records to import accidentally.
+Open **Requirements** or **Tasks**, then **Import / export workbook**. Download the template, fill the sheets needed, upload, review the preview and confirm. The blank workbook contains Instructions and three data sheets, without example records to import accidentally.
 
 | Sheet | Visible columns |
 | --- | --- |
-| Requirements | Reference, Title, Acceptance criteria, Owner, Priority, Status, Due date |
-| Action Points | Reference, Requirement reference, Title, Description, Owner email, Priority, Status, Due date, Visibility |
+| Requirements | Reference, Title, **Problem**, Acceptance criteria, Owner, Priority, Status, Due date |
+| Action Points | Reference, Requirement reference, Title, Description, Owner email, Priority, Status, **Start date**, Due date, Visibility |
 | Comments & Feedback | Reference, Record type, Record reference, Type, Comment |
 
-Reference and Title are required for requirements and tasks. Use short references such as REQ-001 and TASK-001; they connect related rows without depending on order. Comments and feedback are optional and remain on a separate sheet. A requirement's Owner is an accountable-owner label; task Owner email must match a current organisation member.
+Requirements now have eight visible columns; action points have ten; comments and feedback retain five. Problem appears after Title. Start date appears immediately before Due date. Both restored fields are optional, and a supplied start date cannot be after the due date. Problem is also visible in the ordinary requirement form and detail view. Task and release-linked-work views show start and due dates.
 
-New templates physically omit Problem, User story, Initiative ID, RICE inputs, technical IDs/timestamps, extra task dates and original comment attribution columns. Exports show the same simple columns, while retaining existing context, scoring, scheduling, attribution and update metadata in hidden columns at the end. The full filter range includes those columns so sorting keeps row identity and versions together. Hidden cells undergo the same validation as visible cells. Previously downloaded full-column workbooks remain supported.
+Reference and Title remain required for requirements and tasks. Short references such as REQ-001 and TASK-001 connect related rows without depending on their order. Comments and feedback remain optional on their own sheet. A requirement Owner is an accountable-owner label; task Owner email must match a current organisation member.
 
-Use **Export current records** before updating existing work. Keep complete rows together when copying or sorting. The workbook carries update identity and version information automatically; stale or conflicting updates are rejected. Existing advanced data is preserved, and omitted records are never deleted.
+User story, Initiative ID, RICE inputs and technical metadata stay outside the blank template. Exports retain existing context, scoring, scheduling, attribution and update metadata in hidden columns after the visible columns. Filters include those hidden columns so sorting preserves complete rows. Hidden cells receive the same validation as visible cells. Both the earlier seven/nine-column compact workbook and the older full-column workbook remain importable.
 
-The requirement create/edit form shows the essentials first. Additional context, initiative linkage and RICE inputs remain available in a collapsed optional section. The requirement table shows delivery information by default; **Show prioritisation** reveals the existing RICE view. Missing optional problem statements, user stories or initiative links no longer lower requirement quality scores. Acceptance criteria and other development-quality checks remain active.
+Use **Export current records** before updating existing work. Keep complete rows together when copying or sorting. The workbook carries record identity and version information automatically; conflicting or stale updates are rejected. Omitted records are never deleted, and omitted optional columns preserve existing values.
 
-## Completion creates a draft
+## Connect a requirement to a release
 
-The user confirmed that completion of the action points under a requirement should prepare a release. The team workflow uses **shared** action points consistently with existing task visibility and workflow gates.
+In a requirement's detail view, choose a **Release plan** and click **Save release link**. Only releases in Planning are offered as new destinations. A linked release provides a navigation button back to its release card.
 
-- Completing the last shared action point creates one release in `PLANNING`, linked to its requirement. A newly created completed shared task, or deliberately sharing/linking completed work, is evaluated too.
-- A requirement must have at least one shared action point and all its shared action points must be `DONE`.
-- Private tasks are personal work. They neither trigger nor block a shared release. Standalone tasks, an empty requirement, ordinary edits to an already completed task and deleting unfinished work do not trigger a release.
-- An existing release link is retained. Otherwise an editable label such as **Draft 1** is allocated; the application does not infer a major, minor or patch version.
-- Reopening and completing work again cannot create another draft for the same requirement. Renaming or unlinking the original draft also preserves its identity; a subsequent completion can relink it.
-- All eight standard readiness checks start unchecked. Completion does not mark the requirement `SHIPPED`, the release `READY` or the release `RELEASED`.
-- Existing completed work is not backfilled automatically by deployment.
+Open **View linked work** on any release to see:
 
-Single-task edits, bulk completion and workbook commits use the same server logic. Workbook completion is evaluated after every row has been applied, so a later unfinished row prevents an intermediate draft. Save/import confirmations and requirement details provide **Review release draft** navigation. Overview navigation remains intact.
+- Linked requirements, their owners, due dates and shared-task completion counts.
+- Shared action points, their owners, start/due dates and status.
+- Delivery totals, completed work and outstanding or blocked work.
+- Buttons that open the existing requirement detail or focus the existing task card.
 
-## Access, transactions and audit
+The view includes tasks linked directly to the release and tasks whose parent requirement belongs to the release. A task that qualifies both ways is counted once. Private tasks are excluded, including private tasks owned by the signed-in user. Each list is independently paginated in groups of 25; totals cover all matching records. No new main navigation section is introduced.
 
-Organisation and product scope come from the authenticated API context, never spreadsheet columns. Existing membership, write-role, private-task and same-product link checks remain. Viewer roles can download/export and read, but cannot import or complete work.
+The browser discards stale requests after an organisation/account, release, page or workspace revision change. Reopening the panel refreshes its records. Viewer roles can inspect linked work but cannot change release plans, checklist items or release status.
 
-Task, requirement and release mutations coordinate a product-level database guard. The guard performs a scoped PostgreSQL `UPDATE` that sets `updatedAt` to itself: it creates a fresh database row version without changing any visible business field or timestamp. This both serializes normal writers and forces an outdated serializable workbook transaction to fail safely. A conflicting workbook returns HTTP409 and requires a fresh preview; its attempted changes roll back.
+## Completion and readiness
 
-The guard is necessary because a plain row lock alone did not invalidate a waiting workbook's earlier serializable snapshot. A controlled test reproduced two completed tasks with no draft before the correction and verified conflict/retry with exactly one draft afterward.
+The existing completion workflow remains: completing all shared action points under a requirement prepares one release draft in Planning. There must be at least one shared action point. Private tasks neither trigger nor block that draft. An existing release link is retained; no major/minor/patch version is guessed. All eight initial readiness checks remain unchecked. Completion does not automatically mark a requirement Shipped or a release Ready/Released.
 
-Task changes, draft creation, eight checklist rows, requirement linkage, import receipt and their audit entries commit or roll back together. The unique nullable `Release.sourceRequirementId` records automatic draft identity independently of its editable label. Release audits contain no private-task details. Private activity does not change the public product timestamp.
+Repeated completion, reopening and renaming preserve the original draft identity. A previously unlinked automatic draft can be relinked while it remains in Planning; an already Ready or Released historical source is not silently relinked. Deletion of unfinished work is not a completion event. Workbook completion is evaluated after the whole batch has been applied, so later unfinished rows prevent an intermediate draft.
 
-The existing no-write preview, fingerprint idempotence, stale-version checks and append-only comment history remain. Workbook limits are still 5 MiB and 1,000 populated data rows; decompression and XML bounds, formula/macro/external-link rejection and literal-string exports remain enforced.
+Marking a release Ready, marking it Released, and planning a deployment now require both a nonempty completed release checklist and no unfinished linked shared action points. These conditions are checked against current database records inside the product mutation guard. Existing manual releases with no linked work remain usable through their checklist.
 
-## API and persistence changes
+Tasks can still be reopened for corrections. If a task is reopened under a Ready release, publication and deployment planning are blocked until the outstanding work is resolved. Changing the membership of shared work in a Ready or Released release requires returning the affected release to Planning first. This includes adding/removing requirement links, adding/removing task links, changing visibility, deleting a linked task, or moving a task to another requirement. Ordinary title, owner, date and status edits remain allowed. Removing a redundant direct or parent link is allowed when the effective set of release memberships stays identical.
 
-- Task create/update/bulk and workbook commit responses add `releaseDrafts: [{ id, version }]` for newly created drafts; existing response fields are retained. Replays return an empty draft list.
-- Requirement list/detail responses include the linked release's `id`, `version` and `status`.
-- Manual and automatic release creation share the same checklist factory. Manual release creation, version changes and readiness updates coordinate with completion mutations.
-- Additive migration: `20261209210000_requirement_completion_release` adds nullable unique `Release.sourceRequirementId` and its foreign key. Existing releases keep null source IDs. No table or existing user data is removed.
+Workbook preview reports affected rows, and commit rechecks release scope under the transaction guard. A release that closes after preview cannot accept the earlier proposed scope change. The historical legacy JSON migration path is preserved: it imports private tasks and can associate imported historical requirements with existing releases. The new Planning-only picker rule applies to normal requirement editing; the shared-task scope guard applies to task editing and workbook import.
+
+## API, access and transaction behavior
+
+New endpoint:
+
+```text
+GET /api/releases/:releaseId/work?requirementPage=1&actionPage=1
+```
+
+The response contains release identity/status, delivery totals, paginated requirements, paginated shared action points and independent pagination metadata. Query parameters must be canonical positive integers, at most 100000; unknown parameters are rejected. Read queries use one repeatable-read transaction and enforce organisation/product scope on records and parent relations.
+
+The existing readiness endpoint adds delivery totals and includes unfinished shared work in `canMarkReady`. Existing response fields remain. No database migration or dependency upgrade is introduced in v0.45.0; the prior 21 migrations and v0.44 automatic-draft identity remain unchanged.
+
+Mutations retain the product-level PostgreSQL MVCC guard, serializable workbook conflict handling, role checks, scoped links and transactional audit entries. Workbook conflicts return HTTP409 and require a fresh preview. The scope guard makes one batched closed-release lookup for a workbook, rather than querying once per row.
+
+Existing import/export protections remain: no-write preview, fingerprint idempotency, stale-version checks, append-only comments, 5 MiB/1000-row limits, decompression/XML bounds, formula/macro/external-link rejection and literal-string exports.
 
 ## Files changed
 
 | Area | Files |
 | --- | --- |
-| Workbook columns, compatibility and safe export | `src/workbook/workbook-file.ts`, its spec, `workbook-plan.spec.ts` |
-| Completion orchestration and guards | `src/releases/release-completion.ts`, its spec; action-items, releases, requirements and workbook controllers |
-| Optional requirement-quality guidance | `src/requirements/requirement-quality.ts`, its spec and requirements controller tests |
-| Simpler forms, table and release navigation | `apps/web/components/RequirementFields.tsx`, `RequirementDetail.tsx`, `WorkbookPanel.tsx`, `Workspace.tsx`, `apps/web/lib/types.ts` |
-| Persistence | `prisma/schema.prisma` and the new additive migration |
-| End-to-end regression coverage | `test/completion-release.integration.mjs`, `test/workbook.integration.mjs`, `test/workbook-browser.mjs` |
-| Version and repeatable checks | Root/web package manifests and lockfile root metadata; `test:integration` now includes completion-release coverage |
+| Restored workbook fields and compatibility | `src/workbook/workbook-file.ts`, its spec, `workbook-plan.spec.ts`, `test/workbook.integration.mjs` |
+| Linked-work queries, readiness and scope | New `src/releases/release-work.ts` and spec; releases, requirements, action-items and workbook controllers; requirement-controller tests |
+| Existing automatic-draft protection | `src/releases/release-completion.ts` and its spec |
+| Requirement picker and release drilldown | New `apps/web/components/ReleaseWorkPanel.tsx`; `RequirementDetail.tsx`, `RequirementFields.tsx`, `WorkbookPanel.tsx`, `Workspace.tsx`, `apps/web/app/styles.css` |
+| Repeatable regression checks | New `test/release-work.integration.mjs`; expanded `test/workbook-browser.mjs`; root integration script |
+| Release metadata and notes | Root/web package manifests and lockfile version metadata, this document |
 
 ## Validation
 
-Final local verification completed on 9 December 2026:
+Final local verification completed against the v0.45.0 source:
 
 - API typecheck and production build passed; Next.js production build passed.
-- 25 Jest suites / 121 tests passed.
-- All 21 migrations applied to fresh PostgreSQL 16.16.
-- Final integration run: workbook 54 checks, privacy 31 checks, completion-release 39 checks; all 124 passed after the concurrency correction.
-- Final Chromium run: 41 workflow checks passed, including completion-to-release navigation, viewer restrictions and mobile keyboard/navigation behaviour.
-- Source syntax/JSON/migration-integrity and whitespace checks passed. Existing warnings about duplicate historical migration timestamp prefixes and the frontend's two lockfiles remain; all migrations and builds completed.
+- All 26 Jest suites / 154 unit tests passed.
+- All 21 migrations applied on disposable PostgreSQL 16.16.
+- Workbook 54, action privacy 31, automatic completion/release 39 and connected release work 76 integration checks passed: 200 HTTP/database checks in total.
+- The final Chromium run passed 53 workflow checks, including restored columns, import, release assignment, both drilldown directions, reopened-work warnings, viewer restrictions and mobile layout/navigation. No browser runtime errors were recorded.
+- Source syntax, JSON, migration-file integrity and whitespace checks passed.
 
-Earlier browser attempts stopped on Chromium entrypoint resolution and navigation/focus timeouts. The final harness uses the explicit Chromium module entrypoint, waits for the document and selected workspace before testing navigation, and passed the complete 41-check run. No assertion was removed.
+The first browser attempt identified an ambiguous release-picker accessible label; the select now explicitly declares `aria-label="Release plan"`. A later attempt timed out while sending a viewer pointer click even though its captured page had reached Releases. The unchanged test then passed in full on rerun after the other test processes finished; no assertion or timeout was weakened. Existing notices about two frontend/root lockfiles and duplicate historical migration timestamp prefixes remain; builds and all migrations completed.
 
-Commands for a disposable local database:
+The new suite covers direct/parent links and deduplication; privacy; organisation/product/viewer boundaries; dates and assignees; pagination; Planning-only assignments; reopened work; missing historical checklists; manual releases; automatic draft identity; audit rollback; direct, parent, visibility and deletion scope changes; private/equivalent-membership allowances; workbook row errors and atomic rejection; closure after preview; and two controlled concurrency cases.
+
+A real pre-fix regression was reproduced locally: a reopened task was detached from a Ready release and the release could then be published. The fixed suite verifies rejection of that detachment and of equivalent API/workbook bypasses. A controlled reopen-before-Ready race and a Ready-before-unlink race both pass.
+
+Commands against a migrated disposable database:
 
 ```bash
 npm run check
@@ -88,14 +101,14 @@ npm run test:integration
 npm run verify:source
 ```
 
-For the browser workflow, install Playwright separately, build the frontend with `NEXT_PUBLIC_API_URL=http://localhost:3000/api`, and run `npm run test:browser` against the migrated disposable database. Set `PLAYWRIGHT_MODULE_PATH` and `CHROMIUM_EXECUTABLE` or an explicit Chromium module entrypoint when needed. The test starts local API/web servers and removes its synthetic records afterward.
-
-The integration suite tests ordinary completion, bulk completion, real concurrent HTTP calls, a controlled mixed task/workbook lock race, repeat/reopen/rename/unlink cases, private work, cross-product/organisation restrictions, viewer roles, final workbook batch state, safe exports, legacy imports and forced database failures. Readiness gates remain covered. Browser checks exercise template download/import, optional fields, prioritisation, linked tasks, completion-to-release navigation, viewers and mobile navigation.
+For browser checks, build the frontend with `NEXT_PUBLIC_API_URL=http://localhost:3000/api`, then run `npm run test:browser` against the disposable database. Supply Playwright and Chromium through the documented environment variables when they are installed outside the project. Use an explicit Chromium module entrypoint rather than a package directory. The harness starts local API/web servers and removes its synthetic records afterward.
 
 ## Rollout and next step
 
-Production rollout uses the existing GitHub/Vercel pipeline: deploy the additive migration with the API, verify its readiness, then promote the matching API and frontend revisions. The existing production build command runs `npm run db:deploy` before the API build. Deployment evidence and the exact live revision belong in the pull request, rather than a guessed success claim in source.
+Use the existing GitHub/Vercel pipeline. Verify both previews, deploy the matching API and frontend, then verify the exact live revision and public readiness. The API production build continues to run `npm run db:deploy` before compilation. Exact deployment evidence belongs in the pull request rather than a guessed success claim in source.
 
-User acceptance check: download a fresh template, add one requirement and two **SHARED** action points, import them, and complete the tasks one at a time. The first completion should create no release; the last should offer one draft with eight unfinished readiness checks. Reopen and complete a task to confirm that the same release is retained.
+Acceptance check: download a fresh template and confirm Problem and Start date; import a requirement with shared tasks; open its details and assign a Planning release; inspect View linked work; navigate to a task, change it and verify the refreshed delivery totals. Completing all tasks should preserve the existing draft behavior. An unfinished task must block Ready/Released and deployment planning.
 
-This increment does not claim completion of the broader authentication/session, Microsoft Graph, dependency-upgrade or production operations roadmap. Live Microsoft sign-in, backup/restore and load testing were not exercised here. The earlier v0.41 workbook checkpoint and its dependency findings remain available in Git history; they are historical evidence, not a fresh dependency audit.
+The next linking increment is feedback-to-requirement traceability: create or select a requirement from feedback, retain the source link, and show that relationship in the existing detail views. Keep it inside the current workflow rather than introducing another main screen.
+
+This increment does not claim completion of the broader authentication/session, Microsoft Graph, dependency-upgrade or production-operations roadmap. Live Microsoft sign-in, backup/restore and load testing were not exercised here.

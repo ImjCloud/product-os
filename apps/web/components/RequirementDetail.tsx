@@ -2,29 +2,32 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { api, json } from '@/lib/api';
-import type { ActionItem, Requirement } from '@/lib/types';
+import type { ActionItem, Release, Requirement } from '@/lib/types';
 
 type Comment = { id: string; body: string; kind?: string; sourceAuthor?: string | null; occurredAt?: string | null; createdAt: string; author?: { id: string; name?: string | null; email: string } };
 type Detail = { requirement: Requirement; actionItems: ActionItem[]; comments: Comment[] };
 const label = (value: string) => value.replaceAll('_', ' ').toLowerCase();
-const date = (value?: string | null) => value ? new Date(value).toLocaleDateString(undefined, { timeZone: 'UTC' }) : 'No due date';
+const date = (value?: string | null) => value ? new Date(value).toLocaleDateString(undefined, { timeZone: 'UTC' }) : 'Not set';
 
-export default function RequirementDetail({ requirementId, organisationId, token, canWrite, revision, onClose, onOpenTask, onAddTask, onOpenRelease }: {
-  requirementId: string; organisationId: string; token: string; canWrite: boolean; revision: number; onClose: () => void; onOpenTask: (id: string) => void; onAddTask: (id: string) => void; onOpenRelease: (id: string) => void;
+export default function RequirementDetail({ requirementId, organisationId, token, canWrite, revision, releases, onChanged, onClose, onOpenTask, onAddTask, onOpenRelease }: {
+  requirementId: string; organisationId: string; token: string; canWrite: boolean; revision: number; releases: Release[]; onChanged: () => Promise<void>;
+  onClose: () => void; onOpenTask: (id: string) => void; onAddTask: (id: string) => void; onOpenRelease: (id: string) => void;
 }) {
   const [data, setData] = useState<Detail | null>(null);
   const [error, setError] = useState('');
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  const [releaseChoice, setReleaseChoice] = useState('');
+  const [linkNotice, setLinkNotice] = useState('');
   const version = useRef(0);
   const heading = useRef<HTMLHeadingElement>(null);
 
-  useEffect(() => { setDraft(''); }, [requirementId, organisationId, token]);
+  useEffect(() => { setDraft(''); setReleaseChoice(''); setLinkNotice(''); }, [requirementId, organisationId, token]);
   useEffect(() => {
     const current = ++version.current;
     setData(null); setError(''); setBusy(false);
     api<Detail>(`/requirements/${requirementId}/detail`, {}, organisationId, token)
-      .then(next => { if (version.current === current) setData(next); })
+      .then(next => { if (version.current === current) { setData(next); setReleaseChoice(next.requirement.releaseId || ''); } })
       .catch(e => { if (version.current === current) setError(e instanceof Error ? e.message : 'Could not load this requirement.'); });
     return () => { version.current++; };
   }, [requirementId, organisationId, token, revision]);
@@ -42,19 +45,44 @@ export default function RequirementDetail({ requirementId, organisationId, token
     finally { if (version.current === current) setBusy(false); }
   }
 
+  async function saveRelease(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!data || busy || !canWrite || releaseChoice === (data.requirement.releaseId || '')) return;
+    const current = version.current;
+    setBusy(true); setError(''); setLinkNotice('');
+    try {
+      await api(`/requirements/${requirementId}`, json('PATCH', { releaseId: releaseChoice || null }), organisationId, token);
+      if (version.current !== current) return;
+      setLinkNotice('Release link saved.');
+      try { await onChanged(); }
+      catch { if (version.current === current) setError('The release link was saved. Refresh the page to load the latest work.'); }
+    } catch (e) { if (version.current === current) setError(e instanceof Error ? e.message : 'Could not save the release link.'); }
+    finally { if (version.current === current) setBusy(false); }
+  }
+
   const completed = data?.actionItems.filter(task => task.status === 'DONE').length || 0;
+  const currentRelease = data?.requirement.release;
+  const releaseLocked = !!currentRelease && currentRelease.status !== 'PLANNING';
+  const releaseOptions = releases.filter(release => release.status === 'PLANNING' || release.id === currentRelease?.id);
+  if (currentRelease && !releaseOptions.some(release => release.id === currentRelease.id)) releaseOptions.push(currentRelease);
   return <section className="panel requirement-detail" aria-label="Requirement details">
     <div className="workbook-heading"><h3 ref={heading} tabIndex={-1}>{data?.requirement.title || 'Requirement details'}</h3><button type="button" className="secondary" onClick={onClose}>Close details</button></div>
     {error && <div className="alert error" role="alert">{error}</div>}
     {!data && !error && <p role="status">Loading requirement…</p>}
     {data && <>
       <div className="requirement-summary"><span className="pill">{label(data.requirement.status)}</span><span>Owner: {data.requirement.owner || 'Unassigned'}</span><span>Priority: {label(data.requirement.priority || 'MEDIUM')}</span><span>Due: {date(data.requirement.dueAt)}</span>{data.requirement.externalRef && <span>Reference: {data.requirement.externalRef}</span>}</div>
-      <dl className="requirement-copy"><dt>Acceptance criteria</dt><dd>{data.requirement.acceptance || 'Describe how you will check that this requirement is complete.'}</dd></dl>
-      {(data.requirement.problem || data.requirement.userStory) && <details><summary>Additional context</summary><dl className="requirement-copy">{data.requirement.problem && <><dt>Problem</dt><dd>{data.requirement.problem}</dd></>}{data.requirement.userStory && <><dt>User story</dt><dd>{data.requirement.userStory}</dd></>}</dl></details>}
+      <dl className="requirement-copy">{data.requirement.problem && <><dt>Problem</dt><dd>{data.requirement.problem}</dd></>}<dt>Acceptance criteria</dt><dd>{data.requirement.acceptance || 'Describe how you will check that this requirement is complete.'}</dd></dl>
+      {data.requirement.userStory && <details><summary>Additional context</summary><dl className="requirement-copy"><dt>User story</dt><dd>{data.requirement.userStory}</dd></dl></details>}
+      {canWrite && <form className="requirement-release-plan" onSubmit={saveRelease}>
+        <label>Release plan<select aria-label="Release plan" value={releaseChoice} disabled={busy || releaseLocked} onChange={e => { setReleaseChoice(e.target.value); setLinkNotice(''); }}><option value="">Automatic draft on completion</option>{releaseOptions.map(release => <option key={release.id} value={release.id}>{release.version}{release.status !== 'PLANNING' ? ` · ${label(release.status)}` : ''}</option>)}</select></label>
+        <button type="submit" className="secondary" disabled={busy || releaseLocked || releaseChoice === (data.requirement.releaseId || '')}>Save release link</button>
+      </form>}
+      {canWrite && releaseLocked && <p className="small-text muted">Return {currentRelease?.version} to Planning before changing its linked work.</p>}
+      {linkNotice && <p className="small-text" role="status">{linkNotice}</p>}
       <div className="workbook-heading"><div><h4>Linked action points</h4><p className="muted small-text">{completed} of {data.actionItems.length} visible action points complete.</p></div>{canWrite && <button type="button" className="secondary" onClick={() => onAddTask(requirementId)}>Add linked action point</button>}</div>
       <p className="muted small-text">Completing the last shared action point prepares a release draft, or keeps the release already linked here. Private tasks are personal work and do not affect this trigger. Readiness checks and the shipped status are reviewed separately.</p>
       {data.requirement.release && <div className="row-actions"><span>Release: <strong>{data.requirement.release.version}</strong> · {data.requirement.release.status === 'PLANNING' ? 'Draft' : label(data.requirement.release.status)}</span><button type="button" className="secondary" onClick={() => onOpenRelease(data.requirement.release!.id)}>{data.requirement.release.status === 'PLANNING' ? 'Review release draft' : 'View release'}</button></div>}
-      {data.actionItems.length > 0 ? <><progress max={data.actionItems.length} value={completed} aria-label={`${completed} of ${data.actionItems.length} visible action points complete`} /><div className="compact-list">{data.actionItems.map(task => <button type="button" className="compact-item linked-task" key={task.id} onClick={() => onOpenTask(task.id)}><span className={`priority-dot ${task.priority.toLowerCase()}`} /><div><b>{task.title}</b><small>{label(task.status)} · {task.assignee?.name || task.assignee?.email || task.assigneeLabel || 'Unassigned'} · {date(task.dueAt)}</small></div><span aria-hidden="true">→</span></button>)}</div></> : <p className="muted">No linked action points are visible to you yet.</p>}
+      {data.actionItems.length > 0 ? <><progress max={data.actionItems.length} value={completed} aria-label={`${completed} of ${data.actionItems.length} visible action points complete`} /><div className="compact-list">{data.actionItems.map(task => <button type="button" className="compact-item linked-task" key={task.id} onClick={() => onOpenTask(task.id)}><span className={`priority-dot ${task.priority.toLowerCase()}`} /><div><b>{task.title}</b><small>{label(task.status)} · {task.assignee?.name || task.assignee?.email || task.assigneeLabel || 'Unassigned'} · {task.startAt ? `Start ${date(task.startAt)} · ` : ''}Due {date(task.dueAt)}</small></div><span aria-hidden="true">→</span></button>)}</div></> : <p className="muted">No linked action points are visible to you yet.</p>}
       <h4>Comments & feedback</h4>
       <div className="compact-list">{data.comments.map(comment => <article className="compact-item" key={comment.id}><div><b>{comment.sourceAuthor || comment.author?.name || comment.author?.email || 'Workspace member'}</b><small>{label(comment.kind || 'COMMENT')} · {new Date(comment.occurredAt || comment.createdAt).toLocaleString()}{comment.sourceAuthor ? ` · imported by ${comment.author?.name || comment.author?.email || 'a workspace member'}` : ''}</small><p className="comment-body">{comment.body}</p></div></article>)}</div>
       {!data.comments.length && <p className="muted">No comments yet.</p>}

@@ -10,6 +10,7 @@ import { assertCanWrite } from '../auth/roles';
 import { PrismaService } from '../database/prisma.service';
 import { visibleActionItemFilter } from '../action-items/action-item-access';
 import { createReleasesForCompletedRequirements, isCompletionTransition, lockProductForMutation } from '../releases/release-completion';
+import { changedActionReleaseMembership, CLOSED_RELEASE_WORK_MESSAGE, findClosedWorkReleases } from '../releases/release-work';
 import { UploadExceptionFilter } from '../shared/upload-exception.filter';
 import { MAX_FILE_BYTES, MAX_WORKBOOK_ROWS, ParsedWorkbook, parseWorkbook, writeWorkbook } from './workbook-file';
 import { buildWorkbookPlan, dateOnly, recordReference, summarisePlan, WorkbookPlan, WorkbookScope, WorkbookSnapshot } from './workbook-plan';
@@ -92,7 +93,9 @@ export class WorkbookController {
     const { parsed, fingerprint } = await this.read(file);
     const imported = await this.previous(this.prisma, scope, fingerprint);
     if (imported) return { alreadyImported: true, fingerprint, previewHash: '', counts: imported.counts, rows: [], issues: [] };
-    const plan = buildWorkbookPlan(parsed, await this.snapshot(this.prisma, scope, parsed), scope);
+    const snapshot = await this.snapshot(this.prisma, scope, parsed);
+    const plan = buildWorkbookPlan(parsed, snapshot, scope);
+    await this.validateReleaseScope(this.prisma, scope, plan, snapshot);
     return { alreadyImported: false, fingerprint, previewHash: this.planHash(scope, fingerprint, plan), ...summarisePlan(plan) };
   }
 
@@ -116,6 +119,7 @@ export class WorkbookController {
         if (imported) return { alreadyImported: true, counts: imported.counts, releaseDrafts: [] };
         const snapshot = await this.snapshot(tx, scope, parsed);
         const plan = buildWorkbookPlan(parsed, snapshot, scope);
+        await this.validateReleaseScope(tx, scope, plan, snapshot);
         if (plan.issues.length) throw new BadRequestException({ message: 'The workbook has validation errors. Preview it again.', issues: plan.issues });
         if (this.planHash(scope, fingerprint, plan) !== previewHash) throw new ConflictException('The workbook or its linked records changed. Preview it again before importing.');
         const releaseDrafts = await this.apply(tx, scope, plan, snapshot);
@@ -193,6 +197,24 @@ export class WorkbookController {
       db.actionItemComment.findMany({ where: { organisationId: scope.organisationId, actionItemId: { in: actionItems.map(a => a.id) }, ...matching }, orderBy: { id: 'asc' } }),
     ]);
     return { requirements, actionItems, members, initiatives, requirementComments, actionComments, reservedTaskRefs: reserved.map(r => r.externalRef!) };
+  }
+
+  private async validateReleaseScope(db: Db, scope: WorkbookScope, plan: WorkbookPlan, snapshot: WorkbookSnapshot) {
+    const requirementReleases = new Map(snapshot.requirements.map(requirement => [requirement.id, requirement.releaseId]));
+    const candidates = plan.actionPoints.filter(entry => entry.operation !== 'unchanged').map(entry => ({
+      entry,
+      // Workbook updates preserve direct release links. New @reference parents have no release yet.
+      changed: changedActionReleaseMembership(entry.before, { ...entry.before, ...entry.data }, requirementReleases),
+    }));
+    const closed = await findClosedWorkReleases(db, { organisationId: scope.organisationId, productId: scope.productId }, candidates.flatMap(candidate => candidate.changed));
+    for (const { entry, changed } of candidates) {
+      if (!changed.some(id => closed.has(id))) continue;
+      plan.issues.push({
+        sheet: entry.row.sheet, row: entry.row.row,
+        column: entry.before && entry.before.visibility !== entry.data.visibility ? 'Visibility' : 'Requirement reference',
+        message: CLOSED_RELEASE_WORK_MESSAGE,
+      });
+    }
   }
 
   private async apply(db: Db, scope: WorkbookScope, plan: WorkbookPlan, snapshot: WorkbookSnapshot) {

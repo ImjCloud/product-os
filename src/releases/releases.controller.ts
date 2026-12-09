@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
@@ -6,6 +6,7 @@ import { assertCanWrite } from '../auth/roles';
 import { createReleaseSchema, updateReleaseSchema, checkSchema } from './releases.schemas';
 import { z } from 'zod';
 import { createPlanningRelease, lockProductForMutation } from './release-completion';
+import { assertReleaseChecklistComplete, assertReleaseWorkComplete, getReleaseDelivery, getReleaseWork, hasCompleteReleaseChecklist, releaseWorkQuerySchema } from './release-work';
 const deploymentCreateSchema = z.object({ environment: z.enum(['DEVELOPMENT','TEST','STAGING','PRODUCTION']), plannedAt: z.string().datetime().optional(), deployedBy: z.string().trim().max(160).optional(), rollbackPlan: z.string().max(10000).optional() }).strict();
 const deploymentUpdateSchema = z.object({ status: z.enum(['IN_PROGRESS','SUCCEEDED','FAILED','ROLLED_BACK']).optional(), deployedBy: z.string().trim().max(160).optional(), rollbackPlan: z.string().max(10000).optional(), verificationNotes: z.string().max(10000).optional(), failureReason: z.string().max(10000).optional() }).strict();
 const decisionSchema = z.object({ decision: z.enum(['GO','NO_GO','CONDITIONAL_GO']), note: z.string().trim().min(3).max(2000), owner: z.string().trim().max(160).optional() }).strict();
@@ -30,12 +31,36 @@ export class ReleasesController {
       return tx.release.findUnique({ where: { id: release.id }, include: { checks: true } });
     });
   }
-  @Get('releases/:releaseId/readiness') async readiness(@Req() req: AuthenticatedRequest, @Param('releaseId') id: string) {
-    const org = req.organisationMembership!.organisationId; const release = await this.prisma.release.findFirst({ where: { id, organisationId: org }, include: { checks: true, requirements: { select: { id: true, title: true, status: true } } } });
-    if (!release) throw new NotFoundException('Release not found.');
-    const total = release.checks.length; const completed = release.checks.filter(c => c.completed).length; const outstanding = release.checks.filter(c => !c.completed);
-    const shippedOrInBuild = release.requirements.filter(r => r.status === 'SHIPPED' || r.status === 'IN_BUILD').length;
-    return { releaseId: id, version: release.version, status: release.status, checks: { total, completed, outstanding }, completionPercent: total ? Math.round(completed / total * 100) : 0, requirements: { total: release.requirements.length, inBuildOrShipped: shippedOrInBuild }, canMarkReady: total > 0 && completed === total };
+  @Get('releases/:releaseId/work')
+  async work(@Req() req: AuthenticatedRequest, @Param('releaseId') id: string, @Query() query: unknown) {
+    const organisationId = req.organisationMembership!.organisationId;
+    const pages = parse(releaseWorkQuerySchema, query || {});
+    return this.prisma.$transaction(async tx => {
+      const release = await tx.release.findFirst({ where: { id, organisationId }, select: { id: true, organisationId: true, productId: true, version: true, status: true } });
+      if (!release) throw new NotFoundException('Release not found.');
+      return getReleaseWork(tx, release, pages);
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 15000 });
+  }
+
+  @Get('releases/:releaseId/readiness')
+  async readiness(@Req() req: AuthenticatedRequest, @Param('releaseId') id: string) {
+    const organisationId = req.organisationMembership!.organisationId;
+    return this.prisma.$transaction(async tx => {
+      const release = await tx.release.findFirst({ where: { id, organisationId }, include: { checks: true } });
+      if (!release) throw new NotFoundException('Release not found.');
+      const total = release.checks.length, completed = release.checks.filter(check => check.completed).length;
+      const [delivery, inBuildOrShipped] = await Promise.all([
+        getReleaseDelivery(tx, release),
+        tx.requirement.count({ where: { releaseId: id, organisationId, productId: release.productId, status: { in: ['IN_BUILD', 'SHIPPED'] } } }),
+      ]);
+      return {
+        releaseId: id, version: release.version, status: release.status,
+        checks: { total, completed, outstanding: release.checks.filter(check => !check.completed) },
+        completionPercent: total ? Math.round(completed / total * 100) : 0,
+        requirements: { total: delivery.requirements, inBuildOrShipped }, delivery,
+        canMarkReady: hasCompleteReleaseChecklist(release.checks) && delivery.outstanding === 0,
+      };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 15000 });
   }
   @Patch('releases/:releaseId') async update(@Req() req: AuthenticatedRequest, @Param('releaseId') id: string, @Body() body: unknown) {
     assertCanWrite(req);
@@ -47,8 +72,12 @@ export class ReleasesController {
       await lockProductForMutation(tx, org, located.productId);
       const before = await tx.release.findFirst({ where: { id, organisationId: org }, include: { checks: true } });
       if (!before) throw new NotFoundException('Release not found.');
-      if (data.status === 'READY' && (before.checks.length === 0 || before.checks.some(c => !c.completed))) throw new BadRequestException('Complete all release checks before marking it READY.');
       if (data.status === 'RELEASED' && before.status !== 'READY') throw new BadRequestException('A release must be READY before it can be marked RELEASED.');
+      if (data.status === 'READY' || data.status === 'RELEASED') {
+        const action = data.status === 'READY' ? 'marking it ready' : 'releasing it';
+        assertReleaseChecklistComplete(before.checks, action);
+        await assertReleaseWorkComplete(tx, before, action);
+      }
       if (data.version && await tx.release.findFirst({ where: { productId: before.productId, organisationId: org, version: data.version, id: { not: id } }, select: { id: true } })) throw new BadRequestException('A release with this version already exists in this product.');
       const result = await tx.release.update({ where: { id }, data: { ...data, targetDate: data.targetDate === undefined ? undefined : data.targetDate ? new Date(data.targetDate) : null }, include: { checks: true } });
       await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'Release', entityId: id, action: 'UPDATED', before: before as unknown as Prisma.InputJsonValue, after: result as unknown as Prisma.InputJsonValue } });
@@ -97,16 +126,24 @@ export class ReleasesController {
     const org = req.organisationMembership!.organisationId; await this.assertProduct(productId, org);
     return this.prisma.deployment.findMany({ where: { productId, organisationId: org }, include: { release: { select: { id: true, version: true, status: true } } }, orderBy: [{ createdAt: 'desc' }] });
   }
-  @Post('releases/:releaseId/deployments') async createDeployment(@Req() req: AuthenticatedRequest, @Param('releaseId') releaseId: string, @Body() body: unknown) {
-    assertCanWrite(req); const org = req.organisationMembership!.organisationId; const data = parse(deploymentCreateSchema, body);
-    const release = await this.prisma.release.findFirst({ where: { id: releaseId, organisationId: org }, select: { id: true, productId: true, version: true, status: true } });
-    if (!release) throw new NotFoundException('Release not found.');
-    if (release.status !== 'READY') throw new BadRequestException('A release must pass its readiness checks before a deployment can be planned.');
-    const created = await this.prisma.$transaction(async tx => {
+  @Post('releases/:releaseId/deployments')
+  async createDeployment(@Req() req: AuthenticatedRequest, @Param('releaseId') releaseId: string, @Body() body: unknown) {
+    assertCanWrite(req);
+    const { organisationId: org, userId } = req.organisationMembership!;
+    const data = parse(deploymentCreateSchema, body);
+    const located = await this.prisma.release.findFirst({ where: { id: releaseId, organisationId: org }, select: { productId: true } });
+    if (!located) throw new NotFoundException('Release not found.');
+    return this.prisma.$transaction(async tx => {
+      await lockProductForMutation(tx, org, located.productId);
+      const release = await tx.release.findFirst({ where: { id: releaseId, organisationId: org }, select: { id: true, organisationId: true, productId: true, version: true, status: true, checks: { select: { completed: true } } } });
+      if (!release) throw new NotFoundException('Release not found.');
+      if (release.status !== 'READY') throw new BadRequestException('A release must pass its readiness checks before a deployment can be planned.');
+      assertReleaseChecklistComplete(release.checks, 'planning a deployment');
+      await assertReleaseWorkComplete(tx, release, 'planning a deployment');
       const deployment = await tx.deployment.create({ data: { organisationId: org, productId: release.productId, releaseId, environment: data.environment, plannedAt: data.plannedAt ? new Date(data.plannedAt) : null, deployedBy: data.deployedBy || '', rollbackPlan: data.rollbackPlan || '', versionLabel: release.version } });
-      await tx.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: 'Deployment', entityId: deployment.id, action: 'CREATED', after: deployment as unknown as Prisma.InputJsonValue } });
+      await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'Deployment', entityId: deployment.id, action: 'CREATED', after: deployment as unknown as Prisma.InputJsonValue } });
       return tx.deployment.findUnique({ where: { id: deployment.id }, include: { release: { select: { id: true, version: true, status: true } } } });
-    }); return created;
+    });
   }
   @Patch('deployments/:deploymentId') async updateDeployment(@Req() req: AuthenticatedRequest, @Param('deploymentId') id: string, @Body() body: unknown) {
     assertCanWrite(req); const org = req.organisationMembership!.organisationId; const data = parse(deploymentUpdateSchema, body);

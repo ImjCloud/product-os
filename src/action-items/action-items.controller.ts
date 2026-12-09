@@ -6,6 +6,7 @@ import { assertCanWrite } from '../auth/roles';
 import { createActionItemSchema, updateActionItemSchema } from './action-items.schemas';
 import { buildActionItemActivity } from './action-item-activity';
 import { createReleasesForCompletedRequirements, isCompletionTransition, lockProductForMutation } from '../releases/release-completion';
+import { assertActionReleaseScopeChange } from '../releases/release-work';
 function parse(schema: any, value: unknown) { const p = schema.safeParse(value); if (!p.success) throw new BadRequestException(p.error.flatten()); return p.data; }
 @Controller()
 @UseGuards(OrganisationGuard)
@@ -46,6 +47,7 @@ export class ActionItemsController {
     return this.prisma.$transaction(async tx => {
       await lockProductForMutation(tx, org, productId);
       await this.assertLinks(d, productId, org, tx);
+      await assertActionReleaseScopeChange(tx, { organisationId: org, productId }, null, d);
       const created = await tx.actionItem.create({ data: {
         organisationId: org, productId, title: d.title, description: d.description ?? '', status: d.status,
         priority: d.priority, visibility: d.visibility, startAt: d.startAt ? new Date(d.startAt) : null,
@@ -77,6 +79,7 @@ export class ActionItemsController {
       if (!before) throw new NotFoundException('Action item not found.');
       await this.assertLinks({ ...before, ...d }, before.productId, org, tx);
       this.assertTaskDates({ ...before, ...d }); this.assertVisibility({ ...before, ...d }, userId, before);
+      await assertActionReleaseScopeChange(tx, { organisationId: org, productId: before.productId }, before, { ...before, ...d });
       const result = await tx.actionItem.update({ where: { id }, data: {
         ...d, startAt: d.startAt === undefined ? undefined : d.startAt ? new Date(d.startAt) : null,
         followUpAt: d.followUpAt === undefined ? undefined : d.followUpAt ? new Date(d.followUpAt) : null,
@@ -145,6 +148,7 @@ export class ActionItemsController {
       await lockProductForMutation(tx, org, located.productId);
       const before = await tx.actionItem.findFirst({ where });
       if (!before) throw new NotFoundException('Action item not found.');
+      await assertActionReleaseScopeChange(tx, { organisationId: org, productId: before.productId }, before, null);
       await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'ActionItem', entityId: id, action: 'DELETED', before: before as unknown as Prisma.InputJsonValue } });
       await tx.actionItem.delete({ where: { id } });
       // Deleting unfinished work is not a completion event.

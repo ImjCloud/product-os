@@ -10,6 +10,7 @@ export default function RequirementFields({ requirement, initiatives }: {
 }) {
   return <>
     <label className="span-2">Title<input name="title" required minLength={3} maxLength={180} defaultValue={requirement?.title || ''} placeholder="What needs to be delivered?" /></label>
+    <label className="span-2">Problem<textarea name="problem" maxLength={10000} defaultValue={requirement?.problem || ''} placeholder="What problem are we solving?" /></label>
     <label className="span-2">Acceptance criteria<textarea name="acceptance" maxLength={20000} defaultValue={requirement?.acceptance || ''} placeholder="How will you check that this is complete?" /></label>
     <label>Owner<input name="owner" maxLength={160} defaultValue={requirement?.owner || ''} /></label>
     <label>Priority<select name="priority" defaultValue={requirement?.priority || 'MEDIUM'}>{Object.entries(priorities).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
@@ -18,7 +19,6 @@ export default function RequirementFields({ requirement, initiatives }: {
     <details className="span-2">
       <summary>Additional context and prioritisation (optional)</summary>
       <div className="form-grid">
-        <label className="span-2">Problem<textarea name="problem" maxLength={10000} defaultValue={requirement?.problem || ''} placeholder="Add background when it helps the team." /></label>
         <label className="span-2">User story<textarea name="userStory" maxLength={10000} defaultValue={requirement?.userStory || ''} placeholder="As a… I want… so that…" /></label>
         <label>Initiative<select name="initiativeId" defaultValue={requirement?.initiativeId || ''}><option value="">Not linked</option>{initiatives.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label>Reach<input name="reach" type="number" min="0" max="1000000" defaultValue={requirement?.reach ?? 100} /></label>

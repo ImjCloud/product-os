@@ -72,6 +72,8 @@ export async function createReleasesForCompletedRequirements(tx: Prisma.Transact
     if (!sharedTasks.length || sharedTasks.some(task => task.status !== 'DONE')) continue;
 
     let release = await tx.release.findFirst({ where: { ...scoped, sourceRequirementId: requirementId } });
+    // A historical automatic source must not silently change a ready or released scope.
+    if (release && release.status !== 'PLANNING') continue;
     if (!release) {
       const versions = await tx.release.findMany({ where: scoped, select: { version: true } });
       release = await createPlanningRelease(tx, scope, {
