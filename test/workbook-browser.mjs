@@ -51,6 +51,8 @@ async function api(path, method = 'GET', body, token, org) {
   return value;
 }
 function setRow(sheet, number, values) {
+  const headers = sheet.getRow(1).values;
+  for (const key of Object.keys(values)) assert.ok(headers.includes(key), `Template column ${key} must exist before filling it`);
   sheet.getRow(1).eachCell((cell, column) => { if (Object.hasOwn(values, cell.text)) sheet.getRow(number).getCell(column).value = values[cell.text]; });
 }
 async function navigate(page, group, item) {
@@ -63,11 +65,13 @@ async function navigate(page, group, item) {
   await page.locator('nav button[aria-current=page]').filter({ hasText: new RegExp(`${item}$`) }).waitFor({ state: 'attached' });
 }
 async function login(page, email, password) {
-  await page.goto('http://localhost:3002');
+  await page.goto('http://localhost:3002', { waitUntil: 'domcontentloaded' });
   await page.getByLabel('Email address').fill(email);
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
+  // Wait for the selected workspace to finish loading before testing its navigation.
+  await page.getByRole('heading', { name: 'Workbook browser product', exact: true }).waitFor();
 }
 try {
   start(['dist/main.js'], root, { JWT_SECRET: randomBytes(48).toString('hex'), CORS_ORIGINS: 'http://localhost:3002', PORT: '3000', NODE_ENV: 'test' });
@@ -97,12 +101,27 @@ try {
     await navigate(page, 'Home', 'Overview');
   }
   await navigate(page, 'Requirements', 'Requirements'); console.log('Browser check: Overview links verified.');
+  const requirementForm = page.locator('form').filter({ has: page.getByRole('button', { name: 'Add to backlog', exact: true }) });
+  check(await requirementForm.getByLabel('Acceptance criteria', { exact: true }).isVisible() && !await requirementForm.getByLabel('Problem', { exact: true }).isVisible(), 'Requirement essentials are visible and optional context starts collapsed');
+  check(await page.getByRole('columnheader', { name: 'RICE', exact: true }).count() === 0, 'Default requirements view focuses on delivery rather than scoring');
+  await page.getByRole('button', { name: 'Show prioritisation', exact: true }).click();
+  check(await page.getByRole('columnheader', { name: 'RICE', exact: true }).isVisible(), 'RICE prioritisation remains available on demand');
+  await page.getByRole('button', { name: 'Hide prioritisation', exact: true }).click();
   await page.getByRole('button', { name: 'Import / export workbook' }).click();
   const dialog = page.getByRole('dialog');
   const downloadPromise = page.waitForEvent('download'); await dialog.getByRole('button', { name: 'Download template' }).click();
   const template = await downloadPromise; const templatePath = resolve(work, 'template.xlsx'); await template.saveAs(templatePath);
   const workbook = new ExcelJS.Workbook(); await workbook.xlsx.readFile(templatePath);
   check(['Instructions', 'Requirements', 'Action Points', 'Comments & Feedback'].every(name => workbook.getWorksheet(name)), 'Template must contain all four requested sheets');
+  const expectedHeaders = {
+    Requirements: ['Reference', 'Title', 'Acceptance criteria', 'Owner', 'Priority', 'Status', 'Due date'],
+    'Action Points': ['Reference', 'Requirement reference', 'Title', 'Description', 'Owner email', 'Priority', 'Status', 'Due date', 'Visibility'],
+    'Comments & Feedback': ['Reference', 'Record type', 'Record reference', 'Type', 'Comment'],
+  };
+  for (const [name, expected] of Object.entries(expectedHeaders)) {
+    const sheet = workbook.getWorksheet(name);
+    check(JSON.stringify(sheet.getRow(1).values.slice(1)) === JSON.stringify(expected), `${name} template contains only its essential fields`);
+  }
   setRow(workbook.getWorksheet('Requirements'), 2, { Reference: 'REQ-BROWSER-1', Title: 'x' });
   const badFile = resolve(work, 'invalid.xlsx'); await workbook.xlsx.writeFile(badFile);
   await dialog.locator('input[type=file]').setInputFiles(badFile);
@@ -110,10 +129,10 @@ try {
   await dialog.getByRole('heading', { name: /Fix these .* issues/ }).waitFor();
   check(await dialog.getByRole('button', { name: 'Confirm import' }).isDisabled(), 'Invalid workbook must not be confirmable');
   check(await prisma.requirement.count({ where: { productId: product.id } }) === 0, 'Preview must not create requirements');
-  setRow(workbook.getWorksheet('Requirements'), 2, { Reference: 'REQ-BROWSER-1', Title: 'Improve onboarding', Problem: 'Users need clear setup steps', 'Acceptance criteria': 'New users can finish setup', Owner: 'Browser Owner', Priority: 'HIGH', Status: 'IN_BUILD', 'Due date': '2030-02-01' });
-  setRow(workbook.getWorksheet('Action Points'), 2, { Reference: 'TASK-BROWSER-1', 'Requirement reference': 'REQ-BROWSER-1', Title: 'Validate onboarding', Description: 'Review the setup flow', 'Owner email': owner.user.email, Priority: 'URGENT', Status: 'IN_PROGRESS', Visibility: 'SHARED', 'Start date': '2030-01-01', 'Due date': '2030-01-20', 'Follow-up date': '2030-01-15' });
+  setRow(workbook.getWorksheet('Requirements'), 2, { Reference: 'REQ-BROWSER-1', Title: 'Improve onboarding', 'Acceptance criteria': 'New users can finish setup', Owner: 'Browser Owner', Priority: 'HIGH', Status: 'IN_BUILD', 'Due date': '2030-02-01' });
+  setRow(workbook.getWorksheet('Action Points'), 2, { Reference: 'TASK-BROWSER-1', 'Requirement reference': 'REQ-BROWSER-1', Title: 'Validate onboarding', Description: 'Review the setup flow', 'Owner email': owner.user.email, Priority: 'URGENT', Status: 'IN_PROGRESS', Visibility: 'SHARED', 'Due date': '2030-01-20' });
   setRow(workbook.getWorksheet('Action Points'), 3, { Reference: 'TASK-PRIVATE-1', 'Requirement reference': 'REQ-BROWSER-1', Title: 'Private build note', Visibility: 'PRIVATE' });
-  setRow(workbook.getWorksheet('Comments & Feedback'), 2, { Reference: 'COMMENT-BROWSER-1', 'Record type': 'REQUIREMENT', 'Record reference': 'REQ-BROWSER-1', Type: 'FEEDBACK', Comment: 'Initial requirement feedback', 'Provided by': 'User interview', 'Comment date': '2026-12-09' });
+  setRow(workbook.getWorksheet('Comments & Feedback'), 2, { Reference: 'COMMENT-BROWSER-1', 'Record type': 'REQUIREMENT', 'Record reference': 'REQ-BROWSER-1', Type: 'FEEDBACK', Comment: 'Initial requirement feedback' });
   setRow(workbook.getWorksheet('Comments & Feedback'), 3, { Reference: 'COMMENT-BROWSER-2', 'Record type': 'ACTION_POINT', 'Record reference': 'TASK-BROWSER-1', Type: 'UPDATE', Comment: 'Implementation update' });
   const goodFile = resolve(work, 'valid.xlsx'); await workbook.xlsx.writeFile(goodFile);
   await dialog.locator('input[type=file]').setInputFiles(goodFile);
@@ -152,6 +171,23 @@ try {
   await dialog.getByText('This workbook has already been imported. No duplicate records will be created.').waitFor();
   check(await dialog.getByRole('button', { name: 'Confirm import' }).isDisabled(), 'Duplicate workbook is a disabled no-op');
   await dialog.getByRole('button', { name: 'Close workbook import' }).click();
+  await navigate(page, 'My Work', 'Tasks');
+  const completedResponse = page.waitForResponse(response => response.url().endsWith(`/api/action-items/${taskRow.id}`) && response.request().method() === 'PATCH');
+  await page.locator(`#action-record-${taskRow.id}`).locator('select').first().selectOption('DONE');
+  const completed = await (await completedResponse).json();
+  check(completed.releaseDrafts?.length === 1, 'Completing the final shared action point creates a release draft');
+  await page.getByRole('button', { name: 'Review release draft', exact: true }).click();
+  const releaseCard = page.locator(`#release-record-${completed.releaseDrafts[0].id}`);
+  await releaseCard.getByRole('heading', { name: completed.releaseDrafts[0].version, exact: true }).waitFor();
+  check(await releaseCard.locator('.check-row input:checked').count() === 0 && await releaseCard.locator('.check-row input').count() === 8, 'Release navigation shows all eight readiness checks still open');
+  const requirementAfter = await prisma.requirement.findUnique({ where: { id: taskRow.requirementId } });
+  check(requirementAfter.status === 'IN_BUILD' && requirementAfter.releaseId === completed.releaseDrafts[0].id, 'Draft is linked without marking the requirement shipped');
+  await navigate(page, 'Requirements', 'Requirements');
+  await page.getByRole('button', { name: 'Improve onboarding', exact: true }).click();
+  await detail.getByRole('button', { name: 'Review release draft', exact: true }).click();
+  await releaseCard.waitFor();
+  check(await releaseCard.isVisible(), 'Requirement details open the linked release draft');
+  console.log('Browser check: automatic release navigation verified.');
   const viewerContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } }); viewerContext.setDefaultTimeout(15000);
   const viewerPage = await viewerContext.newPage(); viewerPage.on('pageerror', error => errors.push(error.message));
   await login(viewerPage, viewer.user.email, password);

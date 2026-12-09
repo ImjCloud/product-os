@@ -22,13 +22,69 @@ function singleEntryZip(name: string, content: Buffer, reportedSize = content.le
 }
 
 describe('combined workbook file', () => {
-  it('downloads four sheets with dropdowns and no example records to accidentally import', async () => {
+  it('downloads only the everyday columns, with dropdowns and no example records to accidentally import', async () => {
     const buffer = await writeWorkbook();
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer as unknown as Parameters<ExcelJS.Xlsx['load']>[0]);
     expect(workbook.worksheets.map(sheet => sheet.name)).toEqual(['Instructions', ...Object.keys(HEADERS)]);
-    expect(workbook.getWorksheet('Action Points')!.getCell('H2').dataValidation.formulae).toEqual(['"PRIVATE,SHARED"']);
+    const expected = {
+      Requirements: ['Reference', 'Title', 'Acceptance criteria', 'Owner', 'Priority', 'Status', 'Due date'],
+      'Action Points': ['Reference', 'Requirement reference', 'Title', 'Description', 'Owner email', 'Priority', 'Status', 'Due date', 'Visibility'],
+      'Comments & Feedback': ['Reference', 'Record type', 'Record reference', 'Type', 'Comment'],
+    };
+    for (const [name, headers] of Object.entries(expected)) {
+      const sheet = workbook.getWorksheet(name)!;
+      expect(sheet.columnCount).toBe(headers.length);
+      expect(sheet.getRow(1).values).toEqual([undefined, ...headers]);
+      expect(sheet.columns.some(column => column.hidden)).toBe(false);
+    }
+    expect(workbook.getWorksheet('Action Points')!.getCell('I2').dataValidation.formulae).toEqual(['"PRIVATE,SHARED"']);
     expect(await parseWorkbook(buffer)).toEqual({ rows: [], issues: [] });
+  });
+
+  it('exports the same visible columns while preserving legacy details and update metadata in hidden columns', async () => {
+    const data = {
+      Requirements: [{ Reference: 'REQ-001', Title: 'Password recovery', Problem: 'Existing context', 'User story': 'Existing story', Reach: 14, 'Record ID': 'req-id', 'Updated at': '2026-12-09T10:11:12.345Z' }],
+      'Action Points': [{ Reference: 'TASK-001', Title: 'Build recovery', 'Requirement reference': 'REQ-001', 'Start date': '2026-12-10', 'Record ID': 'task-id', 'Updated at': '2026-12-09T10:11:12.345Z' }],
+      'Comments & Feedback': [{ Reference: 'NOTE-001', 'Record type': 'ACTION_POINT', 'Record reference': 'TASK-001', Comment: 'Existing feedback', 'Provided by': 'User interview', 'Comment date': '2026-12-08', 'Record ID': 'note-id' }],
+    };
+    const workbook = new ExcelJS.Workbook();
+    const template = new ExcelJS.Workbook();
+    const exported = await writeWorkbook(data);
+    await workbook.xlsx.load(exported as unknown as Parameters<ExcelJS.Xlsx['load']>[0]);
+    await template.xlsx.load(await writeWorkbook() as unknown as Parameters<ExcelJS.Xlsx['load']>[0]);
+    for (const name of Object.keys(HEADERS) as (keyof typeof HEADERS)[]) {
+      const sheet = workbook.getWorksheet(name)!;
+      expect(sheet.columns.filter(column => !column.hidden).map(column => sheet.getCell(1, column.number).value))
+        .toEqual(template.getWorksheet(name)!.columns.map(column => template.getWorksheet(name)!.getCell(1, column.number).value));
+      expect(sheet.columnCount).toBe(HEADERS[name].length);
+      const visibleCount = sheet.columns.filter(column => !column.hidden).length;
+      expect(sheet.columns.slice(visibleCount).every(column => column.hidden)).toBe(true);
+      expect(sheet.columns.some(column => column.hidden && sheet.getCell(1, column.number).value === 'Record ID')).toBe(true);
+    }
+    const parsed = await parseWorkbook(exported);
+    expect(parsed.issues).toEqual([]);
+    for (const row of parsed.rows) expect(row.values).toMatchObject(data[row.sheet][0]);
+  });
+
+  it('still imports the original full-column template', async () => {
+    const workbook = new ExcelJS.Workbook();
+    const requirements = workbook.addWorksheet('Requirements');
+    requirements.addRow([...HEADERS.Requirements]);
+    requirements.addRow(['REQ-OLD', 'Older requirement', 'Existing problem', 'Existing story', 'Works as expected', 'Owner', 'HIGH', 'IN_BUILD', '2026-12-15', 'initiative-id', 20, 2, 80, 3, 'requirement-id', '2026-12-09T10:11:12.345Z']);
+    const parsed = await parseWorkbook(await bytes(workbook));
+    expect(parsed.issues).toEqual([]);
+    expect(parsed.rows[0].values).toMatchObject({ Reference: 'REQ-OLD', Problem: 'Existing problem', 'User story': 'Existing story', Reach: 20, 'Initiative ID': 'initiative-id', 'Record ID': 'requirement-id', 'Updated at': '2026-12-09T10:11:12.345Z' });
+  });
+
+  it('rejects executable cells in hidden export fields as well as visible cells', async () => {
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await writeWorkbook({ Requirements: [{ Reference: 'REQ-001', Title: 'A requirement' }] }) as unknown as Parameters<ExcelJS.Xlsx['load']>[0]);
+    const sheet = workbook.getWorksheet('Requirements')!;
+    const column = sheet.columns.find(column => sheet.getCell(1, column.number).value === 'Reach')!;
+    expect(column.hidden).toBe(true);
+    sheet.getCell(2, column.number).value = { formula: '1+1', result: 2 };
+    expect((await parseWorkbook(await bytes(workbook))).issues).toContainEqual(expect.objectContaining({ sheet: 'Requirements', row: 2, column: 'Reach', message: expect.stringContaining('Formulas') }));
   });
 
   it('round-trips linked rows, multiline Unicode and formula-like text as literal strings', async () => {

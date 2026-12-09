@@ -1,4 +1,5 @@
 import { ActionItem, Requirement, RequirementComment } from '@prisma/client';
+import * as ExcelJS from 'exceljs';
 import { buildWorkbookPlan, dateOnly, recordReference, summarisePlan, WorkbookSnapshot } from './workbook-plan';
 import { parseWorkbook, WorkbookRow, writeWorkbook } from './workbook-file';
 
@@ -43,6 +44,19 @@ const noteRow = (values: WorkbookRow['values'] = {}, number = 2) => row('Comment
 }, number);
 
 describe('workbook validation plan', () => {
+  it('imports connected work from the simplified template with safe defaults and no technical fields', async () => {
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await writeWorkbook() as unknown as Parameters<ExcelJS.Xlsx['load']>[0]);
+    workbook.getWorksheet('Requirements')!.getRow(2).values = ['REQ-NEW', 'A simple requirement', 'The workflow succeeds'];
+    workbook.getWorksheet('Action Points')!.getRow(2).values = ['TASK-NEW', 'REQ-NEW', 'Build the workflow'];
+    workbook.getWorksheet('Comments & Feedback')!.getRow(2).values = ['NOTE-NEW', 'ACTION_POINT', 'TASK-NEW', 'FEEDBACK', 'Keep the steps clear'];
+    const result = buildWorkbookPlan(await parseWorkbook(Buffer.from(await workbook.xlsx.writeBuffer())), snapshot(), scope);
+    expect(result.issues).toEqual([]);
+    expect(result.requirements[0]).toMatchObject({ operation: 'create', data: { title: 'A simple requirement', problem: '', userStory: '', acceptance: 'The workflow succeeds', priority: 'MEDIUM', status: 'DISCOVERY', reach: 100, impact: 1, confidence: 50, effort: 2 } });
+    expect(result.actionPoints[0]).toMatchObject({ operation: 'create', requirementReference: 'REQ-NEW', data: { requirementId: '@REQ-NEW', priority: 'MEDIUM', status: 'TODO', visibility: 'PRIVATE' } });
+    expect(result.comments[0]).toMatchObject({ operation: 'create', recordReference: 'TASK-NEW', data: { kind: 'FEEDBACK', body: 'Keep the steps clear' } });
+  });
+
   it('connects new requirements, action points and comments regardless of sheet order', () => {
     const result = plan([
       noteRow({ Reference: 'NOTE-NEW', 'Record type': 'ACTION_POINT', 'Record reference': 'TASK-NEW', 'Record ID': '', 'Provided by': 'Customer interview' }),
@@ -75,7 +89,7 @@ describe('workbook validation plan', () => {
     expect(result.actionPoints[0]).toMatchObject({ operation: 'update', requirementReference: '', data: { description: '', assigneeId: null, requirementId: null, startAt: null, dueAt: null, followUpAt: null, initiativeId: null } });
   });
 
-  it('allows an exported workbook to round-trip without rewriting times, links or comment history', async () => {
+  it('round-trips hidden export details and keeps stale-version protection when visible cells change', async () => {
     const bytes = await writeWorkbook({
       Requirements: [{ Reference: 'REQ-001', Title: requirement.title, Problem: requirement.problem, 'User story': requirement.userStory,
         'Acceptance criteria': requirement.acceptance, Owner: requirement.owner, Priority: requirement.priority, Status: requirement.status,
@@ -94,6 +108,15 @@ describe('workbook validation plan', () => {
     expect(counts.requirements).toEqual({ create: 0, update: 0, unchanged: 1 });
     expect(counts.actionPoints).toEqual({ create: 0, update: 0, unchanged: 1 });
     expect(counts.comments).toEqual({ create: 0, update: 0, unchanged: 1 });
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(bytes as unknown as Parameters<ExcelJS.Xlsx['load']>[0]);
+    workbook.getWorksheet('Requirements')!.getCell('B2').value = 'An updated requirement title';
+    const edited = await parseWorkbook(Buffer.from(await workbook.xlsx.writeBuffer()));
+    const updated = buildWorkbookPlan(edited, snapshot(), scope);
+    expect(updated.issues).toEqual([]);
+    expect(updated.requirements[0]).toMatchObject({ operation: 'update', data: { title: 'An updated requirement title', problem: requirement.problem, userStory: requirement.userStory, initiativeId: requirement.initiativeId, reach: requirement.reach } });
+    const stale = buildWorkbookPlan(edited, snapshot({ requirements: [{ ...requirement, updatedAt: new Date(now.getTime() + 1000) }] }), scope);
+    expect(stale.issues).toContainEqual(expect.objectContaining({ column: 'Updated at', message: expect.stringContaining('record has changed') }));
   });
 
   it('requires a matching exported ID and version before overwriting an existing reference', () => {

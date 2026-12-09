@@ -9,6 +9,7 @@ import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.gu
 import { assertCanWrite } from '../auth/roles';
 import { PrismaService } from '../database/prisma.service';
 import { visibleActionItemFilter } from '../action-items/action-item-access';
+import { createReleasesForCompletedRequirements, isCompletionTransition, lockProductForMutation } from '../releases/release-completion';
 import { UploadExceptionFilter } from '../shared/upload-exception.filter';
 import { MAX_FILE_BYTES, MAX_WORKBOOK_ROWS, ParsedWorkbook, parseWorkbook, writeWorkbook } from './workbook-file';
 import { buildWorkbookPlan, dateOnly, recordReference, summarisePlan, WorkbookPlan, WorkbookScope, WorkbookSnapshot } from './workbook-plan';
@@ -105,18 +106,19 @@ export class WorkbookController {
     const { parsed, fingerprint } = await this.read(file);
     try {
       return await this.prisma.$transaction(async tx => {
+        await lockProductForMutation(tx, scope.organisationId, productId);
         // Membership and archive state can change after the upload was previewed.
         const membership = await tx.membership.findUnique({ where: { organisationId_userId: { organisationId: scope.organisationId, userId: scope.userId } } });
         if (!membership) throw new ForbiddenException('You are no longer a member of this organisation.');
         assertCanWrite({ headers: {}, organisationMembership: membership });
         await this.product(tx, scope);
         const imported = await this.previous(tx, scope, fingerprint);
-        if (imported) return { alreadyImported: true, counts: imported.counts };
+        if (imported) return { alreadyImported: true, counts: imported.counts, releaseDrafts: [] };
         const snapshot = await this.snapshot(tx, scope, parsed);
         const plan = buildWorkbookPlan(parsed, snapshot, scope);
         if (plan.issues.length) throw new BadRequestException({ message: 'The workbook has validation errors. Preview it again.', issues: plan.issues });
         if (this.planHash(scope, fingerprint, plan) !== previewHash) throw new ConflictException('The workbook or its linked records changed. Preview it again before importing.');
-        await this.apply(tx, scope, plan, snapshot);
+        const releaseDrafts = await this.apply(tx, scope, plan, snapshot);
         const { counts } = summarisePlan(plan);
         const batch = await tx.workbookImport.create({ data: {
           organisationId: scope.organisationId, productId, createdById: scope.userId, fingerprint, counts: asJson(counts),
@@ -126,12 +128,17 @@ export class WorkbookController {
           organisationId: scope.organisationId, actorUserId: scope.userId, entityType: 'WorkbookImport',
           entityId: batch.id, action: 'IMPORTED', after: { productId },
         } });
-        return { alreadyImported: false, counts };
+        return { alreadyImported: false, counts, releaseDrafts };
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10000, timeout: 60000 });
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2034'].includes(error.code)) {
+      const conflict = error instanceof Prisma.PrismaClientKnownRequestError && (
+        ['P2002', 'P2034'].includes(error.code)
+        // Raw SQL guards can surface PostgreSQL transaction conflicts as P2010 instead.
+        || (error.code === 'P2010' && ['40001', '40P01'].includes(String(error.meta?.code)))
+      );
+      if (conflict) {
         const imported = await this.previous(this.prisma, scope, fingerprint);
-        if (imported) return { alreadyImported: true, counts: imported.counts };
+        if (imported) return { alreadyImported: true, counts: imported.counts, releaseDrafts: [] };
         throw new ConflictException('Another change conflicts with this import. Export or preview the current data and try again.');
       }
       throw error;
@@ -192,6 +199,7 @@ export class WorkbookController {
     const { organisationId, productId, userId } = scope;
     const requirementIds = new Map(snapshot.requirements.map(r => [recordReference(r, 'REQ'), r.id]));
     const actionIds = new Map(snapshot.actionItems.map(r => [recordReference(r, 'TASK'), r.id]));
+    const completedRequirements = new Set<string>();
     const audit = async (entityType: string, entityId: string, action: string, before: unknown, after: unknown) => db.auditLog.create({ data: {
       organisationId, actorUserId: userId, entityType, entityId, action,
       ...(before ? { before: asJson(before) } : {}), after: asJson(after),
@@ -211,6 +219,7 @@ export class WorkbookController {
         ? await db.actionItem.update({ where: { id: entry.before.id }, data })
         : await db.actionItem.create({ data: { ...data, organisationId, productId, createdById: userId } });
       actionIds.set(entry.reference, result.id);
+      if (isCompletionTransition(entry.before, result)) completedRequirements.add(result.requirementId!);
       await audit('ActionItem', result.id, entry.before ? 'WORKBOOK_UPDATED' : 'WORKBOOK_CREATED', entry.before, result);
       if (result.visibility === 'SHARED' && result.assigneeId && result.assigneeId !== userId && (entry.before?.assigneeId !== result.assigneeId || entry.before.visibility !== 'SHARED')) {
         await db.notification.create({ data: { organisationId, userId: result.assigneeId, type: 'ACTION_ASSIGNED', title: 'An action item was assigned to you', body: result.title, entityType: 'ActionItem', entityId: result.id } });
@@ -226,5 +235,7 @@ export class WorkbookController {
         : await db.actionItemComment.create({ data: { ...data, actionItemId: targetId } });
       await audit(isRequirement ? 'Requirement' : 'ActionItem', targetId, 'COMMENT_IMPORTED', null, { commentId: result.id, body: result.body, kind: result.kind, sourceAuthor: result.sourceAuthor, occurredAt: result.occurredAt });
     }
+    // All rows are applied before evaluating completion; no draft from an intermediate batch state.
+    return createReleasesForCompletedRequirements(db, scope, completedRequirements);
   }
 }

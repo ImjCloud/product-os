@@ -5,14 +5,10 @@ import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.gu
 import { assertCanWrite } from '../auth/roles';
 import { createReleaseSchema, updateReleaseSchema, checkSchema } from './releases.schemas';
 import { z } from 'zod';
+import { createPlanningRelease, lockProductForMutation } from './release-completion';
 const deploymentCreateSchema = z.object({ environment: z.enum(['DEVELOPMENT','TEST','STAGING','PRODUCTION']), plannedAt: z.string().datetime().optional(), deployedBy: z.string().trim().max(160).optional(), rollbackPlan: z.string().max(10000).optional() }).strict();
 const deploymentUpdateSchema = z.object({ status: z.enum(['IN_PROGRESS','SUCCEEDED','FAILED','ROLLED_BACK']).optional(), deployedBy: z.string().trim().max(160).optional(), rollbackPlan: z.string().max(10000).optional(), verificationNotes: z.string().max(10000).optional(), failureReason: z.string().max(10000).optional() }).strict();
 const decisionSchema = z.object({ decision: z.enum(['GO','NO_GO','CONDITIONAL_GO']), note: z.string().trim().min(3).max(2000), owner: z.string().trim().max(160).optional() }).strict();
-const DEFAULT_CHECKS = [
-  ['requirements-approved','Requirements approved'], ['development-complete','Development complete'], ['qa-passed','QA and regression passed'],
-  ['uat-signed-off','UAT signed off'], ['security-reviewed','Security review completed'], ['documentation-ready','Documentation and support ready'],
-  ['rollback-ready','Rollback plan ready'], ['stakeholders-informed','Stakeholders informed'],
-] as const;
 function parse(schema: any, body: unknown) { const p = schema.safeParse(body); if (!p.success) throw new BadRequestException(p.error.flatten()); return p.data; }
 @Controller()
 @UseGuards(OrganisationGuard)
@@ -24,11 +20,13 @@ export class ReleasesController {
     return this.prisma.release.findMany({ where: { productId, organisationId: org }, include: { checks: true, _count: { select: { requirements: true, metrics: true } } }, orderBy: [{ targetDate: 'asc' }, { createdAt: 'desc' }] });
   }
   @Post('products/:productId/releases') async create(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Body() body: unknown) {
-    assertCanWrite(req); const org = req.organisationMembership!.organisationId; await this.assertProduct(productId, org); const data = parse(createReleaseSchema, body);
+    assertCanWrite(req);
+    const { organisationId: org, userId } = req.organisationMembership!;
+    const data = parse(createReleaseSchema, body);
     return this.prisma.$transaction(async tx => {
-      const release = await tx.release.create({ data: { organisationId: org, productId, version: data.version, targetDate: data.targetDate ? new Date(data.targetDate) : null } });
-      await tx.releaseCheck.createMany({ data: DEFAULT_CHECKS.map(([key,label]) => ({ releaseId: release.id, key, label })) });
-      await tx.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: 'Release', entityId: release.id, action: 'CREATED', after: release as unknown as Prisma.InputJsonValue } });
+      await lockProductForMutation(tx, org, productId);
+      if (await tx.release.findFirst({ where: { productId, organisationId: org, version: data.version }, select: { id: true } })) throw new BadRequestException('A release with this version already exists in this product.');
+      const release = await createPlanningRelease(tx, { organisationId: org, productId, userId }, { version: data.version, targetDate: data.targetDate ? new Date(data.targetDate) : null });
       return tx.release.findUnique({ where: { id: release.id }, include: { checks: true } });
     });
   }
@@ -40,11 +38,26 @@ export class ReleasesController {
     return { releaseId: id, version: release.version, status: release.status, checks: { total, completed, outstanding }, completionPercent: total ? Math.round(completed / total * 100) : 0, requirements: { total: release.requirements.length, inBuildOrShipped: shippedOrInBuild }, canMarkReady: total > 0 && completed === total };
   }
   @Patch('releases/:releaseId') async update(@Req() req: AuthenticatedRequest, @Param('releaseId') id: string, @Body() body: unknown) {
-    assertCanWrite(req); const org = req.organisationMembership!.organisationId; const data = parse(updateReleaseSchema, body);
-    const before = await this.prisma.release.findFirst({ where: { id, organisationId: org }, include: { checks: true } }); if (!before) throw new NotFoundException('Release not found.');
-    if (data.status === 'READY' && (before.checks.length === 0 || before.checks.some(c => !c.completed))) throw new BadRequestException('Complete all release checks before marking it READY.'); if (data.status === 'RELEASED' && before.status !== 'READY') throw new BadRequestException('A release must be READY before it can be marked RELEASED.');
-    const updated = await this.prisma.$transaction(async tx => { const result = await tx.release.update({ where: { id }, data: { ...data, targetDate: data.targetDate === undefined ? undefined : data.targetDate ? new Date(data.targetDate) : null }, include: { checks: true } }); await tx.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: 'Release', entityId: id, action: 'UPDATED', before: before as unknown as Prisma.InputJsonValue, after: result as unknown as Prisma.InputJsonValue } }); if (data.status === 'RELEASED' && before.status !== 'RELEASED') { const recipients = await tx.membership.findMany({ where: { organisationId: org, userId: { not: req.organisationMembership!.userId } }, select: { userId: true } }); if (recipients.length) await tx.notification.createMany({ data: recipients.map(member => ({ organisationId: org, userId: member.userId, type: 'RELEASED', title: `Release ${result.version} has shipped`, body: `The release was marked as released by a workspace member.`, entityType: 'Release', entityId: id })) }); } return result; });
-    return updated;
+    assertCanWrite(req);
+    const { organisationId: org, userId } = req.organisationMembership!;
+    const data = parse(updateReleaseSchema, body);
+    const located = await this.prisma.release.findFirst({ where: { id, organisationId: org }, select: { productId: true } });
+    if (!located) throw new NotFoundException('Release not found.');
+    return this.prisma.$transaction(async tx => {
+      await lockProductForMutation(tx, org, located.productId);
+      const before = await tx.release.findFirst({ where: { id, organisationId: org }, include: { checks: true } });
+      if (!before) throw new NotFoundException('Release not found.');
+      if (data.status === 'READY' && (before.checks.length === 0 || before.checks.some(c => !c.completed))) throw new BadRequestException('Complete all release checks before marking it READY.');
+      if (data.status === 'RELEASED' && before.status !== 'READY') throw new BadRequestException('A release must be READY before it can be marked RELEASED.');
+      if (data.version && await tx.release.findFirst({ where: { productId: before.productId, organisationId: org, version: data.version, id: { not: id } }, select: { id: true } })) throw new BadRequestException('A release with this version already exists in this product.');
+      const result = await tx.release.update({ where: { id }, data: { ...data, targetDate: data.targetDate === undefined ? undefined : data.targetDate ? new Date(data.targetDate) : null }, include: { checks: true } });
+      await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'Release', entityId: id, action: 'UPDATED', before: before as unknown as Prisma.InputJsonValue, after: result as unknown as Prisma.InputJsonValue } });
+      if (data.status === 'RELEASED' && before.status !== 'RELEASED') {
+        const recipients = await tx.membership.findMany({ where: { organisationId: org, userId: { not: userId } }, select: { userId: true } });
+        if (recipients.length) await tx.notification.createMany({ data: recipients.map(member => ({ organisationId: org, userId: member.userId, type: 'RELEASED', title: `Release ${result.version} has shipped`, body: 'The release was marked as released by a workspace member.', entityType: 'Release', entityId: id })) });
+      }
+      return result;
+    });
   }
   @Post('releases/:releaseId/decisions') async addDecision(@Req() req: AuthenticatedRequest, @Param('releaseId') id: string, @Body() body: unknown) {
     assertCanWrite(req); const org = req.organisationMembership!.organisationId; const parsed = decisionSchema.safeParse(body);
@@ -63,10 +76,22 @@ export class ReleasesController {
     return { releaseId: id, decision: entry, decisionLog: updated.decisionLog };
   }
   @Patch('releases/:releaseId/checks/:checkId') async updateCheck(@Req() req: AuthenticatedRequest, @Param('releaseId') releaseId: string, @Param('checkId') checkId: string, @Body() body: unknown) {
-    assertCanWrite(req); const org = req.organisationMembership!.organisationId; const data = parse(checkSchema, body);
-    const release = await this.prisma.release.findFirst({ where: { id: releaseId, organisationId: org }, select: { id: true } }); if (!release) throw new NotFoundException('Release not found.');
-    const releaseState = await this.prisma.release.findFirst({ where: { id: releaseId, organisationId: org }, select: { status: true } }); if (releaseState?.status !== 'PLANNING') throw new BadRequestException('Checklist is locked once a release reaches READY. Return the release to PLANNING before changing checks.'); const check = await this.prisma.releaseCheck.findFirst({ where: { id: checkId, releaseId } }); if (!check) throw new NotFoundException('Release check not found.');
-    return this.prisma.$transaction(async tx => { const updated = await tx.releaseCheck.update({ where: { id: checkId }, data: { completed: data.completed } }); await tx.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: 'ReleaseCheck', entityId: checkId, action: 'UPDATED', before: check as unknown as Prisma.InputJsonValue, after: updated as unknown as Prisma.InputJsonValue } }); return updated; });
+    assertCanWrite(req);
+    const { organisationId: org, userId } = req.organisationMembership!;
+    const data = parse(checkSchema, body);
+    const located = await this.prisma.release.findFirst({ where: { id: releaseId, organisationId: org }, select: { productId: true } });
+    if (!located) throw new NotFoundException('Release not found.');
+    return this.prisma.$transaction(async tx => {
+      await lockProductForMutation(tx, org, located.productId);
+      const release = await tx.release.findFirst({ where: { id: releaseId, organisationId: org }, select: { status: true } });
+      if (!release) throw new NotFoundException('Release not found.');
+      if (release.status !== 'PLANNING') throw new BadRequestException('Checklist is locked once a release reaches READY. Return the release to PLANNING before changing checks.');
+      const check = await tx.releaseCheck.findFirst({ where: { id: checkId, releaseId } });
+      if (!check) throw new NotFoundException('Release check not found.');
+      const updated = await tx.releaseCheck.update({ where: { id: checkId }, data: { completed: data.completed } });
+      await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'ReleaseCheck', entityId: checkId, action: 'UPDATED', before: check as unknown as Prisma.InputJsonValue, after: updated as unknown as Prisma.InputJsonValue } });
+      return updated;
+    });
   }
   @Get('products/:productId/deployments') async listDeployments(@Req() req: AuthenticatedRequest, @Param('productId') productId: string) {
     const org = req.organisationMembership!.organisationId; await this.assertProduct(productId, org);

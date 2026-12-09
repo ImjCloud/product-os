@@ -7,7 +7,7 @@ require('reflect-metadata');
 const { NestFactory } = require('@nestjs/core');
 const { AppModule } = require('../dist/app.module');
 const { PrismaService } = require('../dist/database/prisma.service');
-const { writeWorkbook, parseWorkbook } = require('../dist/workbook/workbook-file');
+const { HEADERS, writeWorkbook, parseWorkbook } = require('../dist/workbook/workbook-file');
 const ExcelJS = require('exceljs');
 if (!process.env.DATABASE_URL || !['127.0.0.1', 'localhost'].includes(new URL(process.env.DATABASE_URL).hostname)) {
   throw new Error('Run this integration check against a disposable local PostgreSQL database.');
@@ -72,6 +72,16 @@ try {
   check(template.status === 200 && Buffer.isBuffer(template.data), 'Template is a real .xlsx download');
   const blank = await parseWorkbook(template.data);
   check(blank.rows.length === 0 && blank.issues.length === 0, 'Template examples are never import rows');
+  const expectedVisibleHeaders = {
+    Requirements: ['Reference', 'Title', 'Acceptance criteria', 'Owner', 'Priority', 'Status', 'Due date'],
+    'Action Points': ['Reference', 'Requirement reference', 'Title', 'Description', 'Owner email', 'Priority', 'Status', 'Due date', 'Visibility'],
+    'Comments & Feedback': ['Reference', 'Record type', 'Record reference', 'Type', 'Comment'],
+  };
+  const downloadedTemplate = new ExcelJS.Workbook(); await downloadedTemplate.xlsx.load(template.data);
+  for (const [name, expected] of Object.entries(expectedVisibleHeaders)) {
+    const sheet = downloadedTemplate.getWorksheet(name);
+    check(JSON.stringify(sheet.getRow(1).values.slice(1)) === JSON.stringify(expected) && sheet.columns.every(column => !column.hidden), `${name} template contains only everyday fields, without hidden technical columns`);
+  }
   const unexpectedFile = new FormData(); unexpectedFile.append('wrongFileField', new Blob([template.data]), 'template.xlsx');
   check((await request(`${path}/preview`, { method: 'POST', body: unexpectedFile })).status === 400, 'Unexpected upload fields return 400 with patched Multer');
   check((await request(`${path}/preview`, { method: 'POST', body: upload(Buffer.alloc(5 * 1024 * 1024 + 1)) })).status === 413, 'Oversized multipart files are rejected before workbook parsing');
@@ -89,6 +99,13 @@ try {
     ],
   };
   const file = await writeWorkbook(data);
+  const oldFormat = new ExcelJS.Workbook();
+  for (const [name, headers] of Object.entries(HEADERS)) {
+    const sheet = oldFormat.addWorksheet(name); sheet.addRow(headers);
+    for (const entry of data[name] || []) sheet.addRow(headers.map(header => entry[header] ?? null));
+  }
+  const oldPreview = await request(`${path}/preview`, { method: 'POST', body: upload(Buffer.from(await oldFormat.xlsx.writeBuffer())) });
+  check(oldPreview.status === 201 && oldPreview.data.issues.length === 0 && oldPreview.data.counts.requirements.create === 1 && oldPreview.data.counts.actionPoints.create === 2, 'Previously downloaded full-column workbooks remain compatible');
   check((await request(`${path}/preview`, { method: 'POST', token: tokens.Viewer, body: upload(file) })).status === 403, 'Viewer cannot preview writes');
   let preview = await request(`${path}/preview`, { method: 'POST', body: upload(file) });
   check(preview.status === 201 && preview.data.issues.length === 0, `Valid preview: ${JSON.stringify(preview.data.issues)}`);
@@ -120,6 +137,15 @@ try {
   const visibleRows = await parseWorkbook(visibleExport.data);
   check(visibleRows.rows.filter(r => r.sheet === 'Action Points').length === 1 && !JSON.stringify(visibleRows).includes('PRIVATE-WORKBOOK-MARKER'), 'Exports respect private task boundaries');
   const freshExport = await request(`${path}/export`);
+  const exportedModel = new ExcelJS.Workbook(); await exportedModel.xlsx.load(freshExport.data);
+  for (const [name, expected] of Object.entries(expectedVisibleHeaders)) {
+    const sheet = exportedModel.getWorksheet(name);
+    const visible = sheet.getRow(1).values.slice(1).filter((header, index) => !sheet.getColumn(index + 1).hidden);
+    check(JSON.stringify(visible) === JSON.stringify(expected), `${name} export shows the same simple fields as the template`);
+    check(sheet.getColumn(sheet.getRow(1).values.indexOf('Record ID')).hidden, `${name} export keeps record matching metadata hidden`);
+  }
+  const exportedRequirements = exportedModel.getWorksheet('Requirements');
+  check(['Problem', 'User story', 'Initiative ID', 'Reach', 'Impact', 'Confidence', 'Effort', 'Updated at'].every(header => exportedRequirements.getColumn(exportedRequirements.getRow(1).values.indexOf(header)).hidden), 'Detailed requirement fields and stale-update metadata are preserved out of the main export view');
   preview = await request(`${path}/preview`, { method: 'POST', body: upload(freshExport.data) });
   check(preview.data.issues.length === 0 && preview.data.counts.requirements.unchanged === 1 && preview.data.counts.actionPoints.unchanged === 2 && preview.data.counts.comments.unchanged === 3, `Export/reimport is unchanged: ${JSON.stringify(preview.data.issues)}`);
   const exportedRows = await parseWorkbook(freshExport.data);
@@ -137,6 +163,9 @@ try {
   preview = await request(`${path}/preview`, { method: 'POST', body: upload(safeUpdate) });
   const updated = await request(`${path}/commit`, { method: 'POST', body: upload(safeUpdate, preview.data.previewHash) });
   check(updated.status === 201 && updated.data.counts.requirements.update === 1 && (await prisma.requirement.findUnique({ where: { id: requirement.id } })).title === 'Improved account recovery', 'Current export updates the existing requirement');
+  const retainedRequirement = await prisma.requirement.findUnique({ where: { id: requirement.id } });
+  const retainedTask = await prisma.actionItem.findUnique({ where: { id: task.id } });
+  check(retainedRequirement.problem === 'Changed after the export' && retainedRequirement.reach === 0 && retainedTask.startAt.toISOString().startsWith('2026-12-10') && retainedTask.followUpAt.toISOString().startsWith('2026-12-15'), 'Editing a visible export field preserves hidden context, RICE scores and task dates');
   check(await prisma.actionItem.count({ where: { productId: product.id } }) === 2 && await prisma.requirementComment.count({ where: { requirementId: requirement.id } }) === 2, 'Safe update preserves linked tasks and discussion history');
   check((await request(`/action-items/${task.id}`, { method: 'PATCH', token: tokens.Contributor, body: { visibility: 'PRIVATE', assigneeId: null } })).status === 400, 'Another member cannot make the creator’s shared task private');
   const invalid = await writeWorkbook({ Requirements: [{ Reference: 'REQ-BAD', Title: 'A valid requirement' }], 'Action Points': [{ Reference: 'TASK-BAD', Title: 'Incorrect assignment', 'Requirement reference': 'REQ-BAD', 'Owner email': outsider.email, Visibility: 'SHARED', 'Due date': '2026-02-30' }] });
