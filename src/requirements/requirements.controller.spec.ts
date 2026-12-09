@@ -19,7 +19,7 @@ describe('RequirementsController mutation boundaries', () => {
         update: jest.fn().mockResolvedValue({ ...current, releaseId: 'manual-release' }),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
-      release: { findFirst: jest.fn().mockResolvedValue({ id: 'manual-release' }) },
+      release: { findFirst: jest.fn().mockResolvedValue({ id: 'manual-release', status: 'PLANNING' }) },
       initiative: { findFirst: jest.fn().mockResolvedValue({ id: 'initiative' }) },
       auditLog: { create: jest.fn() },
     };
@@ -33,7 +33,7 @@ describe('RequirementsController mutation boundaries', () => {
   it('takes the product lock before validating links and creating a requirement', async () => {
     await controller.createRequirement(req, 'product', { title: 'A new requirement', releaseId: 'manual-release', initiativeId: 'initiative' });
     expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.release.findFirst.mock.invocationCallOrder[0]);
-    expect(tx.release.findFirst).toHaveBeenCalledWith({ where: { id: 'manual-release', productId: 'product', organisationId: 'org' }, select: { id: true } });
+    expect(tx.release.findFirst).toHaveBeenCalledWith({ where: { id: 'manual-release', productId: 'product', organisationId: 'org' }, select: { id: true, status: true } });
     expect(tx.initiative.findFirst).toHaveBeenCalledWith({ where: { id: 'initiative', productId: 'product', organisationId: 'org' }, select: { id: true } });
     expect(tx.initiative.findFirst.mock.invocationCallOrder[0]).toBeLessThan(tx.requirement.create.mock.invocationCallOrder[0]);
     expect(tx.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ organisationId: 'org', actorUserId: 'actor', action: 'CREATED' }) }));
@@ -57,6 +57,33 @@ describe('RequirementsController mutation boundaries', () => {
   it('does not update a requirement that disappeared before the product lock was acquired', async () => {
     tx.requirement.findFirst.mockResolvedValue(null);
     await expect(controller.updateRequirement(req, current.id, { title: 'A changed requirement' })).rejects.toBeInstanceOf(NotFoundException);
+    expect(tx.requirement.update).not.toHaveBeenCalled();
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it.each(['READY', 'RELEASED'])('does not add a new requirement to a %s release', async status => {
+    tx.release.findFirst.mockResolvedValue({ id: 'manual-release', status });
+    await expect(controller.createRequirement(req, 'product', { title: 'A new requirement', releaseId: 'manual-release' })).rejects.toThrow('Choose a release in Planning');
+    expect(tx.requirement.create).not.toHaveBeenCalled();
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it('does not unlink work from a ready release until its scope is opened for planning', async () => {
+    tx.release.findFirst.mockResolvedValue({ id: current.releaseId, status: 'READY' });
+    await expect(controller.updateRequirement(req, current.id, { releaseId: null })).rejects.toThrow('Return the current release to Planning');
+    expect(tx.requirement.update).not.toHaveBeenCalled();
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it('permits ordinary edits that retain an existing released-version link', async () => {
+    tx.release.findFirst.mockResolvedValue({ id: current.releaseId, status: 'RELEASED' });
+    await expect(controller.updateRequirement(req, current.id, { title: 'Clarified requirement', releaseId: current.releaseId })).resolves.toBeDefined();
+    expect(tx.requirement.update).toHaveBeenCalledWith(expect.objectContaining({ data: { title: 'Clarified requirement', releaseId: current.releaseId } }));
+  });
+
+  it('validates the destination as well as the current release before moving work', async () => {
+    tx.release.findFirst.mockResolvedValueOnce({ id: current.releaseId, status: 'PLANNING' }).mockResolvedValueOnce({ id: 'manual-release', status: 'READY' });
+    await expect(controller.updateRequirement(req, current.id, { releaseId: 'manual-release' })).rejects.toThrow('Choose a release in Planning');
     expect(tx.requirement.update).not.toHaveBeenCalled();
     expect(tx.auditLog.create).not.toHaveBeenCalled();
   });

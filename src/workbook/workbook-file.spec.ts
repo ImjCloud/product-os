@@ -28,8 +28,8 @@ describe('combined workbook file', () => {
     await workbook.xlsx.load(buffer as unknown as Parameters<ExcelJS.Xlsx['load']>[0]);
     expect(workbook.worksheets.map(sheet => sheet.name)).toEqual(['Instructions', ...Object.keys(HEADERS)]);
     const expected = {
-      Requirements: ['Reference', 'Title', 'Acceptance criteria', 'Owner', 'Priority', 'Status', 'Due date'],
-      'Action Points': ['Reference', 'Requirement reference', 'Title', 'Description', 'Owner email', 'Priority', 'Status', 'Due date', 'Visibility'],
+      Requirements: ['Reference', 'Title', 'Problem', 'Acceptance criteria', 'Owner', 'Priority', 'Status', 'Due date'],
+      'Action Points': ['Reference', 'Requirement reference', 'Title', 'Description', 'Owner email', 'Priority', 'Status', 'Start date', 'Due date', 'Visibility'],
       'Comments & Feedback': ['Reference', 'Record type', 'Record reference', 'Type', 'Comment'],
     };
     for (const [name, headers] of Object.entries(expected)) {
@@ -38,7 +38,7 @@ describe('combined workbook file', () => {
       expect(sheet.getRow(1).values).toEqual([undefined, ...headers]);
       expect(sheet.columns.some(column => column.hidden)).toBe(false);
     }
-    expect(workbook.getWorksheet('Action Points')!.getCell('I2').dataValidation.formulae).toEqual(['"PRIVATE,SHARED"']);
+    expect(workbook.getWorksheet('Action Points')!.getCell('J2').dataValidation.formulae).toEqual(['"PRIVATE,SHARED"']);
     expect(await parseWorkbook(buffer)).toEqual({ rows: [], issues: [] });
   });
 
@@ -75,6 +75,22 @@ describe('combined workbook file', () => {
     const parsed = await parseWorkbook(await bytes(workbook));
     expect(parsed.issues).toEqual([]);
     expect(parsed.rows[0].values).toMatchObject({ Reference: 'REQ-OLD', Problem: 'Existing problem', 'User story': 'Existing story', Reach: 20, 'Initiative ID': 'initiative-id', 'Record ID': 'requirement-id', 'Updated at': '2026-12-09T10:11:12.345Z' });
+  });
+
+  it('accepts the previous compact template without inventing values for the restored optional fields', async () => {
+    const workbook = new ExcelJS.Workbook();
+    const requirements = workbook.addWorksheet('Requirements');
+    requirements.addRow(['Reference', 'Title', 'Acceptance criteria', 'Owner', 'Priority', 'Status', 'Due date']);
+    requirements.addRow(['REQ-OLD', 'Existing compact workbook', 'The expected outcome is observable']);
+    const actions = workbook.addWorksheet('Action Points');
+    actions.addRow(['Reference', 'Requirement reference', 'Title', 'Description', 'Owner email', 'Priority', 'Status', 'Due date', 'Visibility']);
+    actions.addRow(['TASK-OLD', 'REQ-OLD', 'Build the existing request', '', '', '', '', '2026-12-15']);
+    const parsed = await parseWorkbook(await bytes(workbook));
+    expect(parsed.issues).toEqual([]);
+    expect(parsed.rows[0].values).toMatchObject({ Reference: 'REQ-OLD', 'Acceptance criteria': 'The expected outcome is observable' });
+    expect(parsed.rows[0].values).not.toHaveProperty('Problem');
+    expect(parsed.rows[1].values).toMatchObject({ 'Requirement reference': 'REQ-OLD', 'Due date': '2026-12-15' });
+    expect(parsed.rows[1].values).not.toHaveProperty('Start date');
   });
 
   it('rejects executable cells in hidden export fields as well as visible cells', async () => {

@@ -141,7 +141,11 @@ export class RequirementsController {
       await lockProductForMutation(tx, organisationId, reference.productId);
       const existing = await tx.requirement.findFirst({ where: { id: requirementId, organisationId, productId: reference.productId } });
       if (!existing) throw new NotFoundException('Requirement not found.');
-      if (Object.prototype.hasOwnProperty.call(data, 'releaseId')) { await this.assertRelease(data.releaseId, existing.productId, organisationId, tx); }
+      if (Object.prototype.hasOwnProperty.call(data, 'releaseId')) {
+        const changingRelease = data.releaseId !== existing.releaseId;
+        if (changingRelease) await this.assertRelease(existing.releaseId, existing.productId, organisationId, tx, true, true);
+        await this.assertRelease(data.releaseId, existing.productId, organisationId, tx, changingRelease);
+      }
       if (Object.prototype.hasOwnProperty.call(data, 'initiativeId')) { await this.assertInitiative(data.initiativeId, existing.productId, organisationId, tx); }
       const result = await tx.requirement.update({ where: { id: requirementId }, data });
       await tx.auditLog.create({ data: {
@@ -209,11 +213,12 @@ export class RequirementsController {
 
   private async assertInitiative(initiativeId: string | null | undefined, productId: string, organisationId: string, db: Prisma.TransactionClient) { if (!initiativeId) return; const initiative = await db.initiative.findFirst({ where: { id: initiativeId, productId, organisationId }, select: { id: true } }); if (!initiative) throw new BadRequestException('Initiative must belong to the same product and organisation.'); }
 
-  private async assertRelease(releaseId: string | null | undefined, productId: string, organisationId: string, db: Prisma.TransactionClient) {
+  private async assertRelease(releaseId: string | null | undefined, productId: string, organisationId: string, db: Prisma.TransactionClient, requirePlanning = true, current = false) {
     if (!releaseId) return;
     const release = await db.release.findFirst({
-      where: { id: releaseId, productId, organisationId }, select: { id: true },
+      where: { id: releaseId, productId, organisationId }, select: { id: true, status: true },
     });
     if (!release) throw new BadRequestException('Release must belong to the same product and organisation.');
+    if (requirePlanning && release.status !== 'PLANNING') throw new BadRequestException(current ? 'Return the current release to Planning before changing its requirements.' : 'Choose a release in Planning before linking this requirement.');
   }
 }

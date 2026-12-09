@@ -102,7 +102,7 @@ try {
   }
   await navigate(page, 'Requirements', 'Requirements'); console.log('Browser check: Overview links verified.');
   const requirementForm = page.locator('form').filter({ has: page.getByRole('button', { name: 'Add to backlog', exact: true }) });
-  check(await requirementForm.getByLabel('Acceptance criteria', { exact: true }).isVisible() && !await requirementForm.getByLabel('Problem', { exact: true }).isVisible(), 'Requirement essentials are visible and optional context starts collapsed');
+  check(await requirementForm.getByLabel('Acceptance criteria', { exact: true }).isVisible() && await requirementForm.getByLabel('Problem', { exact: true }).isVisible() && !await requirementForm.getByLabel('User story', { exact: true }).isVisible(), 'Problem and acceptance criteria are visible while extra context stays optional');
   check(await page.getByRole('columnheader', { name: 'RICE', exact: true }).count() === 0, 'Default requirements view focuses on delivery rather than scoring');
   await page.getByRole('button', { name: 'Show prioritisation', exact: true }).click();
   check(await page.getByRole('columnheader', { name: 'RICE', exact: true }).isVisible(), 'RICE prioritisation remains available on demand');
@@ -114,8 +114,8 @@ try {
   const workbook = new ExcelJS.Workbook(); await workbook.xlsx.readFile(templatePath);
   check(['Instructions', 'Requirements', 'Action Points', 'Comments & Feedback'].every(name => workbook.getWorksheet(name)), 'Template must contain all four requested sheets');
   const expectedHeaders = {
-    Requirements: ['Reference', 'Title', 'Acceptance criteria', 'Owner', 'Priority', 'Status', 'Due date'],
-    'Action Points': ['Reference', 'Requirement reference', 'Title', 'Description', 'Owner email', 'Priority', 'Status', 'Due date', 'Visibility'],
+    Requirements: ['Reference', 'Title', 'Problem', 'Acceptance criteria', 'Owner', 'Priority', 'Status', 'Due date'],
+    'Action Points': ['Reference', 'Requirement reference', 'Title', 'Description', 'Owner email', 'Priority', 'Status', 'Start date', 'Due date', 'Visibility'],
     'Comments & Feedback': ['Reference', 'Record type', 'Record reference', 'Type', 'Comment'],
   };
   for (const [name, expected] of Object.entries(expectedHeaders)) {
@@ -129,8 +129,8 @@ try {
   await dialog.getByRole('heading', { name: /Fix these .* issues/ }).waitFor();
   check(await dialog.getByRole('button', { name: 'Confirm import' }).isDisabled(), 'Invalid workbook must not be confirmable');
   check(await prisma.requirement.count({ where: { productId: product.id } }) === 0, 'Preview must not create requirements');
-  setRow(workbook.getWorksheet('Requirements'), 2, { Reference: 'REQ-BROWSER-1', Title: 'Improve onboarding', 'Acceptance criteria': 'New users can finish setup', Owner: 'Browser Owner', Priority: 'HIGH', Status: 'IN_BUILD', 'Due date': '2030-02-01' });
-  setRow(workbook.getWorksheet('Action Points'), 2, { Reference: 'TASK-BROWSER-1', 'Requirement reference': 'REQ-BROWSER-1', Title: 'Validate onboarding', Description: 'Review the setup flow', 'Owner email': owner.user.email, Priority: 'URGENT', Status: 'IN_PROGRESS', Visibility: 'SHARED', 'Due date': '2030-01-20' });
+  setRow(workbook.getWorksheet('Requirements'), 2, { Reference: 'REQ-BROWSER-1', Title: 'Improve onboarding', Problem: 'Users need clear setup steps before starting their first project', 'Acceptance criteria': 'New users can finish setup', Owner: 'Browser Owner', Priority: 'HIGH', Status: 'IN_BUILD', 'Due date': '2030-02-01' });
+  setRow(workbook.getWorksheet('Action Points'), 2, { Reference: 'TASK-BROWSER-1', 'Requirement reference': 'REQ-BROWSER-1', Title: 'Validate onboarding', Description: 'Review the setup flow', 'Owner email': owner.user.email, Priority: 'URGENT', Status: 'IN_PROGRESS', Visibility: 'SHARED', 'Start date': '2030-01-01', 'Due date': '2030-01-20' });
   setRow(workbook.getWorksheet('Action Points'), 3, { Reference: 'TASK-PRIVATE-1', 'Requirement reference': 'REQ-BROWSER-1', Title: 'Private build note', Visibility: 'PRIVATE' });
   setRow(workbook.getWorksheet('Comments & Feedback'), 2, { Reference: 'COMMENT-BROWSER-1', 'Record type': 'REQUIREMENT', 'Record reference': 'REQ-BROWSER-1', Type: 'FEEDBACK', Comment: 'Initial requirement feedback' });
   setRow(workbook.getWorksheet('Comments & Feedback'), 3, { Reference: 'COMMENT-BROWSER-2', 'Record type': 'ACTION_POINT', 'Record reference': 'TASK-BROWSER-1', Type: 'UPDATE', Comment: 'Implementation update' });
@@ -146,13 +146,14 @@ try {
   await detail.getByText('Initial requirement feedback', { exact: true }).waitFor();
   await detail.getByRole('button', { name: /^Validate onboarding/ }).waitFor();
   check((await detail.innerText()).includes('Browser Owner'), 'Requirement detail shows the owner');
+  check(await detail.getByText('Users need clear setup steps before starting their first project', { exact: true }).isVisible(), 'Restored Problem column is imported and visible in requirement details');
   await detail.getByRole('button', { name: /^Validate onboarding/ }).click();
   await page.getByRole('heading', { name: 'Tasks', exact: true, level: 1 }).waitFor();
   const action = page.locator('.task-card').filter({ hasText: 'Validate onboarding' });
   await action.waitFor(); check((await action.getAttribute('class')).includes('task-card-focused'), 'Linked task navigation focuses the task');
   check((await action.innerText()).includes('Shared'), 'Shared task is labelled');
   const taskRow = await prisma.actionItem.findFirst({ where: { productId: product.id, externalRef: 'TASK-BROWSER-1' } });
-  check(taskRow.assigneeId === owner.user.id && taskRow.dueAt.toISOString().startsWith('2030-01-20'), 'Imported owner and due date are persisted');
+  check(taskRow.assigneeId === owner.user.id && taskRow.startAt.toISOString().startsWith('2030-01-01') && taskRow.dueAt.toISOString().startsWith('2030-01-20'), 'Imported owner, restored start date and due date are persisted');
   await action.getByRole('button', { name: 'Discussion / comments', exact: true }).click();
   await page.getByText('Implementation update', { exact: true }).waitFor(); checks += 1;
   await navigate(page, 'Requirements', 'Requirements');
@@ -188,6 +189,47 @@ try {
   await releaseCard.waitFor();
   check(await releaseCard.isVisible(), 'Requirement details open the linked release draft');
   console.log('Browser check: automatic release navigation verified.');
+  await releaseCard.getByRole('button', { name: 'View linked work', exact: true }).click();
+  await releaseCard.getByRole('progressbar', { name: '1 of 1 shared action points complete', exact: true }).waitFor();
+  check(!(await releaseCard.locator('.release-work').innerText()).includes('Private build note'), 'Release work excludes personal tasks even for their owner');
+  await releaseCard.locator('[aria-label="Linked requirements"]').getByRole('button', { name: /^Improve onboarding/ }).click();
+  await detail.getByRole('heading', { name: 'Improve onboarding', exact: true }).waitFor();
+  check(await detail.getByLabel('Release plan', { exact: true }).inputValue() === completed.releaseDrafts[0].id, 'Release work opens its requirement with the correct release selected');
+  await navigate(page, 'Delivery', 'Releases');
+  const releaseForm = page.locator('form').filter({ has: page.getByRole('button', { name: 'Create release', exact: true }) });
+  await releaseForm.getByLabel('Version', { exact: true }).fill('Planned joint release');
+  const plannedResponse = page.waitForResponse(response => response.url().endsWith(`/api/products/${product.id}/releases`) && response.request().method() === 'POST');
+  await releaseForm.getByRole('button', { name: 'Create release', exact: true }).click();
+  const planned = await (await plannedResponse).json();
+  await page.getByRole('heading', { name: 'Planned joint release', exact: true }).waitFor();
+  check(await releaseForm.getByLabel('Version', { exact: true }).inputValue() === '', 'Planning a release succeeds and clears its form');
+  await navigate(page, 'Requirements', 'Requirements');
+  await page.getByRole('button', { name: 'Improve onboarding', exact: true }).click();
+  await detail.getByLabel('Release plan', { exact: true }).selectOption(planned.id);
+  const linkedResponse = page.waitForResponse(response => response.url().endsWith(`/api/requirements/${taskRow.requirementId}`) && response.request().method() === 'PATCH');
+  await detail.getByRole('button', { name: 'Save release link', exact: true }).click();
+  const linked = await linkedResponse;
+  check(linked.status() === 200 && (await linked.json()).releaseId === planned.id, 'Requirement can join an existing planned release');
+  await detail.locator('.row-actions strong').filter({ hasText: 'Planned joint release' }).waitFor();
+  await detail.getByRole('button', { name: 'Review release draft', exact: true }).click();
+  const plannedCard = page.locator(`#release-record-${planned.id}`);
+  await plannedCard.getByRole('button', { name: 'View linked work', exact: true }).click();
+  await plannedCard.getByRole('progressbar', { name: '1 of 1 shared action points complete', exact: true }).waitFor();
+  const linkedActions = plannedCard.locator('[aria-label="Linked shared action points"]');
+  check((await linkedActions.innerText()).includes('Start') && (await linkedActions.innerText()).includes('Browser Owner'), 'Release work shows action owners and scheduling');
+  await linkedActions.getByRole('button', { name: /^Validate onboarding/ }).click();
+  const linkedCard = page.locator(`#action-record-${taskRow.id}`);
+  await linkedCard.waitFor();
+  check((await linkedCard.getAttribute('class')).includes('task-card-focused'), 'Release work opens and focuses the linked task');
+  const reopenedResponse = page.waitForResponse(response => response.url().endsWith(`/api/action-items/${taskRow.id}`) && response.request().method() === 'PATCH');
+  await linkedCard.locator('select').first().selectOption('IN_PROGRESS');
+  check((await reopenedResponse).status() === 200, 'A linked task can be reopened');
+  await navigate(page, 'Delivery', 'Releases');
+  await plannedCard.getByRole('button', { name: 'View linked work', exact: true }).click();
+  await plannedCard.getByRole('progressbar', { name: '0 of 1 shared action points complete', exact: true }).waitFor();
+  check((await plannedCard.locator('.release-work-warning').innerText()).includes('1 shared action point needs completion'), 'Reopened work is clearly shown before release readiness');
+  console.log('Browser check: release assignment and linked-work navigation verified.');
+
   const viewerContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } }); viewerContext.setDefaultTimeout(15000);
   const viewerPage = await viewerContext.newPage(); viewerPage.on('pageerror', error => errors.push(error.message));
   await login(viewerPage, viewer.user.email, password);
@@ -201,6 +243,13 @@ try {
   await viewerPage.locator('.requirement-detail').getByRole('button', { name: /^Validate onboarding/ }).waitFor();
   check(!(await viewerPage.locator('.requirement-detail').innerText()).includes('Private build note'), 'Requirement detail must not expose another member\'s private tasks');
   check(await viewerPage.locator('.requirement-detail').getByRole('button', { name: 'Add linked action point' }).count() === 0, 'Viewer cannot add linked work');
+  check(await viewerPage.locator('.requirement-detail').getByLabel('Release plan', { exact: true }).count() === 0, 'Viewer cannot change release assignment');
+  await viewerPage.locator('.requirement-detail').getByRole('button', { name: 'Review release draft', exact: true }).click();
+  const viewerRelease = viewerPage.locator(`#release-record-${planned.id}`);
+  await viewerRelease.getByRole('button', { name: 'View linked work', exact: true }).click();
+  await viewerRelease.getByRole('progressbar', { name: '0 of 1 shared action points complete', exact: true }).waitFor();
+  check(!(await viewerRelease.locator('.release-work').innerText()).includes('Private build note') && await viewerRelease.locator('.check-row input:not(:disabled)').count() === 0, 'Viewer can inspect shared release work but cannot edit readiness');
+
   const mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }); mobileContext.setDefaultTimeout(15000);
   const mobilePage = await mobileContext.newPage(); mobilePage.on('pageerror', error => errors.push(error.message));
   await login(mobilePage, owner.user.email, password);
@@ -220,6 +269,12 @@ try {
   await mobilePage.getByRole('heading', { name: 'Requirements', exact: true, level: 1 }).waitFor();
   check(await menu.getAttribute('aria-expanded') === 'false', 'Choosing a mobile navigation destination closes the drawer');
   check(await mobilePage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Mobile requirements table scrolls within the page');
+  await navigate(mobilePage, 'Delivery', 'Releases');
+  const mobileRelease = mobilePage.locator(`#release-record-${planned.id}`);
+  await mobileRelease.getByRole('button', { name: 'View linked work', exact: true }).click();
+  await mobileRelease.getByRole('progressbar', { name: '0 of 1 shared action points complete', exact: true }).waitFor();
+  check(await mobilePage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Expanded linked work fits a mobile viewport');
+
   await menu.click();
   await mobilePage.getByRole('button', { name: 'Sign out', exact: true }).click();
   await mobilePage.getByLabel('Email address').waitFor();

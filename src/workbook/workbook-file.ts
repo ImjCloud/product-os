@@ -15,8 +15,8 @@ export type WorkbookSheet = keyof typeof HEADERS;
 // Keep the complete accepted format above for older workbooks and safe exports.
 // New templates contain only these everyday development fields.
 export const VISIBLE_HEADERS = {
-  Requirements: ['Reference', 'Title', 'Acceptance criteria', 'Owner', 'Priority', 'Status', 'Due date'],
-  'Action Points': ['Reference', 'Requirement reference', 'Title', 'Description', 'Owner email', 'Priority', 'Status', 'Due date', 'Visibility'],
+  Requirements: ['Reference', 'Title', 'Problem', 'Acceptance criteria', 'Owner', 'Priority', 'Status', 'Due date'],
+  'Action Points': ['Reference', 'Requirement reference', 'Title', 'Description', 'Owner email', 'Priority', 'Status', 'Start date', 'Due date', 'Visibility'],
   'Comments & Feedback': ['Reference', 'Record type', 'Record reference', 'Type', 'Comment'],
 } as const satisfies Record<WorkbookSheet, readonly string[]>;
 export type WorkbookIssue = { sheet: string; row: number; column: string; message: string };
@@ -212,17 +212,17 @@ export async function writeWorkbook(data?: WorkbookData): Promise<Buffer> {
   const instructions = workbook.addWorksheet('Instructions');
   instructions.columns = [{ header: 'Step / field', key: 'field', width: 30 }, { header: 'How to use this workbook', key: 'help', width: 115 }];
   const guidance = [
-    ['1. Describe the work', 'Requirements describe what to build; Acceptance criteria describe how to know it works. Action Points are the tasks needed to deliver it. Fill only the sheets you need. Reference and Title are required for each requirement or task.'],
+    ['1. Describe the work', 'Requirements describe what to build. Problem explains why it is needed; Acceptance criteria describe how to know it works. Action Points are the tasks needed to deliver it. Fill only the sheets you need. Reference and Title are required for each requirement or task.'],
     ['2. Connect the tasks', 'Use unique references such as REQ-001 and TASK-001. Put REQ-001 in a task’s Requirement reference to link it. Leave that field blank for a standalone task. Keep references unchanged when updating.'],
     ['3. Add optional feedback', 'Use Comments & Feedback for notes on either a requirement or a task. Enter a unique note Reference, Record type (REQUIREMENT or ACTION_POINT), Record reference and Comment. Choose FEEDBACK if needed; blank Type means COMMENT. Add a new row for a correction; existing notes cannot be overwritten.'],
     ['4. Preview and import', 'Upload the .xlsx file in the selected product and review the preview. Correct any row errors, then confirm. The complete batch succeeds or no records are changed. Examples below are not imported.'],
     ['Owners and visibility', 'Owner is a label on a requirement. Owner email on a task must match a current organisation member. Tasks default to PRIVATE, visible only to their creator. Choose SHARED to make a task visible to the team or assign another member. Leave Owner email blank for an unassigned task.'],
-    ['Dates and defaults', 'Use Excel dates or YYYY-MM-DD, for example 2026-12-15. Priority defaults to MEDIUM; new requirements start in DISCOVERY and tasks in TODO. Optional details and due dates can stay blank. Use the dropdowns for other values.'],
+    ['Dates and defaults', 'Use Excel dates or YYYY-MM-DD, for example 2026-12-15. Priority defaults to MEDIUM; new requirements start in DISCOVERY and tasks in TODO. Optional details and dates can stay blank. A task’s Start date must be on or before its Due date. Use the dropdowns for other values.'],
     ['Updating existing work', 'Choose Export current records, edit the visible cells and upload it. Exports keep matching and version details in hidden columns automatically: leave those columns intact. If a record changed since export, export again. Use a fresh template for new work. Older templates are still accepted.'],
-    ['Keeping existing details', 'Exports retain other saved details out of view. Clearing optional text or a due date removes that value; blank dropdowns keep the current value or use defaults. Removing a column preserves its existing values. Missing records are never deleted. Existing comments and attribution are preserved.'],
+    ['Keeping existing details', 'Exports retain other saved details out of view. Clearing optional text or a date removes that value; blank dropdowns keep the current value or use defaults. Removing a column preserves its existing values. Missing records are never deleted. Existing comments and attribution are preserved.'],
     ['File limits', 'Save as .xlsx, up to 5 MB and 1,000 populated rows across all data sheets. Keep sheet names and headers. Use plain text, numbers and dates; no formulas, hyperlinks, macros, merged cells or external connections.'],
-    ['Requirement example', 'Reference: REQ-001 | Title: Customers can reset their password | Acceptance criteria: A valid reset link allows a new password | Owner: Product lead | Status: SCOPED'],
-    ['Task example', 'Reference: TASK-001 | Requirement reference: REQ-001 | Title: Build reset-password form | Owner email: existing.member@example.com | Due date: 2026-12-15 | Visibility: SHARED'],
+    ['Requirement example', 'Reference: REQ-001 | Title: Customers can reset their password | Problem: Customers get locked out | Acceptance criteria: A valid reset link allows a new password | Owner: Product lead | Status: SCOPED'],
+    ['Task example', 'Reference: TASK-001 | Requirement reference: REQ-001 | Title: Build reset-password form | Owner email: existing.member@example.com | Start date: 2026-12-10 | Due date: 2026-12-15 | Visibility: SHARED'],
     ['Comment example', 'Reference: NOTE-001 | Record type: ACTION_POINT | Record reference: TASK-001 | Type: FEEDBACK | Comment: Add a clear success message'],
   ];
   guidance.forEach(([field, help]) => instructions.addRow({ field, help }));

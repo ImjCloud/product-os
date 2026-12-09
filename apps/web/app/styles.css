@@ -3115,6 +3115,19 @@ textarea {
   }
 }
 
+.requirement-release-plan { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin: 18px 0; }
+.requirement-release-plan label { flex: 1 1 240px; min-width: 0; }
+.release-work { margin: 14px 0; }
+.release-work-content { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line, #dce5ed); }
+.release-work-content h4 { margin: 14px 0 8px; }
+.release-work-content progress { width: 100%; }
+.release-work-list { max-height: 21rem; overflow-y: auto; overscroll-behavior: contain; }
+.release-work-list .linked-task { width: 100%; text-align: left; }
+.release-work-list .linked-task > div { min-width: 0; overflow-wrap: anywhere; }
+.release-work-warning { padding: 10px 12px; border-left: 3px solid #bc721c; border-radius: 6px; color: #704411; background: #fff6e8; font-size: 13px; line-height: 1.5; }
+.release-work-pages { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin: 12px 0; }
+.release-work-pages button { padding: 7px 10px; }
+
 @media print {
   .sidebar,.topbar,.report-builder,.footer,.row-actions,.workspace-intelligence>.toolbar {
     display: none !important;

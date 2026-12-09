@@ -47,14 +47,17 @@ describe('workbook validation plan', () => {
   it('imports connected work from the simplified template with safe defaults and no technical fields', async () => {
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(await writeWorkbook() as unknown as Parameters<ExcelJS.Xlsx['load']>[0]);
-    workbook.getWorksheet('Requirements')!.getRow(2).values = ['REQ-NEW', 'A simple requirement', 'The workflow succeeds'];
-    workbook.getWorksheet('Action Points')!.getRow(2).values = ['TASK-NEW', 'REQ-NEW', 'Build the workflow'];
+    workbook.getWorksheet('Requirements')!.getRow(2).values = ['REQ-NEW', 'A simple requirement', 'Users need clearer onboarding', 'The workflow succeeds'];
+    workbook.getWorksheet('Action Points')!.getRow(2).values = ['TASK-NEW', 'REQ-NEW', 'Build the workflow', '', '', '', '', '2026-12-10', '2026-12-15'];
     workbook.getWorksheet('Comments & Feedback')!.getRow(2).values = ['NOTE-NEW', 'ACTION_POINT', 'TASK-NEW', 'FEEDBACK', 'Keep the steps clear'];
     const result = buildWorkbookPlan(await parseWorkbook(Buffer.from(await workbook.xlsx.writeBuffer())), snapshot(), scope);
     expect(result.issues).toEqual([]);
-    expect(result.requirements[0]).toMatchObject({ operation: 'create', data: { title: 'A simple requirement', problem: '', userStory: '', acceptance: 'The workflow succeeds', priority: 'MEDIUM', status: 'DISCOVERY', reach: 100, impact: 1, confidence: 50, effort: 2 } });
-    expect(result.actionPoints[0]).toMatchObject({ operation: 'create', requirementReference: 'REQ-NEW', data: { requirementId: '@REQ-NEW', priority: 'MEDIUM', status: 'TODO', visibility: 'PRIVATE' } });
+    expect(result.requirements[0]).toMatchObject({ operation: 'create', data: { title: 'A simple requirement', problem: 'Users need clearer onboarding', userStory: '', acceptance: 'The workflow succeeds', priority: 'MEDIUM', status: 'DISCOVERY', reach: 100, impact: 1, confidence: 50, effort: 2 } });
+    expect(result.actionPoints[0]).toMatchObject({ operation: 'create', requirementReference: 'REQ-NEW', data: { requirementId: '@REQ-NEW', priority: 'MEDIUM', status: 'TODO', visibility: 'PRIVATE', startAt: '2026-12-10T00:00:00.000Z', dueAt: '2026-12-15T00:00:00.000Z' } });
     expect(result.comments[0]).toMatchObject({ operation: 'create', recordReference: 'TASK-NEW', data: { kind: 'FEEDBACK', body: 'Keep the steps clear' } });
+    workbook.getWorksheet('Action Points')!.getCell('H2').value = '2026-12-16';
+    const reversed = buildWorkbookPlan(await parseWorkbook(Buffer.from(await workbook.xlsx.writeBuffer())), snapshot(), scope);
+    expect(reversed.issues).toContainEqual(expect.objectContaining({ sheet: 'Action Points', row: 2, column: 'Due date', message: expect.stringContaining('on or after') }));
   });
 
   it('connects new requirements, action points and comments regardless of sheet order', () => {
