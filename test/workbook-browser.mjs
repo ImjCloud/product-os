@@ -358,7 +358,13 @@ try {
   // Create another product after sign-in so its first notification tests the cached-product fallback.
   const secondary = await api('/products', 'POST', { name: 'Secondary browser product' }, owner.accessToken, organisation.id);
   const secondaryTask = await api(`/products/${secondary.id}/action-items`, 'POST', { title: 'Cross-product task from an update', visibility: 'SHARED', assigneeId: owner.user.id }, owner.accessToken, organisation.id);
-  const crossNotification = await prisma.notification.create({ data: { organisationId: organisation.id, userId: owner.user.id, type: 'ACTION_ASSIGNED', title: 'Browser cross-product assignment', body: 'Open the task in the second product', entityType: 'ActionItem', entityId: secondaryTask.id } });
+  // Portfolio task shortcuts should land in the correct project without creating another screen.
+  await navigate(page, 'Home', 'Portfolio overview');
+  const projectRow = page.getByRole('row').filter({ hasText: 'Secondary browser product' });
+  await projectRow.getByRole('button', { name: 'View 1 open tasks in Secondary browser product' }).click();
+  await page.getByRole('heading', { name: 'Tasks', exact: true }).first().waitFor();
+  check(await page.getByLabel('Active project or product', { exact: true }).inputValue() === secondary.id, 'Portfolio open task shortcut opens tasks in the selected project');
+    const crossNotification = await prisma.notification.create({ data: { organisationId: organisation.id, userId: owner.user.id, type: 'ACTION_ASSIGNED', title: 'Browser cross-product assignment', body: 'Open the task in the second product', entityType: 'ActionItem', entityId: secondaryTask.id } });
   await navigate(page, 'My Work', 'My Work');
   const crossUpdate = page.locator('#my-work-notifications .compact-item').filter({ hasText: 'Browser cross-product assignment' });
   await crossUpdate.getByRole('button', { name: 'Open related record', exact: true }).click();
