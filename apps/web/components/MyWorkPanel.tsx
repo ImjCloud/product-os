@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { api, json } from '../lib/api';
-import { workTabForEntity, type OpenWork, type WorkTarget } from '@/lib/work-links';
+import { workTabForEntity, workKindForEntity, type OpenWork, type WorkTarget } from '@/lib/work-links';
 
 type Props = { productId:string; organisationId:string; token:string; revision?:number; onChanged?:()=>Promise<void>|void; onNavigate:OpenWork };
 type Page = { page:number; pageSize:number; total:number };
@@ -66,7 +66,7 @@ export default function MyWorkPanel({productId,organisationId,token,revision=0,o
    if(onChanged)await onChanged();else refresh();
    if(currentScope.current!==expected)return;
    if(open){const target=resolved?.target;const tab=target?workTabForEntity(target.entityType):undefined;
-    if(resolved?.available&&target&&tab)onNavigate(tab,target.entityType==='PersonalTracker'?undefined:target.entityId,target.productId,target.entityType==='PersonalTracker'?target.entityId:target.trackerId);
+    if(resolved?.available&&target&&tab)onNavigate(tab,target.entityType==='PersonalTracker'?undefined:target.entityId,target.productId,target.entityType==='PersonalTracker'?target.entityId:target.trackerId,workKindForEntity(target.entityType));
     else onNavigate('Notifications',id);
    }
    setOperation(null);
@@ -74,7 +74,7 @@ export default function MyWorkPanel({productId,organisationId,token,revision=0,o
   finally{mutation.current=false;}
  };
  return <div className="workspace-intelligence">
-  <div className="toolbar"><div><div className="eyebrow">YOUR WORKSPACE / PERSONAL QUEUE</div><h2>My Work</h2><p>Open your assigned work, review approvals and follow up on updates from one place.</p></div><div className="row-actions"><button type="button" className="secondary" onClick={()=>onNavigate('Personal Tracking')}>Personal trackers →</button><button type="button" className="secondary" onClick={refresh} disabled={loading}>{loading?'Refreshing…':'↻ Refresh'}</button></div></div>
+  <div className="toolbar"><div><div className="eyebrow">YOUR WORKSPACE / PERSONAL QUEUE</div><h2>My Work</h2><p>Open your assigned work, review approvals and follow up on updates from one place.</p></div><div className="row-actions"><button type="button" className="secondary" onClick={()=>onNavigate('Conversations')}>Team conversations →</button><button type="button" className="secondary" onClick={()=>onNavigate('Personal Tracking')}>Personal trackers →</button><button type="button" className="secondary" onClick={refresh} disabled={loading}>{loading?'Refreshing…':'↻ Refresh'}</button></div></div>
   {(error||operationError)&&<div className="alert error" role="alert"><span>{error||operationError}</span>{error&&<button type="button" className="secondary" onClick={refresh}>Try again</button>}</div>}
   {loading&&<p role="status">Loading your work…</p>}
   {data&&<>

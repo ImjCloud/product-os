@@ -4,11 +4,15 @@ import { z } from 'zod';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
 import { assertCanWrite } from '../auth/roles';
+import { IMPORTANT_NOTIFICATION_TYPES } from '../notification-delivery/notification-email';
 import { notificationPage, NOTIFICATION_TARGET_TYPES, resolveNotificationTarget, visibleNotificationSql } from './notification-access';
 
 export const inboxQuerySchema = z.object({ page: z.string().regex(/^[1-9]\d{0,5}$/).transform(Number).refine(value => value <= 100000).default('1') }).strict();
+// Only the source workflow may create an event that can trigger an important email.
+const reservedEventTypes = new Set<string>(IMPORTANT_NOTIFICATION_TYPES);
 const createSchema = z.object({
-  userId: z.string().trim().min(1).max(100), type: z.string().trim().min(1).max(60).default('GENERAL'),
+  userId: z.string().trim().min(1).max(100),
+  type: z.string().trim().min(1).max(60).refine(value => !reservedEventTypes.has(value.toUpperCase()), 'This notification type is reserved for workspace events.').default('GENERAL'),
   title: z.string().trim().min(1).max(180), body: z.string().trim().min(1).max(2000),
   entityType: z.string().trim().min(1).max(80).nullable().optional(), entityId: z.string().trim().min(1).max(100).nullable().optional(),
 }).strict().refine(value => Boolean(value.entityType) === Boolean(value.entityId), 'Provide both entityType and entityId for a linked notification.');

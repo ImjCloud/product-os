@@ -124,7 +124,7 @@ export class ReleasesController {
   }
   @Get('products/:productId/deployments') async listDeployments(@Req() req: AuthenticatedRequest, @Param('productId') productId: string) {
     const org = req.organisationMembership!.organisationId; await this.assertProduct(productId, org);
-    return this.prisma.deployment.findMany({ where: { productId, organisationId: org }, include: { release: { select: { id: true, version: true, status: true } } }, orderBy: [{ createdAt: 'desc' }] });
+    return this.prisma.deployment.findMany({ where: { productId, organisationId: org, release: { productId, organisationId: org } }, include: { release: { select: { id: true, version: true, status: true } } }, orderBy: [{ createdAt: 'desc' }] });
   }
   @Post('releases/:releaseId/deployments')
   async createDeployment(@Req() req: AuthenticatedRequest, @Param('releaseId') releaseId: string, @Body() body: unknown) {

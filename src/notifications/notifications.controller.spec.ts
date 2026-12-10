@@ -2,6 +2,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { NotificationsController, inboxQuerySchema } from './notifications.controller';
 import { resolveNotificationTarget, visibleNotificationSql } from './notification-access';
 import { myWorkQuerySchema } from '../workspace-intelligence/workspace-intelligence.controller';
+import { IMPORTANT_NOTIFICATION_TYPES } from '../notification-delivery/notification-email';
 
 describe('My Work and notification boundaries', () => {
   const req: any = { organisationMembership: { organisationId: 'org-a', userId: 'user-b' } };
@@ -41,5 +42,37 @@ describe('My Work and notification boundaries', () => {
     const query = prisma.$queryRaw.mock.calls[0][0];
     expect(query.values).toEqual(expect.arrayContaining(['n-1', 'org-a', 'user-b']));
     expect(query.text).toContain('COALESCE');
+  });
+});
+
+describe('Generic notification event integrity', () => {
+  const body = { userId: 'recipient', title: 'Shared update', body: 'Please review the requirement.', entityType: 'Requirement', entityId: 'requirement-a' };
+  const request = (role = 'CONTRIBUTOR'): any => ({ organisationMembership: { organisationId: 'org-a', userId: 'sender', role } });
+
+  it.each(IMPORTANT_NOTIFICATION_TYPES.flatMap(type => [type, ` ${type} `, type.toLowerCase(), `\t${type[0]}${type.slice(1).toLowerCase()}\n`]))('rejects forged server event %p before database work', async type => {
+    const prisma: any = { $transaction: jest.fn(), notification: { create: jest.fn() } };
+    await expect(new NotificationsController(prisma).create(request(), { ...body, type })).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.notification.create).not.toHaveBeenCalled();
+  });
+
+  it.each(['OWNER', 'ADMIN', 'PRODUCT_MANAGER'])('does not allow %s to forge server events through the generic endpoint', async role => {
+    const prisma: any = { $transaction: jest.fn() };
+    await expect(new NotificationsController(prisma).create(request(role), { ...body, type: 'CONVERSATION_MENTION' })).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it.each([[undefined, 'GENERAL'], [' TEAM_UPDATE ', 'TEAM_UPDATE'], ['custom.MixedCase', 'custom.MixedCase']])('preserves normal custom notification type %p', async (type, expected) => {
+    const tx: any = {
+      membership: { findUnique: jest.fn().mockResolvedValue({ userId: 'recipient' }) },
+      requirement: { findFirst: jest.fn().mockResolvedValue({ productId: 'product-a' }) },
+      notification: { create: jest.fn().mockImplementation(({ data }) => Promise.resolve({ id: 'notice-a', ...data })) },
+    };
+    const prisma: any = { $transaction: jest.fn().mockImplementation(callback => callback(tx)) };
+    const created = await new NotificationsController(prisma).create(request(), { ...body, ...(type === undefined ? {} : { type }) });
+    expect(created).toMatchObject({ id: 'notice-a', organisationId: 'org-a', userId: 'recipient', type: expected, entityId: 'requirement-a' });
+    expect(tx.membership.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { organisationId_userId: { organisationId: 'org-a', userId: 'recipient' } } }));
+    expect(tx.requirement.findFirst).toHaveBeenCalledTimes(2);
+    expect(tx.notification.create).toHaveBeenCalledTimes(1);
   });
 });

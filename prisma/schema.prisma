@@ -164,6 +164,10 @@ model Organisation {
   personalActionItems       PersonalActionItem[]
   personalActionShares      PersonalActionShare[]
   personalActionUpdates     PersonalActionUpdate[]
+  conversations             Conversation[]
+  conversationMessages      ConversationMessage[]
+  conversationParticipants  ConversationParticipant[]
+  notificationPreferences   NotificationPreference[]
 }
 
 model User {
@@ -173,6 +177,7 @@ model User {
   passwordHash             String?
   entraObjectId            String?                @unique
   entraTenantId            String?
+  emailVerifiedAt          DateTime?
   createdAt                DateTime               @default(now())
   updatedAt                DateTime               @updatedAt
   memberships              Membership[]
@@ -191,6 +196,11 @@ model User {
   personalActionsCreated   PersonalActionItem[]   @relation("PersonalActionCreator")
   personalActionShares     PersonalActionShare[]
   personalActionUpdates    PersonalActionUpdate[]
+  conversationsCreated     Conversation[]
+  conversationMessages     ConversationMessage[]
+  conversationParticipants ConversationParticipant[]
+  notificationPreferences  NotificationPreference[]
+  emailVerification        NotificationEmailVerification?
 }
 
 model Membership {
@@ -243,6 +253,7 @@ model Product {
   evidenceItems             EvidenceItem[]
   approvalRequests          ApprovalRequest[]
   personalTrackers          PersonalTracker[]
+  conversations             Conversation[]
 
   workbookImports           WorkbookImport[]
 
@@ -645,8 +656,12 @@ model Notification {
   createdAt      DateTime     @default(now())
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  delivery       NotificationDelivery?
+  conversationMessageId String?
+  conversationMessage ConversationMessage? @relation(fields: [conversationMessageId], references: [id], onDelete: Cascade)
 
   @@index([organisationId, userId, readAt, createdAt])
+  @@index([conversationMessageId])
 }
 
 model DigestSnapshot {
@@ -1288,4 +1303,110 @@ model EvidenceItem {
   @@index([organisationId, productId, createdAt])
   @@index([productId, targetType, targetId])
   @@index([initiativeId, verificationStatus])
+}
+
+
+model Conversation {
+  id             String                    @id @default(cuid())
+  organisationId String
+  productId      String
+  createdById    String
+  clientId       String
+  requestHash    String
+  title          String
+  contextType    String?
+  contextId      String?
+  resolvedAt     DateTime?
+  createdAt      DateTime                  @default(now())
+  updatedAt      DateTime                  @updatedAt
+  organisation   Organisation              @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  product        Product                   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  createdBy      User                      @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  messages       ConversationMessage[]
+  participants   ConversationParticipant[]
+
+  @@unique([productId, createdById, clientId])
+  @@index([organisationId, productId, updatedAt, id])
+}
+
+model ConversationMessage {
+  id               String       @id @default(cuid())
+  organisationId   String
+  conversationId   String
+  authorId         String
+  clientId         String
+  requestHash      String
+  body             String       @db.Text
+  mentionedUserIds String[]     @default([])
+  createdAt        DateTime     @default(now())
+  organisation     Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  conversation     Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  author           User         @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  notifications    Notification[]
+
+  @@unique([conversationId, authorId, clientId])
+  @@index([organisationId, conversationId, createdAt, id])
+}
+
+model ConversationParticipant {
+  id                String       @id @default(cuid())
+  organisationId    String
+  conversationId    String
+  userId            String
+  following         Boolean      @default(false)
+  followPreferenceSet Boolean    @default(false)
+  lastReadAt        DateTime?
+  lastReadMessageId String?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+  organisation      Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  conversation      Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user              User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@index([organisationId, userId, following])
+}
+
+model NotificationPreference {
+  id             String       @id @default(cuid())
+  organisationId String
+  userId         String
+  emailEnabled   Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, userId])
+}
+
+model NotificationEmailVerification {
+  userId          String   @id
+  codeHash        String
+  expiresAt       DateTime
+  requestedAt     DateTime
+  windowStartedAt DateTime
+  requestCount    Int      @default(1)
+  failedAttempts  Int      @default(0)
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model NotificationDelivery {
+  id             String       @id @default(cuid())
+  notificationId String       @unique
+  status         String       @default("PENDING")
+  attempts       Int          @default(0)
+  nextAttemptAt  DateTime     @default(now())
+  leaseUntil     DateTime?
+  leaseToken     String?
+  sentAt         DateTime?
+  providerId     String?
+  payload        Json?
+  lastErrorCode  String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextAttemptAt])
+  @@index([leaseUntil])
 }

@@ -20,9 +20,11 @@ import { ApprovalsModule } from './approvals/approvals.module';
 import { WorkspaceIntelligenceModule } from './workspace-intelligence/workspace-intelligence.module';
 import { PersonalTrackingModule } from './personal-tracking/personal-tracking.module';
 import { WorkbookController } from './workbook/workbook.controller';
+import { ConversationsModule } from './conversations/conversations.module';
+import { NotificationDeliveryModule } from './notification-delivery/notification-delivery.module';
 
 @Module({
-  imports: [DatabaseModule, AuthModule, OrganisationsModule, ProductsFeedbackModule, RequirementsModule, ReleasesModule, MetricsModule, AuditModule, ActionItemsModule, NotificationsModule, InitiativesModule, DocumentIntelligenceModule, AnalysisRegistersModule, AnalysisDeliveryModule, EvidenceModule, ApprovalsModule, WorkspaceIntelligenceModule, PersonalTrackingModule],
+  imports: [DatabaseModule, AuthModule, OrganisationsModule, ProductsFeedbackModule, RequirementsModule, ReleasesModule, MetricsModule, AuditModule, ActionItemsModule, NotificationsModule, InitiativesModule, DocumentIntelligenceModule, AnalysisRegistersModule, AnalysisDeliveryModule, EvidenceModule, ApprovalsModule, WorkspaceIntelligenceModule, PersonalTrackingModule, ConversationsModule, NotificationDeliveryModule],
   controllers: [HealthController, LegacyImportController, WorkbookController],
 })
 export class AppModule {}

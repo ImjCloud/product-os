@@ -1,6 +1,7 @@
 import { visibleActionItemFilter } from '../action-items/action-item-access';
+import { visibleEvidenceSql } from '../evidence/evidence-access';
 import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { EvidenceItem, Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
 import { assertCanWrite } from '../auth/roles';
@@ -73,13 +74,13 @@ export class AnalysisDeliveryController {
       this.prisma.decision.findMany({ where: base, select: { id: true, title: true, status: true, ownerLabel: true, rationale: true, decidedAt: true }, orderBy: { updatedAt: 'desc' } }),
       this.prisma.risk.findMany({ where: base, select: { id: true, title: true, status: true, probability: true, impact: true, ownerLabel: true, reviewDate: true }, orderBy: { updatedAt: 'desc' } }),
       this.prisma.dependency.findMany({ where: base, select: { id: true, title: true, status: true, dependsOn: true, ownerLabel: true, neededBy: true }, orderBy: { neededBy: 'asc' } }),
-      this.prisma.stakeholder.findMany({ where: base, select: { id: true, name: true, role: true, engagement: true, influence: true, engagementLogs: { orderBy: { occurredAt: 'desc' }, take: 1, select: { occurredAt: true, outcome: true, nextAction: true, followUpAt: true } } }, orderBy: { influence: 'desc' } }),
+      this.prisma.stakeholder.findMany({ where: base, select: { id: true, name: true, role: true, engagement: true, influence: true, engagementLogs: { where: { organisationId: org, productId }, orderBy: { occurredAt: 'desc' }, take: 1, select: { occurredAt: true, outcome: true, nextAction: true, followUpAt: true } } }, orderBy: { influence: 'desc' } }),
       this.prisma.issue.findMany({ where: base, select: { id: true, title: true, status: true, severity: true, ownerLabel: true, dueAt: true }, orderBy: { updatedAt: 'desc' } }),
       this.prisma.changeRequest.findMany({ where: base, select: { id: true, title: true, status: true, ownerLabel: true, reviewedAt: true }, orderBy: { updatedAt: 'desc' } }),
       this.prisma.processAnalysis.findMany({ where: base, select: { id: true, title: true, status: true, ownerLabel: true, updatedAt: true }, orderBy: { updatedAt: 'desc' } }),
-      this.prisma.testCase.findMany({ where: base, select: { id: true, key: true, title: true, status: true, requirementId: true, executions: { orderBy: { executedAt: 'desc' }, take: 1, select: { status: true, executedAt: true, defectReference: true } } }, orderBy: { updatedAt: 'desc' } }),
-      this.prisma.benefitMeasure.findMany({ where: base, select: { id: true, title: true, status: true, unit: true, baselineValue: true, targetValue: true, actualValue: true, lastMeasuredAt: true, measurements: { orderBy: { measuredAt: 'desc' }, take: 6, select: { value: true, measuredAt: true, source: true } } }, orderBy: { updatedAt: 'desc' } }),
-      this.prisma.evidenceItem.findMany({ where: { organisationId: org, productId, initiativeId }, select: { id: true, title: true, evidenceType: true, targetType: true, targetId: true, verificationStatus: true, sourceUrl: true, referenceCode: true, createdAt: true }, orderBy: { createdAt: 'desc' } }),
+      this.prisma.testCase.findMany({ where: base, select: { id: true, key: true, title: true, status: true, requirementId: true, executions: { where: { organisationId: org, productId }, orderBy: { executedAt: 'desc' }, take: 1, select: { status: true, executedAt: true, defectReference: true } } }, orderBy: { updatedAt: 'desc' } }),
+      this.prisma.benefitMeasure.findMany({ where: base, select: { id: true, title: true, status: true, unit: true, baselineValue: true, targetValue: true, actualValue: true, lastMeasuredAt: true, measurements: { where: { organisationId: org, productId }, orderBy: { measuredAt: 'desc' }, take: 6, select: { value: true, measuredAt: true, source: true } } }, orderBy: { updatedAt: 'desc' } }),
+      this.prisma.$queryRaw<Pick<EvidenceItem,'id'|'title'|'evidenceType'|'targetType'|'targetId'|'verificationStatus'|'sourceUrl'|'referenceCode'|'createdAt'>[]>(Prisma.sql`SELECT e.id, e.title, e."evidenceType", e."targetType", e."targetId", e."verificationStatus", e."sourceUrl", e."referenceCode", e."createdAt" FROM "EvidenceItem" e WHERE e."productId" = ${productId} AND e."initiativeId" = ${initiativeId} AND ${visibleEvidenceSql(org,req.organisationMembership!.userId)} ORDER BY e."createdAt" DESC`),
     ]);
     const now = new Date();
     const openActions = actions.filter(x => x.status !== 'DONE');
@@ -95,7 +96,7 @@ export class AnalysisDeliveryController {
     const org = req.organisationMembership!.organisationId;
     await this.assertProduct(productId, org);
     const [requirements, feedback, actions, decisions, risks, dependencies, testCases, releases, initiatives] = await Promise.all([
-      this.prisma.requirement.findMany({ where: { organisationId: org, productId }, include: { feedback: { select: { id: true, text: true, status: true } }, actionItems: { where: { organisationId: org, ...visibleActionItemFilter(req.organisationMembership!.userId) }, select: { id: true, title: true, status: true } }, testCases: { select: { id: true, key: true, title: true, status: true, executions: { orderBy: { executedAt: 'desc' }, take: 1, select: { status: true, executedAt: true, defectReference: true } } } }, release: { select: { id: true, version: true, status: true } }, initiative: { select: { id: true, name: true, status: true } } }, orderBy: { updatedAt: 'desc' } }),
+      this.prisma.requirement.findMany({ where: { organisationId: org, productId }, include: { feedback: { where: { organisationId: org, productId }, select: { id: true, text: true, status: true } }, actionItems: { where: { organisationId: org, productId, ...visibleActionItemFilter(req.organisationMembership!.userId) }, select: { id: true, title: true, status: true } }, testCases: { where: { organisationId: org, productId }, select: { id: true, key: true, title: true, status: true, executions: { where: { organisationId: org, productId }, orderBy: { executedAt: 'desc' }, take: 1, select: { status: true, executedAt: true, defectReference: true } } } }, release: { select: { id: true, version: true, status: true } }, initiative: { select: { id: true, name: true, status: true } } }, orderBy: { updatedAt: 'desc' } }),
       this.prisma.feedback.findMany({ where: { organisationId: org, productId }, select: { id: true, text: true, status: true, requirementId: true } }),
       this.prisma.actionItem.findMany({ where: { organisationId: org, productId, ...visibleActionItemFilter(req.organisationMembership!.userId) }, select: { id: true, title: true, status: true, requirementId: true, feedbackId: true, releaseId: true, initiativeId: true } }),
       this.prisma.decision.findMany({ where: { organisationId: org, productId }, select: { id: true, title: true, status: true, initiativeId: true } }),
@@ -105,6 +106,8 @@ export class AnalysisDeliveryController {
       this.prisma.release.findMany({ where: { organisationId: org, productId }, select: { id: true, version: true, status: true, targetDate: true } }),
       this.prisma.initiative.findMany({ where: { organisationId: org, productId }, select: { id: true, name: true, status: true } }),
     ]);
+    const releaseIds=new Set(releases.map(row=>row.id)),initiativeIds=new Set(initiatives.map(row=>row.id));
+    const scopedRequirements=requirements.map(row=>({...row,release:row.release&&releaseIds.has(row.release.id)?row.release:null,releaseId:row.release&&releaseIds.has(row.release.id)?row.releaseId:null,initiative:row.initiative&&initiativeIds.has(row.initiative.id)?row.initiative:null,initiativeId:row.initiative&&initiativeIds.has(row.initiative.id)?row.initiativeId:null}));
     const unlinked = {
       feedback: feedback.filter(item => !item.requirementId).length,
       actions: actions.filter(item => !item.requirementId && !item.feedbackId && !item.initiativeId && !item.releaseId).length,
@@ -113,11 +116,11 @@ export class AnalysisDeliveryController {
       risks: risks.filter(item => !item.initiativeId).length,
       dependencies: dependencies.filter(item => !item.initiativeId).length,
     };
-    return { productId, generatedAt: new Date().toISOString(), summary: { requirements: requirements.length, feedback: feedback.length, actions: actions.length, decisions: decisions.length, risks: risks.length, dependencies: dependencies.length, testCases: testCases.length, releases: releases.length, initiatives: initiatives.length, recordsWithoutPrimaryLink: Object.values(unlinked).reduce((a,b) => a+b,0) }, unlinked, requirements, feedback, actions, decisions, risks, dependencies, testCases, releases, initiatives };
+    return { productId, generatedAt: new Date().toISOString(), summary: { requirements: requirements.length, feedback: feedback.length, actions: actions.length, decisions: decisions.length, risks: risks.length, dependencies: dependencies.length, testCases: testCases.length, releases: releases.length, initiatives: initiatives.length, recordsWithoutPrimaryLink: Object.values(unlinked).reduce((a,b) => a+b,0) }, unlinked, requirements: scopedRequirements, feedback, actions, decisions, risks, dependencies, testCases, releases, initiatives };
   }
   @Get('uat-cycles') async listUatCycles(@Req() req: AuthenticatedRequest, @Param('productId') productId: string) {
     const org = req.organisationMembership!.organisationId; await this.assertProduct(productId, org);
-    return this.prisma.uatCycle.findMany({ where: { organisationId: org, productId }, include: { executions: { include: { testCase: { select: { id: true, key: true, title: true } } }, orderBy: { executedAt: 'desc' } } }, orderBy: [{ startDate: 'desc' }, { createdAt: 'desc' }] });
+    return this.prisma.uatCycle.findMany({ where: { organisationId: org, productId }, include: { executions: { where: { organisationId: org, productId, testCase: { organisationId: org, productId } }, include: { testCase: { select: { id: true, key: true, title: true } } }, orderBy: { executedAt: 'desc' } } }, orderBy: [{ startDate: 'desc' }, { createdAt: 'desc' }] });
   }
   @Post('uat-cycles') async createUatCycle(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Body() body: any) {
     assertCanWrite(req); const org = req.organisationMembership!.organisationId; await this.assertProduct(productId, org);
@@ -144,12 +147,12 @@ export class AnalysisDeliveryController {
   }
   @Get('benefit-intelligence') async benefitIntelligence(@Req() req: AuthenticatedRequest, @Param('productId') productId: string) {
     const org = req.organisationMembership!.organisationId; await this.assertProduct(productId, org);
-    const measures = await this.prisma.benefitMeasure.findMany({ where: { organisationId: org, productId }, include: { initiative: { select: { id: true, name: true } }, measurements: { orderBy: { measuredAt: 'asc' }, take: 100, select: { id: true, value: true, measuredAt: true, source: true, notes: true } } }, orderBy: { updatedAt: 'desc' } });
+    const measures = await this.prisma.benefitMeasure.findMany({ where: { organisationId: org, productId }, include: { initiative: { select: { id: true, name: true, organisationId: true, productId: true } }, measurements: { where: { organisationId: org, productId }, orderBy: { measuredAt: 'asc' }, take: 100, select: { id: true, value: true, measuredAt: true, source: true, notes: true } } }, orderBy: { updatedAt: 'desc' } });
     const items = measures.map(measure => {
       const hasComparableRange = measure.baselineValue !== null && measure.targetValue !== null && measure.targetValue !== measure.baselineValue && measure.actualValue !== null;
       const progressPercent = hasComparableRange ? ((measure.actualValue! - measure.baselineValue!) / (measure.targetValue! - measure.baselineValue!)) * 100 : null;
       const varianceFromTarget = measure.actualValue !== null && measure.targetValue !== null ? measure.actualValue - measure.targetValue : null;
-      return { id: measure.id, title: measure.title, unit: measure.unit, status: measure.status, ownerLabel: measure.ownerLabel, initiative: measure.initiative, baselineValue: measure.baselineValue, targetValue: measure.targetValue, actualValue: measure.actualValue, lastMeasuredAt: measure.lastMeasuredAt, progressPercent: progressPercent === null ? null : Math.round(progressPercent * 10) / 10, varianceFromTarget, measurementCount: measure.measurements.length, measurements: measure.measurements };
+      return { id: measure.id, title: measure.title, unit: measure.unit, status: measure.status, ownerLabel: measure.ownerLabel, initiative: measure.initiative?.organisationId === org && measure.initiative.productId === productId ? { id: measure.initiative.id, name: measure.initiative.name } : null, baselineValue: measure.baselineValue, targetValue: measure.targetValue, actualValue: measure.actualValue, lastMeasuredAt: measure.lastMeasuredAt, progressPercent: progressPercent === null ? null : Math.round(progressPercent * 10) / 10, varianceFromTarget, measurementCount: measure.measurements.length, measurements: measure.measurements };
     });
     return { productId, generatedAt: new Date().toISOString(), summary: { total: items.length, tracking: items.filter(x => x.status === 'TRACKING').length, notRealising: items.filter(x => x.status === 'NOT_REALISING').length, realised: items.filter(x => x.status === 'REALISED').length, withoutBaseline: items.filter(x => x.baselineValue === null).length, withoutTarget: items.filter(x => x.targetValue === null).length, withoutMeasurement: items.filter(x => x.actualValue === null).length }, items };
   }
@@ -165,14 +168,21 @@ export class AnalysisDeliveryController {
   }
   @Get(':kind') async list(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Param('kind') kind: string) {
     const c = this.config(kind); const org = req.organisationMembership!.organisationId; await this.assertProduct(productId, org);
-    return (this.prisma as any)[c.model].findMany({ where: { organisationId: org, productId }, include: kind === 'test-cases' ? { requirement: { select: { id: true, title: true } }, executions: { orderBy: { executedAt: 'desc' }, take: 5 } } : undefined, orderBy: { updatedAt: 'desc' } });
+    if (kind === 'test-cases') {
+      const rows = await this.prisma.testCase.findMany({ where: { organisationId: org, productId }, include: { requirement: { select: { id: true, title: true, organisationId: true, productId: true } }, executions: { where: { organisationId: org, productId }, orderBy: { executedAt: 'desc' }, take: 5 } }, orderBy: { updatedAt: 'desc' } });
+      return rows.map(({ requirement, ...row }) => {
+        const scopedRequirement = requirement?.organisationId === org && requirement.productId === productId ? { id: requirement.id, title: requirement.title } : null;
+        return { ...row, requirementId: scopedRequirement?.id ?? null, requirement: scopedRequirement };
+      });
+    }
+    return (this.prisma as any)[c.model].findMany({ where: { organisationId: org, productId }, orderBy: { updatedAt: 'desc' } });
   }
   @Post(':kind') async create(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Param('kind') kind: string, @Body() body: any) {
     assertCanWrite(req); const c = this.config(kind); const org = req.organisationMembership!.organisationId; await this.assertProduct(productId, org); const data = this.clean(c, body, true); await this.assertLinks(data, kind, productId, org);
     return this.prisma.$transaction(async tx => { const row = await (tx as any)[c.model].create({ data: { ...data, organisationId: org, productId } }); await tx.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: c.entity, entityId: row.id, action: 'CREATED', after: row as Prisma.InputJsonValue } }); return row; });
   }
   @Patch(':kind/:id') async update(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Param('kind') kind: string, @Param('id') id: string, @Body() body: any) {
-    assertCanWrite(req); const c = this.config(kind); const org = req.organisationMembership!.organisationId; const delegate = (this.prisma as any)[c.model]; const before = await delegate.findFirst({ where: { id, organisationId: org, productId } }); if (!before) throw new NotFoundException('Record not found.'); const data = this.clean(c, body, false); await this.assertLinks(data, kind, productId, org);
+    assertCanWrite(req); const c = this.config(kind); const org = req.organisationMembership!.organisationId; await this.assertProduct(productId, org); const delegate = (this.prisma as any)[c.model]; const before = await delegate.findFirst({ where: { id, organisationId: org, productId } }); if (!before) throw new NotFoundException('Record not found.'); const data = this.clean(c, body, false); await this.assertLinks(data, kind, productId, org);
     return this.prisma.$transaction(async tx => { const row = await (tx as any)[c.model].update({ where: { id }, data }); await tx.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: c.entity, entityId: id, action: 'UPDATED', before: before as Prisma.InputJsonValue, after: row as Prisma.InputJsonValue } }); return row; });
   }
   @Post('test-cases/:id/executions') async execute(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Param('id') id: string, @Body() body: any) {
@@ -182,8 +192,8 @@ export class AnalysisDeliveryController {
     for (const f of ['actualResult','evidenceUrl','defectReference','executedBy','notes']) if (body[f] !== undefined && (typeof body[f] !== 'string' || body[f].length > 5000)) throw new BadRequestException(`Invalid ${f}.`);
     return this.prisma.$transaction(async tx => { const row = await tx.testExecution.create({ data: { organisationId: org, productId, testCaseId: id, uatCycleId: body.uatCycleId || null, status: body.status, actualResult: body.actualResult ?? '', evidenceUrl: body.evidenceUrl || null, defectReference: body.defectReference || null, executedBy: body.executedBy || null, notes: body.notes ?? '' } }); await tx.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: 'TestExecution', entityId: row.id, action: 'EXECUTED', after: row as Prisma.InputJsonValue } }); return row; });
   }
-  private config(kind: string) { if (!(kind in CONFIG)) throw new NotFoundException('Delivery analysis register not found.'); return CONFIG[kind as Kind]; }
-  private async assertProduct(productId: string, org: string) { if (!await this.prisma.product.findFirst({ where: { id: productId, organisationId: org }, select: { id: true } })) throw new NotFoundException('Product not found.'); }
+  private config(kind: string) { if (!Object.hasOwn(CONFIG, kind)) throw new NotFoundException('Delivery analysis register not found.'); return CONFIG[kind as Kind]; }
+  private async assertProduct(productId: string, org: string) { if (!await this.prisma.product.findFirst({ where: { id: productId, organisationId: org, archivedAt: null }, select: { id: true } })) throw new NotFoundException('Product not found.'); }
   private async assertLinks(data: Record<string, any>, kind: string, productId: string, org: string) {
     if (data.initiativeId && !await this.prisma.initiative.findFirst({ where: { id: data.initiativeId, productId, organisationId: org }, select: { id: true } })) throw new BadRequestException('Initiative must belong to this product and organisation.');
     if (kind === 'test-cases' && data.requirementId && !await this.prisma.requirement.findFirst({ where: { id: data.requirementId, productId, organisationId: org }, select: { id: true } })) throw new BadRequestException('Requirement must belong to this product and organisation.');
