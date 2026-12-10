@@ -106,7 +106,7 @@ export class OrganisationsController {
         select: { id: true, role: true },
       });
       if (!membership) throw new NotFoundException('You are not a member of this organisation.');
-      if (membership.role === 'OWNER') throw new ForbiddenException('The owner cannot leave. Transfer ownership first.');
+      if (membership.role === 'OWNER') throw new ForbiddenException('Organisation owners cannot leave. Ownership transfer is not available yet.');
       await tx.membership.delete({ where: { id: membership.id } });
       await tx.auditLog.create({
         data: {
