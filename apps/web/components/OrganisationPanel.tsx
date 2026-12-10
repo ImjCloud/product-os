@@ -14,7 +14,6 @@ export type OrganisationMember = {
 type Props = {
   organisationId: string;
   organisationName: string;
-  organisationSlug: string;
   role: string;
   userId: string;
   token: string;
@@ -34,7 +33,7 @@ const roleName = (role: string) => ({
 } as Record<string, string>)[role] || role;
 
 export default function OrganisationPanel({
-  organisationId, organisationName, organisationSlug, role, userId, token, members,
+  organisationId, organisationName, role, userId, token, members,
   onMembersChanged, onRenamed, onLeft,
 }: Props) {
   const [editing, setEditing] = useState(false);
@@ -95,7 +94,6 @@ export default function OrganisationPanel({
     <section className="panel form-panel">
       <div className="panel-head"><div><h3>Organisation details</h3><p>The organisation contains your projects, products and members.</p></div></div>
       <p><strong>{organisationName}</strong> <span className="muted small-text">· {roleName(role)}</span></p>
-      <p className="muted small-text">Workspace address: {organisationSlug} (kept stable when the name changes)</p>
       {owner && (editing ? <form className="stack" onSubmit={event => {
         event.preventDefault();
         void request(root, 'PATCH', { name: name.trim() }, 'Organisation name updated.', result => { onRenamed(result.name); setEditing(false); });
@@ -115,8 +113,7 @@ export default function OrganisationPanel({
             <td>{roleName(member.role)}</td>
             <td>{new Date(member.createdAt).toLocaleDateString()}</td>
             <td>{canManageMember ? <div className="row-actions">
-              <label className="sr-only" htmlFor={'role-' + member.id}>Role for {member.user?.email || 'team member'}</label>
-              <select id={'role-' + member.id} value={member.role} disabled={!!busy} onChange={event => {
+              <select id={'role-' + member.id} aria-label={'Role for ' + (member.user?.email || 'team member')} value={member.role} disabled={!!busy} onChange={event => {
                 const next = event.target.value;
                 if (next === 'ADMIN' && !window.confirm('Grant organisation administration to this member?')) return;
                 void request(root + '/members/' + encodeURIComponent(member.userId), 'PATCH', { role: next }, 'Member role updated.', reloadMembers);
