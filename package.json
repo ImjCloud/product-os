@@ -1,6 +1,6 @@
 {
   "name": "product-os-2-foundation",
-  "version": "0.47.0",
+  "version": "0.47.1",
   "private": true,
   "scripts": {
     "start:dev": "nest start --watch",

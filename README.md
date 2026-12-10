@@ -1,6 +1,6 @@
 # Product OS 2.0
 
-Product OS connects requests, requirements, action points, delivery and outcomes in one organisation-scoped workspace. The current release is **v0.47.0 — team conversations and connected work**. The original single-file functional reference remains at `legacy/Product OS.html`.
+Product OS connects requests, requirements, action points, delivery and outcomes in one organisation-scoped workspace. The current release is **v0.47.1 — team conversations and connected work**. The original single-file functional reference remains at `legacy/Product OS.html`.
 
 ## Current application
 

@@ -3,13 +3,22 @@ import { visibleEvidenceSql } from '../evidence/evidence-access';
 import { visibleActionItemFilter } from '../action-items/action-item-access';
 import { visiblePersonalActionFilter, visiblePersonalTrackerFilter } from '../personal-tracking/personal-tracking-access';
 
-export const NOTIFICATION_TARGET_TYPES = ['ActionItem', 'ApprovalRequest', 'PersonalActionItem', 'PersonalTracker', 'Requirement', 'Feedback', 'Release', 'Initiative', 'Decision', 'Risk', 'Dependency', 'Stakeholder', 'Issue', 'ChangeRequest', 'ProcessAnalysis', 'TestCase', 'BenefitMeasure', 'EvidenceItem', 'UatCycle', 'Conversation', 'Deployment', 'TestExecution'] as const;
+// Null marks a target with a dedicated access rule below; shared targets name their Prisma delegate.
+const targetModels = {
+  ActionItem: null, ApprovalRequest: 'approvalRequest', PersonalActionItem: null, PersonalTracker: null,
+  Requirement: 'requirement', Feedback: 'feedback', Release: 'release', Initiative: 'initiative',
+  Decision: 'decision', Risk: 'risk', Dependency: 'dependency', Stakeholder: 'stakeholder',
+  Issue: 'issue', ChangeRequest: 'changeRequest', ProcessAnalysis: 'processAnalysis', TestCase: 'testCase',
+  BenefitMeasure: 'benefitMeasure', EvidenceItem: null, UatCycle: 'uatCycle', Conversation: 'conversation',
+  Deployment: null, TestExecution: null,
+} as const;
+export const NOTIFICATION_TARGET_TYPES = Object.keys(targetModels) as readonly (keyof typeof targetModels)[];
+const sharedTargets = NOTIFICATION_TARGET_TYPES.filter(type => targetModels[type] !== null);
 export type NotificationTarget = { entityType: typeof NOTIFICATION_TARGET_TYPES[number]; entityId: string; productId: string; trackerId?: string };
 type Db = Prisma.TransactionClient;
 
 /** Correlated EXISTS keeps pagination/counts in the database without enumerating every task ID. */
 export function visibleNotificationSql(organisationId: string, userId: string) {
-  const sharedTargets = ['ApprovalRequest', 'Requirement', 'Feedback', 'Release', 'Initiative', 'Decision', 'Risk', 'Dependency', 'Stakeholder', 'Issue', 'ChangeRequest', 'ProcessAnalysis', 'TestCase', 'BenefitMeasure', 'UatCycle', 'Conversation'] as const;
   // Identifiers come only from the fixed server-side allowlist above, never request input.
   const shared = sharedTargets.map(type => Prisma.sql`(n."entityType" = ${type} AND EXISTS (
     SELECT 1 FROM ${Prisma.raw(`"${type}"`)} r JOIN "Product" p ON p.id = r."productId"
@@ -80,9 +89,8 @@ export async function resolveNotificationTarget(db: Db, organisationId: string, 
   } else if (entityType === 'EvidenceItem') {
     [row] = await db.$queryRaw<{ productId: string }[]>(Prisma.sql`SELECT e."productId" FROM "EvidenceItem" e WHERE e.id = ${entityId} AND ${visibleEvidenceSql(organisationId, userId)}`);
   } else {
-    const models = { ApprovalRequest: db.approvalRequest, Requirement: db.requirement, Feedback: db.feedback, Release: db.release, Initiative: db.initiative, Decision: db.decision, Risk: db.risk, Dependency: db.dependency, Stakeholder: db.stakeholder, Issue: db.issue, ChangeRequest: db.changeRequest, ProcessAnalysis: db.processAnalysis, TestCase: db.testCase, BenefitMeasure: db.benefitMeasure, UatCycle: db.uatCycle, Conversation: db.conversation };
-    const model = models[entityType as keyof typeof models];
-    row = await (model as typeof db.feedback).findFirst({ where: { id: entityId, organisationId, product }, select: { productId: true } });
+    const model = targetModels[entityType as keyof typeof targetModels];
+    if (model) row = await (db[model] as typeof db.feedback).findFirst({ where: { id: entityId, organisationId, product }, select: { productId: true } });
   }
   return row ? { entityType: entityType as NotificationTarget['entityType'], entityId, ...row } : null;
 }

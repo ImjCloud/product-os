@@ -1,6 +1,6 @@
 # Product OS — next implementation priorities
 
-## Current checkpoint: v0.47.0, 10 December 2026
+## Current checkpoint: v0.47.1, 10 December 2026
 
 Native team conversations, mentions, reply following, linked specialist records, notification preferences and a durable email outbox are implemented. The compact workbook and automatic requirement-completion release draft remain intact. See [TEAM_COMMUNICATIONS.md](TEAM_COMMUNICATIONS.md) for verified checks and live-service limits.
 
