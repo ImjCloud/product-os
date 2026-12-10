@@ -63,7 +63,7 @@ export default function Workspace(){
   return()=>{document.body.style.overflow=overflow;document.removeEventListener('keydown',onKey);mobile.removeEventListener('change',onResize);menuButton.current?.focus();};
  },[mobileNavOpen]);
  const [expandedGroup,setExpandedGroup]=useState('Home'); const [showProductSettings,setShowProductSettings]=useState(false); const [token,setToken]=useState(''); const [user,setUser]=useState<User|null>(null); const [memberships,setMemberships]=useState<OrganisationMembership[]>([]); const [orgId,setOrgId]=useState(''); const [products,setProducts]=useState<Product[]>([]); const [productId,setProductId]=useState(''); const [tab,setTab]=useState<Tab>('Overview'); const [initialRegisterKind,setInitialRegisterKind]=useState<'decisions'|'risks'|'dependencies'|'stakeholders'|'issues'|'change-requests'>('decisions'); const [focusRecordId,setFocusRecordId]=useState('');
- const [members,setMembers]=useState<any[]>([]); const [initiatives,setInitiatives]=useState<any[]>([]); const [workflowStages,setWorkflowStages]=useState<any[]>([]); const [workflowHistory,setWorkflowHistory]=useState<Record<string,any[]>>({}); const [editingWorkflow,setEditingWorkflow]=useState(false); const [editingInitiativeId,setEditingInitiativeId]=useState<string|null>(null); const [archivedProducts,setArchivedProducts]=useState<Product[]>([]); const [digestSnapshots,setDigestSnapshots]=useState<any[]>([]); const [selectedActionItems,setSelectedActionItems]=useState<string[]>([]); const [selectedRequirements,setSelectedRequirements]=useState<string[]>([]); const [feedback,setFeedback]=useState<Feedback[]>([]); const [requirements,setRequirements]=useState<Requirement[]>([]); const [actions,setActions]=useState<ActionItem[]>([]); const [releases,setReleases]=useState<Release[]>([]); const [metrics,setMetrics]=useState<Metric[]>([]); const [audit,setAudit]=useState<any[]>([]);
+ const [members,setMembers]=useState<any[]>([]); const [membersScope,setMembersScope]=useState(''); const [initiatives,setInitiatives]=useState<any[]>([]); const [workflowStages,setWorkflowStages]=useState<any[]>([]); const [workflowHistory,setWorkflowHistory]=useState<Record<string,any[]>>({}); const [editingWorkflow,setEditingWorkflow]=useState(false); const [editingInitiativeId,setEditingInitiativeId]=useState<string|null>(null); const [archivedProducts,setArchivedProducts]=useState<Product[]>([]); const [digestSnapshots,setDigestSnapshots]=useState<any[]>([]); const [selectedActionItems,setSelectedActionItems]=useState<string[]>([]); const [selectedRequirements,setSelectedRequirements]=useState<string[]>([]); const [feedback,setFeedback]=useState<Feedback[]>([]); const [requirements,setRequirements]=useState<Requirement[]>([]); const [actions,setActions]=useState<ActionItem[]>([]); const [releases,setReleases]=useState<Release[]>([]); const [metrics,setMetrics]=useState<Metric[]>([]); const [audit,setAudit]=useState<any[]>([]);
  const [showPrioritisation,setShowPrioritisation]=useState(false); const [recentReleaseId,setRecentReleaseId]=useState('');
  const [busy,setBusy]=useState(false); const [error,setError]=useState(''); const [notice,setNotice]=useState(''); const [authMode,setAuthMode]=useState<'login'|'register'>('login'); const [email,setEmail]=useState(''); const [password,setPassword]=useState(''); const [fullName,setFullName]=useState(''); const [showCreateOrg,setShowCreateOrg]=useState(false); const [orgName,setOrgName]=useState(''); const [newProduct,setNewProduct]=useState(''); const [memberEmail,setMemberEmail]=useState(''); const [memberRole,setMemberRole]=useState('CONTRIBUTOR'); const [selectedAction,setSelectedAction]=useState<string>(''); const [comments,setComments]=useState<any[]>([]); const [commentDraft,setCommentDraft]=useState(''); const [metricHistory,setMetricHistory]=useState<Record<string,any[]>>({}); const [editingProduct,setEditingProduct]=useState(false); const [editingMetricId,setEditingMetricId]=useState<string|null>(null); const [editingRecord,setEditingRecord]=useState<{kind:'feedback'|'requirement'|'action'|'release';item:any}|null>(null);
  const [selectedRequirement,setSelectedRequirement]=useState(''); const [draftRequirementId,setDraftRequirementId]=useState(''); const [recordRevision,setRecordRevision]=useState(0);
@@ -136,8 +136,8 @@ export default function Workspace(){
   element?.focus({preventScroll:true});element?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'center'});
  },[tab,focusRecordId,workspaceReady,releases,actions]);
  useEffect(()=>{
-  setMembers([]);if(!token||!orgId)return;const controller=new AbortController();
-  api<any[]>(`/organisations/${orgId}/members`,{signal:controller.signal},orgId,token).then(next=>{if(!controller.signal.aborted)setMembers(next);}).catch(error=>{if(!controller.signal.aborted)setError(error.message);});
+  setMembers([]);setMembersScope('');if(!token||!orgId)return;const controller=new AbortController(),key=token+':'+orgId;
+  api<any[]>(`/organisations/${orgId}/members`,{signal:controller.signal},orgId,token).then(next=>{if(!controller.signal.aborted){setMembers(next);setMembersScope(key);}}).catch(error=>{if(!controller.signal.aborted)setError(error.message);});
   return()=>controller.abort();
  },[token,orgId]);
  useEffect(()=>{
@@ -259,8 +259,8 @@ export default function Workspace(){
    role={currentOrg.role}
    userId={user.id}
    token={token}
-   members={members}
-   onMembersChanged={next=>{if(scopeRef.current===scope)setMembers(next);}}
+   members={membersScope===token+':'+orgId?members:[]}
+   onMembersChanged={next=>{if(scopeRef.current===scope){setMembers(next);setMembersScope(token+':'+orgId);}}}
    onRenamed={name=>{if(scopeRef.current===scope)setMemberships(current=>current.map(member=>member.organisation.id===orgId?{...member,organisation:{...member.organisation,name}}:member));}}
    onLeft={async()=>{await loadMemberships(token);}}
  />}
