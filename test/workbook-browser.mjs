@@ -207,6 +207,10 @@ try {
   await page.waitForFunction(() => !document.querySelector('.completed-tasks')?.open);
   check(await page.locator(`#action-record-${taskRow.id}`).isHidden(), 'Finished tasks leave the active task board but remain in Completed');
   check((await completedPanel.innerText()).includes('Completed tasks (1)'), 'Completed tasks retain an accessible count');
+  await completedPanel.locator('summary').click();
+  await page.locator(`#action-record-${taskRow.id}`).waitFor();
+  check(await page.locator(`#action-record-${taskRow.id}`).isVisible(), 'Completed task can be viewed again without restoring it');
+  await completedPanel.locator('summary').click();
   check(completed.releaseDrafts?.length === 1, 'Completing the final shared action point creates a release draft');
   await page.getByRole('button', { name: 'Review release draft', exact: true }).click();
   const releaseCard = page.locator(`#release-record-${completed.releaseDrafts[0].id}`);
