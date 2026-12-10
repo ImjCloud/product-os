@@ -56,17 +56,19 @@ export default function OrganisationPanel({
   useEffect(() => { if (!editing) setName(organisationName); }, [organisationName, editing]);
 
   async function request(path: string, method: string, data: unknown, success: string, after: (response: any) => Promise<void> | void) {
-    if (busy) return;
+    if (controller.current) return;
     const abort = new AbortController();
     controller.current = abort;
     setBusy(path + ':' + method); setError(''); setNotice('');
+    let saved = false;
     try {
       const result = await api<any>(path, { ...json(method, data), signal: abort.signal }, organisationId, token);
       if (abort.signal.aborted || !active.current) return;
+      saved = true;
       await after(result);
       if (active.current) setNotice(success);
     } catch (cause) {
-      if (active.current && !abort.signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not save this change.');
+      if (active.current && !abort.signal.aborted) setError(saved ? 'Change saved, but the team view could not refresh. Reload this page to see the latest details.' : cause instanceof Error ? cause.message : 'Could not save this change.');
     } finally {
       if (controller.current === abort) {
         controller.current = null;
