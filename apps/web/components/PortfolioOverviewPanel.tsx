@@ -78,7 +78,7 @@ export default function PortfolioOverviewPanel({ organisationId, token, canWrite
           {rows.map(item => <tr key={item.id}>
             <td><b>{item.name}</b>{item.description && <small>{item.description}</small>}</td>
             <td>{item.counts.actionsOpen ? <button type="button" className="text-button" aria-label={`View ${item.counts.actionsOpen} open tasks in ${item.name}`} onClick={() => onOpenTasks(item.id)}>{item.counts.actionsOpen}</button> : '0'}</td>
-            <td>{item.counts.actionsOverdue ? <button type="button" className="text-button" aria-label={`View ${item.counts.actionsOverdue} overdue tasks in ${item.name}`} onClick={() => onOpenTasks(item.id)}><span className="pill red">{item.counts.actionsOverdue}</span></button> : '0'}</td>
+            <td>{item.counts.actionsOverdue ? <button type="button" className="text-button" aria-label={`Open tasks in ${item.name}, including ${item.counts.actionsOverdue} overdue`} onClick={() => onOpenTasks(item.id)}><span className="pill red">{item.counts.actionsOverdue}</span></button> : '0'}</td>
             <td><button type="button" className="secondary small" onClick={() => onOpenProduct(item.id)}>Open project</button></td>
           </tr>)}
           {!rows.length && <tr><td colSpan={4}><p className="empty-line">{data.products.length ? 'No projects match your search.' : 'No projects yet. Create your first project to begin.'}</p></td></tr>}
