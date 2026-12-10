@@ -50,3 +50,57 @@ jobs:
         run: npm run build
       - name: Build web
         run: npm run web:build
+
+  linked-workflows:
+    name: Linked work and browser journeys
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: product_os_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d product_os_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://test:test@127.0.0.1:5432/product_os_ci?schema=public
+      NEXT_PUBLIC_API_URL: http://localhost:3000/api
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Use Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/web/package-lock.json
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm --prefix apps/web ci
+          npm install --no-save --no-package-lock playwright@1.57.0
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Migrate disposable PostgreSQL
+        run: npm run db:deploy
+      - name: Build API and web
+        run: |
+          npm run build
+          npm run web:build
+      - name: Run API and database integration checks
+        run: npm run test:integration
+      - name: Verify workbook, tasks and navigation in Chromium
+        run: npm run test:browser
+      - name: Verify team communications in Chromium
+        run: npm run test:communications-browser

@@ -4990,3 +4990,5 @@ textarea {
 @media (max-width: 640px) {
   .completed-task-list { grid-template-columns: minmax(0, 1fr); }
 }
+/* Keep overdue work visible without a separate dashboard or new status. */
+.overdue-label { color: #a82a47; font-weight: 700; }
