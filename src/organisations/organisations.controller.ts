@@ -58,10 +58,26 @@ export class OrganisationsController {
     ].slice(0, 40);
     const map = (rows: any[]) => Object.fromEntries(rows.map(row => [row.productId, row._count._all]));
     const byProduct = { initiatives: map(initiatives), risks: map(risks), issues: map(issues), decisions: map(decisions), dependencies: map(dependencies), changes: map(changes) };
-    const rows = products.map(product => {
-      const productActions = actions.filter(a => a.productId === product.id);
-      return { ...product, counts: { initiatives: byProduct.initiatives[product.id] || 0, actionsOpen: productActions.length, actionsOverdue: productActions.filter(a => a.dueAt && a.dueAt < now).length, risksOpen: byProduct.risks[product.id] || 0, issuesOpen: byProduct.issues[product.id] || 0, decisionsPending: byProduct.decisions[product.id] || 0, dependenciesOpen: byProduct.dependencies[product.id] || 0, changesPending: byProduct.changes[product.id] || 0 } };
-    });
+    const taskCounts = new Map<string, { open: number; overdue: number }>();
+    for (const action of actions) {
+      const counts = taskCounts.get(action.productId) || { open: 0, overdue: 0 };
+      counts.open++;
+      if (action.dueAt && action.dueAt < now) counts.overdue++;
+      taskCounts.set(action.productId, counts);
+    }
+    const rows = products.map(product => ({
+      ...product,
+      counts: {
+        initiatives: byProduct.initiatives[product.id] || 0,
+        actionsOpen: taskCounts.get(product.id)?.open || 0,
+        actionsOverdue: taskCounts.get(product.id)?.overdue || 0,
+        risksOpen: byProduct.risks[product.id] || 0,
+        issuesOpen: byProduct.issues[product.id] || 0,
+        decisionsPending: byProduct.decisions[product.id] || 0,
+        dependenciesOpen: byProduct.dependencies[product.id] || 0,
+        changesPending: byProduct.changes[product.id] || 0,
+      },
+    }));
     const keys = ['initiatives','actionsOpen','actionsOverdue','risksOpen','issuesOpen','decisionsPending','dependenciesOpen','changesPending'];
     const totals: Record<string, number> = { products: rows.length };
     for (const key of keys) totals[key] = rows.reduce((sum, row) => sum + Number((row.counts as any)[key] || 0), 0);

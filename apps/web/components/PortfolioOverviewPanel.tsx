@@ -1,23 +1,108 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 
-type PortfolioRow={id:string;name:string;description?:string|null;updatedAt:string;counts:{initiatives:number;actionsOpen:number;actionsOverdue:number;risksOpen:number;issuesOpen:number;decisionsPending:number;dependenciesOpen:number;changesPending:number}};
-type AttentionItem={id:string;productId:string;productName:string;title:string;status:string;label:string;target:'Action items'|'Analysis registers';registerKind?:'risks'|'issues'|'decisions'|'dependencies'|'change-requests';dueAt?:string|null;kind:string};
-type PortfolioData={generatedAt:string;totals:Record<string,number>;products:PortfolioRow[];attentionItems:AttentionItem[]};
-const metrics:[string,string,string][]=[['Active initiatives','initiatives','Across active products'],['Outstanding actions','actionsOpen','Not marked complete'],['Overdue actions','actionsOverdue','Past their due date'],['Open risks','risksOpen','Not closed or accepted'],['Open issues','issuesOpen','Not resolved or closed'],['Pending decisions','decisionsPending','Proposed or deferred'],['Open dependencies','dependenciesOpen','Not resolved'],['Pending changes','changesPending','Awaiting review']];
-export default function PortfolioOverviewPanel({organisationId,token,onOpenProduct,onOpenRecord}:{organisationId:string;token:string;onOpenProduct:(id:string)=>void;onOpenRecord:(item:AttentionItem)=>void}){
- const [data,setData]=useState<PortfolioData|null>(null);const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [query,setQuery]=useState('');
- const load=useCallback(async()=>{setLoading(true);try{setData(await api<PortfolioData>(`/organisations/${organisationId}/portfolio-overview`,{},organisationId,token));setError('');}catch(e){setError(e instanceof Error?e.message:'Unable to load portfolio overview.');}finally{setLoading(false);}},[organisationId,token]);
- useEffect(()=>{load();},[load]);
- const rows=(data?.products||[]).filter(p=>p.name.toLowerCase().includes(query.toLowerCase()));
- return <section className="workspace-section"><div className="toolbar"><div><div className="eyebrow">ORGANISATION-WIDE DELIVERY VIEW</div><h2>Portfolio overview</h2><p>See delivery attention across your active products in one place. Select a product to open its workspace.</p></div><button className="secondary" type="button" onClick={load} disabled={loading}>↻ Refresh</button></div>
- {error&&<div className="alert error">{error}</div>}{loading?<div className="panel">Loading portfolio…</div>:<>
- <div className="stats-grid">{metrics.map(([label,key,note])=><div className="stat-card" key={key}><div className="stat-top"><span>{label}</span><i>◈</i></div><strong>{data?.totals[key]||0}</strong><small>{note}</small></div>)}</div>
- <section className="panel"><div className="panel-head"><div><h3>Needs attention</h3><p>Open a record in its product workspace to review or update it. Showing up to 40 items.</p></div><span className="pill">{data?.attentionItems?.length||0} items</span></div><div className="compact-list">{(data?.attentionItems||[]).map(item=><button type="button" className="compact-item portfolio-attention-item" key={`${item.kind}-${item.id}`} onClick={()=>onOpenRecord(item)}><span className={`priority-dot ${item.kind==='action'||item.kind==='issue'?'urgent':''}`}/><span className="portfolio-attention-copy"><b>{item.title}</b><small>{item.label} · {item.productName} · {item.status.replaceAll('_',' ')}</small></span><span className="text-button">Open →</span></button>)}{!data?.attentionItems?.length&&<div className="empty-line">Nothing currently needs attention in these registers.</div>}</div></section>
- <section className="panel"><div className="panel-head"><div><h3>Active products</h3><p>{data?.totals.products||0} products included · archived products are excluded</p></div><input aria-label="Search products" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search products…" style={{maxWidth:240}}/></div>
- <div className="table-wrap"><table><thead><tr><th>Product</th><th>Initiatives</th><th>Open actions</th><th>Overdue</th><th>Risks</th><th>Issues</th><th>Decisions</th><th>Dependencies</th><th>Changes</th><th></th></tr></thead><tbody>{rows.map(p=><tr key={p.id}><td><b>{p.name}</b><small>{p.description||'No description'}</small></td><td>{p.counts.initiatives}</td><td>{p.counts.actionsOpen}</td><td><span className={p.counts.actionsOverdue?'pill red':'pill'}>{p.counts.actionsOverdue}</span></td><td>{p.counts.risksOpen}</td><td>{p.counts.issuesOpen}</td><td>{p.counts.decisionsPending}</td><td>{p.counts.dependenciesOpen}</td><td>{p.counts.changesPending}</td><td><button className="secondary small" onClick={()=>onOpenProduct(p.id)}>Open</button></td></tr>)}{!rows.length&&<tr><td colSpan={10}><div className="empty-line">{data?.products.length?'No products match your search.':'No active products yet. Create a product to start tracking delivery.'}</div></td></tr>}</tbody></table></div>
- <p className="muted small-text">Snapshot generated {data?.generatedAt?new Date(data.generatedAt).toLocaleString():'—'}. Counts are based on current records and their recorded statuses; they are not an automated health score.</p></section>
- </>}
- </section>;
+type PortfolioRow = { id: string; name: string; description?: string | null; counts: {
+  initiatives: number; actionsOpen: number; actionsOverdue: number; risksOpen: number;
+  issuesOpen: number; decisionsPending: number; dependenciesOpen: number; changesPending: number;
+}};
+type AttentionItem = { id: string; productId: string; productName: string; title: string; status: string;
+  label: string; target: 'Action items' | 'Analysis registers';
+  registerKind?: 'risks' | 'issues' | 'decisions' | 'dependencies' | 'change-requests'; kind: string };
+type PortfolioData = { generatedAt: string; totals: Record<string, number>; products: PortfolioRow[]; attentionItems: AttentionItem[] };
+const signals: [string, string][] = [
+  ['Active initiatives', 'initiatives'], ['Open risks', 'risksOpen'], ['Open issues', 'issuesOpen'],
+  ['Pending decisions', 'decisionsPending'], ['Dependencies', 'dependenciesOpen'], ['Pending changes', 'changesPending'],
+];
+
+export default function PortfolioOverviewPanel({ organisationId, token, canWrite, onCreateProject, onOpenProduct, onOpenRecord }: {
+  organisationId: string; token: string; canWrite: boolean; onCreateProject: () => void;
+  onOpenProduct: (id: string) => void; onOpenRecord: (item: AttentionItem) => void;
+}) {
+  const scope = organisationId + ':' + token;
+  const [snapshot, setSnapshot] = useState<{ scope: string; data?: PortfolioData; error?: string }>();
+  const [retry, setRetry] = useState(0);
+  const [query, setQuery] = useState('');
+  const data = snapshot?.scope === scope ? snapshot.data : undefined;
+  const error = snapshot?.scope === scope ? snapshot.error : undefined;
+  const loading = !data && !error;
+  const rows = (data?.products || []).filter(item => item.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const attention = data?.attentionItems || [];
+
+  useEffect(() => { setQuery(''); }, [scope]);
+  useEffect(() => {
+    const controller = new AbortController();
+    api<PortfolioData>(`/organisations/${organisationId}/portfolio-overview`, { signal: controller.signal }, organisationId, token)
+      .then(data => { if (!controller.signal.aborted) setSnapshot({ scope, data }); })
+      .catch(cause => {
+        if (!controller.signal.aborted) setSnapshot(current => ({
+          scope,
+          data: current?.scope === scope ? current.data : undefined,
+          error: cause instanceof Error ? cause.message : 'Unable to load projects.',
+        }));
+      });
+    return () => controller.abort();
+  }, [scope, organisationId, token, retry]);
+
+  function Attention({ items }: { items: AttentionItem[] }) {
+    return <div className="compact-list">{items.map(item =>
+      <button type="button" className="compact-item portfolio-attention-item" key={item.kind + ':' + item.id} onClick={() => onOpenRecord(item)}>
+        <span className={`priority-dot ${item.kind === 'action' || item.kind === 'issue' ? 'urgent' : ''}`}/>
+        <span className="portfolio-attention-copy"><b>{item.title}</b><small>{item.label} · {item.productName}</small></span>
+        <span aria-hidden="true">→</span>
+      </button>
+    )}</div>;
+  }
+
+  return <section className="workspace-section">
+    <div className="toolbar"><div>
+      <div className="eyebrow">ORGANISATION / PROJECTS</div>
+      <h2>All projects</h2>
+      <p>Find a project, open its work or see what needs attention.</p>
+    </div><div className="row-actions">
+      {canWrite && <button type="button" className="primary" onClick={onCreateProject}>New project</button>}
+      <button type="button" className="secondary" onClick={() => setRetry(value => value + 1)} disabled={loading}>Refresh</button>
+    </div></div>
+    {error && <div className="alert error" role="alert">{error}</div>}
+    {loading ? <p className="panel" role="status">Loading projects…</p> : data && <>
+      <div className="stats-grid">
+        <div className="stat-card"><div className="stat-top"><span>Active projects</span></div><strong>{data.totals.products || 0}</strong></div>
+        <div className="stat-card"><div className="stat-top"><span>Open tasks</span></div><strong>{data.totals.actionsOpen || 0}</strong></div>
+        <div className="stat-card"><div className="stat-top"><span>Overdue tasks</span></div><strong>{data.totals.actionsOverdue || 0}</strong></div>
+      </div>
+      <section className="panel">
+        <div className="panel-head"><div><h3>Projects</h3><p>Each project holds its own requirements, tasks and releases.</p></div>
+          {data.products.length > 5 && <input aria-label="Find project" placeholder="Find a project…" value={query} onChange={event => setQuery(event.target.value)} />}
+        </div>
+        <div className="table-wrap"><table><thead><tr><th>Project</th><th>Open tasks</th><th>Overdue</th><th>Open</th></tr></thead><tbody>
+          {rows.map(item => <tr key={item.id}>
+            <td><b>{item.name}</b>{item.description && <small>{item.description}</small>}</td>
+            <td>{item.counts.actionsOpen}</td>
+            <td>{item.counts.actionsOverdue ? <span className="pill red">{item.counts.actionsOverdue}</span> : '0'}</td>
+            <td><button type="button" className="secondary small" onClick={() => onOpenProduct(item.id)}>Open project</button></td>
+          </tr>)}
+          {!rows.length && <tr><td colSpan={4}><p className="empty-line">{data.products.length ? 'No projects match your search.' : 'No projects yet. Create your first project to begin.'}</p></td></tr>}
+        </tbody></table></div>
+      </section>
+      {!!attention.length && <section className="panel">
+        <div className="panel-head"><div><h3>Needs attention</h3><p>Open the linked item in its project.</p></div><span className="pill">{attention.length}</span></div>
+        <Attention items={attention.slice(0, 5)} />
+        {attention.length > 5 && <details><summary>Show {attention.length - 5} more items</summary><Attention items={attention.slice(5)} /></details>}
+      </section>}
+      <details className="panel project-more">
+        <summary>More portfolio details</summary>
+        <div className="stats-grid">{signals.map(([name, key]) => <div className="stat-card" key={key}>
+          <div className="stat-top"><span>{name}</span></div><strong>{data.totals[key] || 0}</strong>
+        </div>)}</div>
+        <div className="table-wrap"><table><thead><tr>
+          <th>Project</th><th>Initiatives</th><th>Risks</th><th>Issues</th><th>Decisions</th><th>Dependencies</th><th>Changes</th>
+        </tr></thead><tbody>{rows.map(item => <tr key={item.id}>
+          <td>{item.name}</td><td>{item.counts.initiatives}</td><td>{item.counts.risksOpen}</td>
+          <td>{item.counts.issuesOpen}</td><td>{item.counts.decisionsPending}</td>
+          <td>{item.counts.dependenciesOpen}</td><td>{item.counts.changesPending}</td>
+        </tr>)}</tbody></table></div>
+        <p className="muted small-text">Based on current records, not an automated health score. Updated {new Date(data.generatedAt).toLocaleString()}.</p>
+      </details>
+    </>}
+  </section>;
 }

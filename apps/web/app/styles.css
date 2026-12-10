@@ -4964,3 +4964,10 @@ textarea {
 .notification-verification { display:flex; flex-wrap:wrap; align-items:flex-end; gap:.75rem; }
 .notification-verification label { flex:1; min-width:10rem; }
 @media (max-width:900px) { .conversation-layout { grid-template-columns:minmax(0,1fr); } .conversation-topics { max-height:24rem; overflow-y:auto; } .conversation-message { max-width:100%; } }
+
+/* Keep infrequent controls and specialist summaries out of the everyday project view. */
+.topbar-options > summary { cursor: pointer; list-style: none; }
+.topbar-options > summary::-webkit-details-marker { display: none; }
+.topbar-options > .row-actions { justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding-top: 10px; max-width: 440px; }
+.project-more > summary { cursor: pointer; font-size: 13px; font-weight: 650; color: var(--text); }
+.project-more[open] > .content-grid, .project-more[open] > .stats-grid { margin-top: 16px; }
