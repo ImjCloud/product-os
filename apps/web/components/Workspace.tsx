@@ -256,7 +256,6 @@ export default function Workspace(){
    key={orgId}
    organisationId={orgId}
    organisationName={currentOrg.organisation.name}
-   organisationSlug={currentOrg.organisation.slug}
    role={currentOrg.role}
    userId={user.id}
    token={token}
