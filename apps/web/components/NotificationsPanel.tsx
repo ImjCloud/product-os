@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { api, json } from '@/lib/api';
-import { workTabForEntity, type OpenWork, type WorkTarget } from '@/lib/work-links';
+import { workTabForEntity, workKindForEntity, type OpenWork, type WorkTarget } from '@/lib/work-links';
 
 type Notification = { id: string; title: string; body: string; entityType: string | null; entityId: string | null; readAt: string | null; createdAt: string };
 type Inbox = { notifications: Notification[]; unreadCount: number; pagination: { page: number; pageSize: number; total: number } };
@@ -49,7 +49,7 @@ export default function NotificationsPanel({ organisationId, token, revision, fo
       if (scopeRef.current !== currentScope) return;
       try { await onChanged(); } catch { if (scopeRef.current === currentScope) { setRetry(value => value + 1); setNotice('Read status saved. Refresh the workspace to update its summary.'); } }
       if (scopeRef.current !== currentScope) return;
-      if (target) onNavigate(workTabForEntity(target.entityType)!, target.entityType === 'PersonalTracker' ? undefined : target.entityId, target.productId, target.entityType === 'PersonalTracker' ? target.entityId : target.trackerId);
+      if (target) onNavigate(workTabForEntity(target.entityType)!, target.entityType === 'PersonalTracker' ? undefined : target.entityId, target.productId, target.entityType === 'PersonalTracker' ? target.entityId : target.trackerId, workKindForEntity(target.entityType));
     } catch (error) { if (scopeRef.current === currentScope) setNotice(error instanceof Error ? error.message : 'Could not open this update.'); }
     finally { if (scopeRef.current === currentScope) setBusy(''); }
   }

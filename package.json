@@ -1,6 +1,6 @@
 {
   "name": "product-os-2-foundation",
-  "version": "0.46.0",
+  "version": "0.47.0",
   "private": true,
   "scripts": {
     "start:dev": "nest start --watch",
@@ -20,20 +20,23 @@
     "web:build": "npm --prefix apps/web run build",
     "web:start": "npm --prefix apps/web run start",
     "verify:source": "node ./scripts/verify-source.mjs",
-    "test:integration": "node test/workbook.integration.mjs && node test/action-visibility.integration.mjs && node test/completion-release.integration.mjs && node test/release-work.integration.mjs && node test/feedback-linking.integration.mjs && node test/my-work.integration.mjs",
-    "test:browser": "node test/workbook-browser.mjs"
+    "test:integration": "node test/workbook.integration.mjs && node test/action-visibility.integration.mjs && node test/completion-release.integration.mjs && node test/release-work.integration.mjs && node test/feedback-linking.integration.mjs && node test/my-work.integration.mjs && node test/record-links.integration.mjs && node test/conversations.integration.mjs && node test/notification-integrity.integration.mjs && node test/notification-delivery.integration.mjs",
+    "test:browser": "node test/workbook-browser.mjs",
+    "test:communications-browser": "node test/communications-browser.mjs",
+    "test:upgrade": "node test/team-communications-upgrade.integration.mjs"
   },
   "dependencies": {
     "@nestjs/common": "10.4.22",
     "@nestjs/core": "^10.4.15",
     "@nestjs/platform-express": "^10.4.15",
     "@prisma/client": "^6.19.3",
+    "@vercel/functions": "3.12.2",
     "dotenv": "^16.6.1",
     "exceljs": "4.4.0",
+    "multer": "2.5.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "zod": "^3.24.1",
-    "multer": "2.5.0"
+    "zod": "^3.24.1"
   },
   "devDependencies": {
     "@nestjs/cli": "^10.4.9",

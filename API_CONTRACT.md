@@ -1,11 +1,10 @@
-# Products & Feedback API — increment 2
+# Product OS API contract
 
-All routes are prefixed with `/api` and protected by `OrganisationGuard`.
+All routes are prefixed with `/api`. Organisation-scoped routes are protected by `OrganisationGuard`; authentication and protected internal job routes have their own authentication boundaries.
 
-## Authentication boundary — required before deployment
-The guard expects a verified authentication layer to populate `request.user.sub`.
-That OIDC/session/JWT authentication integration is not included yet. Without it the
-routes fail closed with HTTP 401. Never accept a user ID from a caller-controlled header.
+## Authentication boundary
+
+Local bearer-token and Microsoft Entra authentication are implemented; see **Authentication** below. The organisation guard requires a verified identity. A caller-controlled user ID is never sufficient.
 
 Clients also send `x-organisation-id` as a tenant selector. The server verifies a real
 Membership row for the authenticated user before a handler runs; the header alone grants
@@ -189,3 +188,68 @@ Returns a read-only personal queue for the authenticated organisation member: op
 `GET /products/:productId/reports/:reportType`
 
 Supported `reportType` values: `DELIVERY`, `REQUIREMENTS`, `RAID`, and `UAT`. An optional `initiativeId` query parameter focuses records on an initiative where the underlying record type has a direct initiative relationship. Product-level records that cannot be attributed to an initiative are explicitly identified in the delivery report. Reports are read-only and generated from current records; they are not persisted as a second copy of the data.
+
+## v0.47 — Conversations and important email updates
+
+### Conversations
+
+These routes require a bearer token and `X-Organisation-Id`. Conversations are visible to members of their workspace and belong to one active product. Missing, foreign or archived products/conversations return 404. OWNER, ADMIN, PRODUCT_MANAGER and CONTRIBUTOR can create topics and reply. VIEWER can read, follow/unfollow and mark their own reading progress. Only the starter with a write role, OWNER or ADMIN can resolve/reopen a topic.
+
+| Method | Endpoint | Request and response |
+|---|---|---|
+| GET | `/api/products/:productId/conversations` | Optional `page` (1–100000, default 1), `status` (`open`, `resolved`, `all`; default `open`). Returns `{conversations, pagination:{page,pageSize:25,total}, unreadCount}`. |
+| POST | `/api/products/:productId/conversations` | `{title,body,clientId,mentionedUserIds?,contextType?,contextId?}` → `{created,conversation,message}` (201, including a successful replay). |
+| GET | `/api/conversations/:id` | Returns `{conversation,messages,pagination:{pageSize:50,olderCursor,newerCursor,hasMore}}`, initially the latest 50 messages. |
+| GET | `/api/conversations/:id/messages` | Same response as detail. Optional `before=messageId` **or** `after=messageId`; exclusive cursor, never both. |
+| POST | `/api/conversations/:id/messages` | `{body,clientId,mentionedUserIds?}` → `{created,conversation,message}` (201). |
+| PATCH | `/api/conversations/:id/read` | `{throughMessageId?}` → `{lastReadAt}`. Omitting the ID marks through the latest message. |
+| PATCH | `/api/conversations/:id/follow` | `{following:boolean}` → `{following}` for the caller. |
+| PATCH | `/api/conversations/:id` | `{resolved:boolean}` → `{conversation}`. |
+
+Bodies and query objects reject unknown fields. Titles are trimmed, 1–180 characters; message bodies are trimmed, 1–5000 characters. `clientId` must be a UUID. `mentionedUserIds` defaults to `[]`, accepts at most 20 IDs and is deduplicated; every mentioned user must be a current organisation member. Record/cursor/user IDs are nonempty strings up to 100 characters; context type is up to 80 characters. Dates in responses are ISO timestamps or `null`.
+
+`conversation` is a summary with:
+
+```text
+id, productId, title, createdBy:{id,name}, createdAt, updatedAt, resolvedAt,
+following, lastReadAt, unread, messageCount,
+lastMessage:{id,body,createdAt,author:{id,name}} | null,
+context:{entityType,entityId,productId,title} | null, contextUnavailable, canManage
+```
+
+`lastMessage.body` is limited to 280 characters. A full `message` is `{id,body,createdAt,author:{id,name},mentionedUsers:[{id,name}]}`. These payloads do not expose email addresses. Linked context titles are safe record-type labels. Supply both context fields or neither: only a currently shareable record in the same organisation/product is accepted. Personal records, private action points, evidence attached to private action points and other conversations are rejected. A linked record that later becomes unavailable yields `context:null, contextUnavailable:true`; its stored identifiers and private title are not disclosed. A test-execution context resolves to its canonical parent test case.
+
+Topics sort by `updatedAt DESC, id DESC`. `unreadCount` counts unread **conversations** in the requested status filter, across all pages; `unread` ignores the reader's own messages. Message pages always return oldest to newest using `(createdAt,id)` ordering. Without a cursor, or with `before`, `hasMore` means older messages remain and `olderCursor` is the first returned ID when more history exists. With `after`, `hasMore` means newer messages remain and `olderCursor` is null. `newerCursor` is the last returned ID; an empty `after` poll retains its supplied cursor. Invalid or cross-conversation cursors return 400. Clients retain their existing history cursor when polling forward and can refresh resolution/follow state from the included summary.
+
+Keep the same `clientId` when retrying a send. Topic identity is product + author + clientId; reply identity is conversation + author + clientId. An identical normalized payload returns the saved records with `created:false`; changed content using the same key returns 409. Concurrent retries do not duplicate messages, audits or notifications. New replies to a resolved topic return 409, while replaying an already saved reply remains valid. Creating a topic follows it; replying follows it unless the author explicitly opted out. Merely reading does not count as opting out. Posting a reply does not mark earlier unseen replies read.
+
+Read progress uses both message time and ID and never moves backwards. Marking through a message also marks only the caller's source-linked conversation notifications through that same boundary as read. Topic/reply/resolution writes and their audit/notification changes are transactional. `CONVERSATION_MENTION` and `CONVERSATION_REPLY` notify current members who are mentioned or following, excluding the sender; a mention still notifies someone who unfollowed. Repeating an unchanged resolution does not create another audit event. There are no message edit/delete or direct-message endpoints in this increment.
+
+### Email preferences and verification
+
+These routes require the same organisation membership, including VIEWER. Preferences are personal and organisation-scoped; verification confirms the authenticated account's existing email address. No route accepts a destination email address.
+
+| Method | Endpoint | Request and response |
+|---|---|---|
+| GET | `/api/notification-settings` | Returns the settings object below. |
+| PATCH | `/api/notification-settings` | Strict `{emailEnabled:boolean}` → updated settings. Enabling requires a verified address (otherwise 400) and configured delivery (otherwise 503). Disabling remains available. |
+| POST | `/api/notification-settings/verify-request` | Empty body or strict `{}` → `{sent:true,expiresInSeconds:900,retryAfterSeconds:60}`. Sends a code only to the account's existing address. |
+| POST | `/api/notification-settings/verify` | Strict `{code:"123456"}` (six digits) → settings. Incorrect, expired or exhausted codes return 400. |
+
+```text
+{emailEnabled, emailVerified, emailAddress, emailAvailable,
+ verificationPending, retryAfterSeconds,
+ delivery:{pending,failed,lastSentAt}}
+```
+
+Verification codes expire after 15 minutes, allow five failed attempts and are stored as keyed hashes. Requests are limited to one per minute and three per hour (429); an already verified address returns 400 on a new request. Provider/configuration failure returns 503. Verification does not enable email automatically. Email defaults off. Unchanged preference writes preserve the opt-in cutoff; disabling skips pending delivery rows. Verification and preference changes are audited.
+
+Only new, unread source events after the current opt-in qualify: `ACTION_ASSIGNED`, `APPROVAL_ASSIGNED`, `APPROVAL_APPROVED`, `APPROVAL_REJECTED`, `CONVERSATION_MENTION`, `CONVERSATION_REPLY`. Manual `POST /api/notifications` cannot forge these reserved event types. Delivery rechecks membership, record access, opt-in, verification and read state; conversation replies additionally require continued following. Email contains a generic alert and authenticated workspace/notification link, without private work text. `SENT`/`lastSentAt` means provider acceptance, not confirmed inbox delivery.
+
+### Protected delivery job
+
+`GET` or `POST /api/internal/notifications/deliver` requires `Authorization: Bearer <CRON_SECRET>`; an ordinary user bearer token does not authorize it. An absent/short secret returns 503; a mismatched secret returns 401. This route does not use an organisation selector. It discovers up to 100 eligible notifications and processes at most 10 queued deliveries per invocation, with a 25-second processing budget. Response: `{ready,queued,accepted,skipped,failed,retried}`. If email configuration is incomplete, an authorized call returns `ready:false` and zero counters.
+
+Email availability requires a server-side Resend key (at least 16 characters), a valid `NOTIFICATION_FROM` email address, an HTTPS origin-only `APP_PUBLIC_URL`, `CRON_SECRET` of at least 32 characters, and `NOTIFICATION_DELIVERY_INTERVAL_MINUTES` set to an integer from 1 to 15. Local HTTP origins are allowed only outside production. Configure and verify a recurring authenticated scheduler before setting that interval: the variable is a readiness gate, **not** a scheduler installer. Request-triggered background delivery also runs after relevant authenticated workspace activity, but does not replace the recurring job. Incomplete email configuration leaves in-app communication available and email opt-in unavailable.
+
+The durable queue uses leased jobs, frozen payloads and stable provider idempotency keys. Retryable errors receive exponential backoff, at most five attempts and a 23-hour delivery age limit; statuses are `PENDING`, `PROCESSING`, `SENT`, `FAILED` and `SKIPPED`. Provider credentials and raw provider error bodies are not returned through these APIs.
