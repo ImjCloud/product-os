@@ -118,7 +118,7 @@ try {
   const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
   await login(page, owner.user.email, password); console.log('Browser check: signed in.');
   await page.getByRole('heading', { name: product.name, exact: true }).waitFor();
-  for (const [label, target] of [['Feedback items', 'Requests & feedback'], ['Requirements', 'Requirements'], ['Tasks', 'Tasks'], ['Releases', 'Releases']]) {
+  for (const [label, target] of [['Requests', 'Requests & feedback'], ['Requirements', 'Requirements'], ['Tasks', 'Tasks'], ['Releases', 'Releases']]) {
     await page.locator('button.stat-card').filter({ hasText: label }).click();
     await page.getByRole('heading', { name: target, exact: true }).first().waitFor(); checks += 1;
     await navigate(page, 'Home', 'Overview');
@@ -126,6 +126,10 @@ try {
   await navigate(page, 'Requirements', 'Requirements'); console.log('Browser check: Overview links verified.');
   const requirementForm = page.locator('form').filter({ has: page.getByRole('button', { name: 'Add to backlog', exact: true }) });
   check(await requirementForm.getByLabel('Acceptance criteria', { exact: true }).isVisible() && await requirementForm.getByLabel('Problem', { exact: true }).isVisible() && !await requirementForm.getByLabel('User story', { exact: true }).isVisible(), 'Problem and acceptance criteria are visible while extra context stays optional');
+  check(!await requirementForm.getByLabel('Owner', { exact: true }).isVisible(), 'Requirement planning fields stay collapsed by default');
+  await requirementForm.getByText('Planning details (optional)', { exact: true }).click();
+  check(await requirementForm.getByLabel('Owner', { exact: true }).isVisible() && await requirementForm.locator('select[name=status]').inputValue() === 'DISCOVERY', 'Optional planning details retain their standard defaults');
+  await requirementForm.getByText('Planning details (optional)', { exact: true }).click();
   check(await page.getByRole('columnheader', { name: 'RICE', exact: true }).count() === 0, 'Default requirements view focuses on delivery rather than scoring');
   await page.getByRole('button', { name: 'Show prioritisation', exact: true }).click();
   check(await page.getByRole('columnheader', { name: 'RICE', exact: true }).isVisible(), 'RICE prioritisation remains available on demand');
@@ -188,6 +192,8 @@ try {
   await createForm.locator('details.task-extra summary').click();
   check(await createForm.getByLabel('Start date', { exact: true }).isVisible(), 'Start date remains available in optional task details');
   check(await createForm.locator('select[name=requirementId]').inputValue() !== '', 'New action form keeps the selected requirement link');
+  check(await createForm.locator('select[name=visibility]').inputValue() === 'SHARED', 'Task launched from a requirement defaults to shared delivery work');
+  await createForm.locator('select[name=visibility]').selectOption('PRIVATE'); // Keep this fixture personal; only the imported shared task should trigger the release. 
   await createForm.getByRole('button', { name: 'Create task', exact: true }).click();
   await page.getByText('Review acceptance results', { exact: true }).waitFor(); checks += 1;
   const manualTask = await prisma.actionItem.findFirst({ where: { productId: product.id, title: 'Review acceptance results' } });
