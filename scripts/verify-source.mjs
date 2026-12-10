@@ -83,6 +83,27 @@ if (fs.existsSync(migrationsDir)) {
   for (const [prefix, names] of duplicates) if (names.length > 1) warnings.push(`Shared migration timestamp ${prefix}: ${names.join(', ')}. Prisma orders these lexicographically; verify intended dependency order.`);
 }
 
+// A link may open a specialist destination even when it lives under "More tools".
+// Keep every destination reachable exactly once; do not let a sidebar cleanup break deep links.
+try {
+  const workspace = fs.readFileSync(path.join(root, 'apps/web/components/Workspace.tsx'), 'utf8');
+  const routes = fs.readFileSync(path.join(root, 'apps/web/lib/work-links.ts'), 'utf8');
+  const declared = workspace.match(/type Tab=([^;]+);/)?.[1].match(/'[^']+'/g)?.map(value => value.slice(1, -1)) || [];
+  const groupsSource = workspace.match(/const navGroups:\{label:string;items:Tab\[\]\}\[\]=(.+?);\s*const navLabels:/s)?.[1];
+  if (!groupsSource) throw new Error('Sidebar navigation configuration is missing.');
+  const groups = JSON.parse(groupsSource);
+  const items = groups.flatMap(group => group.items);
+  const unique = new Set(items);
+  const links = [...routes.matchAll(/\btab:\s*'([^']+)'/g)].map(match => match[1]);
+  const missing = [...declared, ...links].filter(tab => !unique.has(tab));
+  const repeated = items.filter((item, index) => items.indexOf(item) !== index);
+  if (missing.length || repeated.length || items.length !== declared.length) {
+    failures.push('Navigation or deep-link mismatch: missing=' + [...new Set(missing)].join(',') + '; duplicate=' + [...new Set(repeated)].join(','));
+  } else {
+    console.log('Navigation and linked destinations: ' + unique.size + ' unique, all reachable.');
+  }
+} catch (error) { failures.push('Unable to validate navigation: ' + error.message); }
+
 console.log(`Product OS source verification — ${new Date().toISOString()}`);
 console.log(`TypeScript/TSX checked: ${counts.typescript}`);
 console.log(`JSON files parsed: ${counts.json}`);
