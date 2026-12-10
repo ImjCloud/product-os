@@ -46,7 +46,7 @@ const priorityTasks=(items:ActionItem[])=>{
  const priority:Record<string,number>={URGENT:4,HIGH:3,MEDIUM:2,LOW:1};
  const due=(item:ActionItem)=>item.dueAt?new Date(item.dueAt).getTime():Number.POSITIVE_INFINITY;
  return items.filter(item=>item.status!=='DONE').sort((a,b)=>{
-  const overdueA=due(a)<now?1:0,overdueB=due(b)<now?1:0;
+  const overdueA=due(a)+86400000<now?1:0,overdueB=due(b)+86400000<now?1:0;
   return overdueB-overdueA||(priority[b.priority]||0)-(priority[a.priority]||0)||due(a)-due(b);
  }).slice(0,5);
 };
