@@ -107,21 +107,19 @@ export default function OrganisationPanel({
 
     <section className="panel table-panel">
       <div className="panel-head"><div><h3>Team members ({members.length})</h3><p>Access applies to every project within this organisation.</p></div></div>
-      <div className="table-scroll"><table><thead><tr><th>Person</th><th>Role</th><th>Joined</th><th>Manage</th></tr></thead><tbody>
+      <div className="table-scroll"><table><thead><tr><th>Person</th><th>Access</th><th>Manage</th></tr></thead><tbody>
         {members.map(member => {
           const canManageMember = manager && member.role !== 'OWNER' && !(member.role === 'ADMIN' && !owner) && member.userId !== userId;
           return <tr key={member.id}>
             <td className="primary-cell">{member.user?.name || 'Team member'}<small>{member.user?.email || 'Email unavailable'}{member.userId === userId ? ' · You' : ''}</small></td>
-            <td>{roleName(member.role)}</td>
-            <td>{new Date(member.createdAt).toLocaleDateString()}</td>
-            <td>{canManageMember ? <div className="row-actions">
-              <select id={'role-' + member.id} aria-label={'Role for ' + (member.user?.email || 'team member')} value={member.role} disabled={!!busy} onChange={event => {
+            <td>{canManageMember ? <select id={'role-' + member.id} aria-label={'Role for ' + (member.user?.email || 'team member')} value={member.role} disabled={!!busy} onChange={event => {
                 const next = event.target.value;
                 if (next === 'ADMIN' && !window.confirm('Grant organisation administration to this member?')) return;
                 void request(root + '/members/' + encodeURIComponent(member.userId), 'PATCH', { role: next }, 'Member role updated.', reloadMembers);
               }}>
                 {roles.map(value => <option key={value} value={value} disabled={value === 'ADMIN' && !owner}>{roleName(value)}</option>)}
-              </select>
+              </select> : roleName(member.role)}</td>
+            <td>{canManageMember ? <div className="row-actions">
               <button type="button" className="text-danger" disabled={!!busy} onClick={() => {
                 if (!window.confirm('Remove ' + (member.user?.email || 'this member') + ' from this organisation? They will lose access to its projects.')) return;
                 void request(root + '/members/' + encodeURIComponent(member.userId), 'DELETE', {}, 'Member removed.', reloadMembers);
@@ -129,7 +127,7 @@ export default function OrganisationPanel({
             </div> : <span className="muted small-text">{member.role === 'OWNER' ? 'Owner' : member.userId === userId ? 'Your account' : 'Managed by owner'}</span>}</td>
           </tr>;
         })}
-        {!members.length && <tr><td colSpan={4}><p role="status">Loading members…</p></td></tr>}
+        {!members.length && <tr><td colSpan={3}><p role="status">No members to display.</p></td></tr>}
       </tbody></table></div>
       <details><summary>What can each role do?</summary>
         <p className="muted small-text">Owner: organisation settings and all access. Admin: members and shared work, but not owners or other admins. Product manager and contributor: edit shared product work. Viewer: read shared work, follow conversations and manage personal work. Private work remains restricted to authorised people.</p>
