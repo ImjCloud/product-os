@@ -73,6 +73,8 @@ For Microsoft Entra, the client obtains a v2 **API access token** through MSAL a
 ## Organisations
 - `GET /api/organisations` — list memberships for the authenticated user.
 - `POST /api/organisations` — create an organisation; creator becomes OWNER.
+- `PATCH /api/organisations/:organisationId` — OWNER changes the name only; the stable organisation slug and existing projects remain unchanged. A matching membership is checked server-side and the change is audited.
+- `POST /api/organisations/:organisationId/leave` — a non-OWNER member removes only their own membership. Work records are retained and the departure is audited; the OWNER cannot leave.
 
 ## Releases
 - `GET /api/products/:productId/releases`
