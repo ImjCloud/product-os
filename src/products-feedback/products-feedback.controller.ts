@@ -98,7 +98,7 @@ export class ProductsFeedbackController {
       if (!existing) throw new NotFoundException('Product not found.');
       if (!existing.archivedAt) return existing;
       const updated = await tx.product.update({ where: { id: productId }, data: { archivedAt: null } });
-      await tx.auditLog.create({ data: { organisationId, actorUserId: req.organisationMembership!.userId, entityType: 'Product', entityId: productId, action: 'RESTORED', before: existing as unknown as Prisma.InputJsonValue, after: updated as Prisma.InputJsonValue } });
+      await tx.auditLog.create({ data: { organisationId, actorUserId: req.organisationMembership!.userId, entityType: 'Product', entityId: productId, action: 'RESTORED', before: existing as unknown as Prisma.InputJsonValue, after: updated as unknown as Prisma.InputJsonValue } });
       return updated;
     });
   }
