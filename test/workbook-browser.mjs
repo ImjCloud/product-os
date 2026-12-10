@@ -184,6 +184,9 @@ try {
   await detail.getByRole('button', { name: 'Add linked action point', exact: true }).click();
   const createForm = page.locator('#create-action-item');
   await createForm.getByLabel('Task title', { exact: true }).fill('Review acceptance results');
+  check(!await createForm.locator('details.task-extra').evaluate(element => element.open), 'Optional task fields are hidden by default');
+  await createForm.locator('details.task-extra summary').click();
+  check(await createForm.getByLabel('Start date', { exact: true }).isVisible(), 'Start date remains available in optional task details');
   check(await createForm.locator('select[name=requirementId]').inputValue() !== '', 'New action form keeps the selected requirement link');
   await createForm.getByRole('button', { name: 'Create task', exact: true }).click();
   await page.getByText('Review acceptance results', { exact: true }).waitFor(); checks += 1;
@@ -199,6 +202,15 @@ try {
   const completedResponse = page.waitForResponse(response => response.url().endsWith(`/api/action-items/${taskRow.id}`) && response.request().method() === 'PATCH');
   await page.locator(`#action-record-${taskRow.id}`).locator('select').first().selectOption('DONE');
   const completed = await (await completedResponse).json();
+  const completedPanel = page.locator('.completed-tasks');
+  await completedPanel.waitFor();
+  await page.waitForFunction(() => !document.querySelector('.completed-tasks')?.open);
+  check(await page.locator(`#action-record-${taskRow.id}`).isHidden(), 'Finished tasks leave the active task board but remain in Completed');
+  check((await completedPanel.innerText()).includes('Completed tasks (1)'), 'Completed tasks retain an accessible count');
+  await completedPanel.locator('summary').click();
+  await page.locator(`#action-record-${taskRow.id}`).waitFor();
+  check(await page.locator(`#action-record-${taskRow.id}`).isVisible(), 'Completed task can be viewed again without restoring it');
+  await completedPanel.locator('summary').click();
   check(completed.releaseDrafts?.length === 1, 'Completing the final shared action point creates a release draft');
   await page.getByRole('button', { name: 'Review release draft', exact: true }).click();
   const releaseCard = page.locator(`#release-record-${completed.releaseDrafts[0].id}`);
@@ -243,6 +255,7 @@ try {
   await linkedActions.getByRole('button', { name: /^Validate onboarding/ }).click();
   const linkedCard = page.locator(`#action-record-${taskRow.id}`);
   await linkedCard.waitFor();
+  check(await page.locator('.completed-tasks').evaluate(element => element.open), 'Completed history automatically opens when following a release task link');
   check((await linkedCard.getAttribute('class')).includes('task-card-focused'), 'Release work opens and focuses the linked task');
   const reopenedResponse = page.waitForResponse(response => response.url().endsWith(`/api/action-items/${taskRow.id}`) && response.request().method() === 'PATCH');
   await linkedCard.locator('select').first().selectOption('IN_PROGRESS');

@@ -1100,7 +1100,7 @@ textarea {
 
 .board-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: start;
   gap: 14px;
 }
@@ -1123,11 +1123,6 @@ textarea {
 .board-column:nth-child(3) {
   background: linear-gradient(155deg, #f0dde5, #f9edf0);
   border-color: #e1c5d1;
-}
-
-.board-column:nth-child(4) {
-  background: linear-gradient(155deg, #e0ebd9, #edf4e9);
-  border-color: #c7d7bb;
 }
 
 .board-title {
@@ -4971,3 +4966,27 @@ textarea {
 .topbar-options > .row-actions { justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding-top: 10px; max-width: 440px; }
 .project-more > summary { cursor: pointer; font-size: 13px; font-weight: 650; color: var(--text); }
 .project-more[open] > .content-grid, .project-more[open] > .stats-grid { margin-top: 16px; }
+
+/* Finished work stays accessible without crowding the active three-column board. */
+.completed-tasks > summary {
+  cursor: pointer;
+  color: var(--text);
+  font-weight: 700;
+  font-size: 14px;
+  padding: 2px 0;
+}
+.completed-tasks > summary:focus-visible,
+.task-extra > summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.completed-task-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+.completed-task-list .task-card { margin: 0; }
+.task-extra { margin: 10px 0; padding-top: 8px; border-top: 1px solid var(--line); }
+.task-extra > summary { cursor: pointer; color: var(--accent); font-size: 12px; font-weight: 650; }
+.task-extra[open] > .form-grid { margin-top: 14px; }
+@media (max-width: 640px) {
+  .completed-task-list { grid-template-columns: minmax(0, 1fr); }
+}
