@@ -319,6 +319,8 @@ try {
   await assignedQueue.waitFor();
   check(await assignedQueue.getByRole('button', { name: /^Validate onboarding/ }).count() === 0, 'Completed task disappears from My Work without reloading the page');
   await navigate(page, 'My Work', 'Tasks');
+  await page.locator('.completed-tasks > summary').click();
+  await linkedCard.waitFor();
   const restoreTaskResponse = page.waitForResponse(response => response.url().endsWith(`/api/action-items/${taskRow.id}`) && response.request().method() === 'PATCH');
   await linkedCard.locator('select').first().selectOption('IN_PROGRESS');
   check((await restoreTaskResponse).status() === 200, 'Task can be reopened for the remaining release and viewer checks');
