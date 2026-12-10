@@ -1,11 +1,12 @@
 import { visibleActionItemFilter } from '../action-items/action-item-access';
-import { BadRequestException, Body, Controller, Get, Post, Req, UseGuards, ConflictException, Param, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Post, Req, UseGuards, ConflictException, Param, Patch, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { PrismaService } from '../database/prisma.service';
 import { BearerAuthGuard } from '../auth/bearer-auth.guard';
 import { AuthenticatedRequest } from '../auth/organisation.guard';
 
+const renameSchema = z.object({ name: z.string().trim().min(2).max(120) }).strict();
 const createSchema = z.object({ name: z.string().trim().min(2).max(120), slug: z.string().trim().min(2).max(60).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional() }).strict();
 const slugify = (value: string) => value.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 55);
 
@@ -65,6 +66,56 @@ export class OrganisationsController {
     const totals: Record<string, number> = { products: rows.length };
     for (const key of keys) totals[key] = rows.reduce((sum, row) => sum + Number((row.counts as any)[key] || 0), 0);
     return { generatedAt: now.toISOString(), totals, products: rows, attentionItems };
+  }
+
+
+  // An organisation is the access boundary. Renaming it must never break existing product links or its stable slug.
+  @Patch(':organisationId')
+  async rename(@Req() req: AuthenticatedRequest, @Param('organisationId') organisationId: string, @Body() body: unknown) {
+    const parsed = renameSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
+    const userId = req.user!.sub!;
+    return this.prisma.$transaction(async tx => {
+      const membership = await tx.membership.findUnique({
+        where: { organisationId_userId: { organisationId, userId } },
+        select: { role: true },
+      });
+      if (membership?.role !== 'OWNER') throw new ForbiddenException('Only the organisation owner can rename this organisation.');
+      const previous = await tx.organisation.findUnique({ where: { id: organisationId } });
+      if (!previous) throw new NotFoundException('Organisation not found.');
+      if (previous.name === parsed.data.name) return previous;
+      const updated = await tx.organisation.update({ where: { id: organisationId }, data: { name: parsed.data.name } });
+      await tx.auditLog.create({
+        data: {
+          organisationId, actorUserId: userId, entityType: 'Organisation', entityId: organisationId,
+          action: 'RENAMED', before: { name: previous.name }, after: { name: updated.name },
+        },
+      });
+      return updated;
+    });
+  }
+
+  // Members can leave without requiring another administrator to remove them.
+  // The owner must remain, so no organisation can be orphaned.
+  @Post(':organisationId/leave')
+  async leave(@Req() req: AuthenticatedRequest, @Param('organisationId') organisationId: string) {
+    const userId = req.user!.sub!;
+    return this.prisma.$transaction(async tx => {
+      const membership = await tx.membership.findUnique({
+        where: { organisationId_userId: { organisationId, userId } },
+        select: { id: true, role: true },
+      });
+      if (!membership) throw new NotFoundException('You are not a member of this organisation.');
+      if (membership.role === 'OWNER') throw new ForbiddenException('The owner cannot leave. Transfer ownership first.');
+      await tx.membership.delete({ where: { id: membership.id } });
+      await tx.auditLog.create({
+        data: {
+          organisationId, actorUserId: userId, entityType: 'Membership', entityId: membership.id,
+          action: 'MEMBER_LEFT', before: { userId, role: membership.role },
+        },
+      });
+      return { left: true };
+    });
   }
 
   @Post()
