@@ -45,7 +45,7 @@ async function navigate(page, group, item) {
   await page.locator('nav button[aria-current=page]').filter({ hasText: new RegExp(`${item}$`) }).waitFor({ state: 'attached' });
 }
 async function selectProduct(page, id) {
-  const menu = page.locator('.mobile-nav-toggle'), selector = page.getByLabel('Product', { exact: true });
+  const menu = page.locator('.mobile-nav-toggle'), selector = page.getByLabel('Active project or product', { exact: true });
   if (!await selector.isVisible()) await menu.click();
   await selector.selectOption(id);
   if (await menu.isVisible() && await menu.getAttribute('aria-expanded') === 'true') await page.keyboard.press('Escape');
@@ -59,7 +59,7 @@ async function signIn(page, email, url = 'http://localhost:3002/') {
 async function login(page, email, productId) {
   await signIn(page, email);
   await page.getByRole('heading', { name: 'Overview', exact: true, level: 1 }).waitFor();
-  await page.getByLabel('Product', { exact: true }).locator(`option[value="${productId}"]`).waitFor({ state: 'attached' });
+  await page.getByLabel('Active project or product', { exact: true }).locator(`option[value="${productId}"]`).waitFor({ state: 'attached' });
   await selectProduct(page, productId);
 }
 async function mutate(page, path, method, action) {
@@ -223,7 +223,7 @@ try {
   const viewerSession = await newContext(), viewerPage = viewerSession.page;
   await signIn(viewerPage, viewer.user.email, `http://localhost:3002/?workspace=${organisation.id}&conversation=${conversationId}`);
   await viewerPage.locator('.conversation-detail').getByRole('heading', { name: title, exact: true }).waitFor();
-  check(await viewerPage.getByLabel('Product', { exact: true }).inputValue() === product.id, 'A conversation link survives sign-in and selects the actual product instead of the newest product');
+  check(await viewerPage.getByLabel('Active project or product', { exact: true }).inputValue() === product.id, 'A conversation link survives sign-in and selects the actual product instead of the newest product');
   check(new URL(viewerPage.url()).search === '', 'A consumed conversation link does not keep retriggering navigation');
   check(await viewerPage.getByRole('button', { name: 'New conversation', exact: true }).count() === 0, 'Viewer cannot start conversations');
   check(await viewerPage.locator('.conversation-detail').getByRole('textbox', { name: /^Reply/ }).count() === 0, 'Viewer cannot post messages');
@@ -239,7 +239,7 @@ try {
   const mobile = await newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   await signIn(mobile.page, owner.user.email, `http://localhost:3002/?workspace=${organisation.id}&notification=${linkedNotice.id}`);
   await mobile.page.locator('.conversation-detail').getByRole('heading', { name: title, exact: true }).waitFor();
-  check(await mobile.page.getByLabel('Product', { exact: true }).inputValue() === product.id, 'A notification link survives mobile sign-in and opens its conversation in the correct product');
+  check(await mobile.page.getByLabel('Active project or product', { exact: true }).inputValue() === product.id, 'A notification link survives mobile sign-in and opens its conversation in the correct product');
   check(Boolean((await prisma.notification.findUniqueOrThrow({ where: { id: linkedNotice.id } })).readAt), 'Opening the notification link persists its read state');
   check(await mobile.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Conversation list and messages fit a mobile viewport');
   await mobile.page.locator('.conversation-composer').getByRole('textbox', { name: /^Reply/ }).fill('Mobile follow-up ' + 'x'.repeat(180));

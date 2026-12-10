@@ -67,7 +67,7 @@ async function navigate(page, group, item) {
   await page.locator('nav button[aria-current=page]').filter({ hasText: new RegExp(`${item}$`) }).waitFor({ state: 'attached' });
 }
 async function selectProduct(page, option) {
-  const selector = page.getByLabel('Product', { exact: true });
+  const selector = page.getByLabel('Active project or product', { exact: true });
   const menu = page.locator('.mobile-nav-toggle');
   if (!await selector.isVisible()) await menu.click();
   await selector.selectOption(option);
@@ -89,7 +89,7 @@ async function login(page, email, password) {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
   // New products sort first. Choose the original fixture explicitly, including in the mobile drawer.
-  await page.getByLabel('Product', { exact: true }).locator('option').filter({ hasText: /^Workbook browser product$/ }).waitFor({ state: 'attached' });
+  await page.getByLabel('Active project or product', { exact: true }).locator('option').filter({ hasText: /^Workbook browser product$/ }).waitFor({ state: 'attached' });
   await selectProduct(page, { label: 'Workbook browser product' });
   await page.getByRole('heading', { name: 'Workbook browser product', exact: true }).waitFor();
 }
@@ -358,19 +358,25 @@ try {
   // Create another product after sign-in so its first notification tests the cached-product fallback.
   const secondary = await api('/products', 'POST', { name: 'Secondary browser product' }, owner.accessToken, organisation.id);
   const secondaryTask = await api(`/products/${secondary.id}/action-items`, 'POST', { title: 'Cross-product task from an update', visibility: 'SHARED', assigneeId: owner.user.id }, owner.accessToken, organisation.id);
-  const crossNotification = await prisma.notification.create({ data: { organisationId: organisation.id, userId: owner.user.id, type: 'ACTION_ASSIGNED', title: 'Browser cross-product assignment', body: 'Open the task in the second product', entityType: 'ActionItem', entityId: secondaryTask.id } });
+  // Portfolio task shortcuts should land in the correct project without creating another screen.
+  await navigate(page, 'Home', 'Portfolio overview');
+  const projectRow = page.getByRole('row').filter({ hasText: 'Secondary browser product' });
+  await projectRow.getByRole('button', { name: 'View 1 open tasks in Secondary browser product' }).click();
+  await page.getByRole('heading', { name: 'Tasks', exact: true }).first().waitFor();
+  check(await page.getByLabel('Active project or product', { exact: true }).inputValue() === secondary.id, 'Portfolio open task shortcut opens tasks in the selected project');
+    const crossNotification = await prisma.notification.create({ data: { organisationId: organisation.id, userId: owner.user.id, type: 'ACTION_ASSIGNED', title: 'Browser cross-product assignment', body: 'Open the task in the second product', entityType: 'ActionItem', entityId: secondaryTask.id } });
   await navigate(page, 'My Work', 'My Work');
   const crossUpdate = page.locator('#my-work-notifications .compact-item').filter({ hasText: 'Browser cross-product assignment' });
   await crossUpdate.getByRole('button', { name: 'Open related record', exact: true }).click();
   const secondaryCard = page.locator(`#action-record-${secondaryTask.id}`);
   await secondaryCard.waitFor();
-  check(await page.getByLabel('Product', { exact: true }).inputValue() === secondary.id && (await secondaryCard.getAttribute('class')).includes('task-card-focused'), 'Workspace-wide update opens the correct product and task without a page reload');
+  check(await page.getByLabel('Active project or product', { exact: true }).inputValue() === secondary.id && (await secondaryCard.getAttribute('class')).includes('task-card-focused'), 'Workspace-wide update opens the correct product and task without a page reload');
   check(!!(await prisma.notification.findUnique({ where: { id: crossNotification.id } })).readAt, 'Opening a My Work update marks it read');
   const returnNotification = await prisma.notification.create({ data: { organisationId: organisation.id, userId: owner.user.id, type: 'ACTION_ASSIGNED', title: 'Browser return to original task', body: 'Review the original task', entityType: 'ActionItem', entityId: taskRow.id } });
   await navigate(page, 'My Work', 'Notifications');
   await page.locator(`#notification-record-${returnNotification.id}`).getByRole('button', { name: 'Open record', exact: true }).click();
   await linkedCard.waitFor();
-  check(await page.getByLabel('Product', { exact: true }).inputValue() === product.id && (await linkedCard.getAttribute('class')).includes('task-card-focused'), 'Notifications inbox opens its actual record in the original product');
+  check(await page.getByLabel('Active project or product', { exact: true }).inputValue() === product.id && (await linkedCard.getAttribute('class')).includes('task-card-focused'), 'Notifications inbox opens its actual record in the original product');
   check(!!(await prisma.notification.findUnique({ where: { id: returnNotification.id } })).readAt, 'Opening an inbox record synchronizes read status');
 
   // Hold the second product’s feedback response while switching away, then release it late.

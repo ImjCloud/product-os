@@ -15,9 +15,9 @@ const signals: [string, string][] = [
   ['Pending decisions', 'decisionsPending'], ['Dependencies', 'dependenciesOpen'], ['Pending changes', 'changesPending'],
 ];
 
-export default function PortfolioOverviewPanel({ organisationId, token, canWrite, onCreateProject, onOpenProduct, onOpenRecord }: {
+export default function PortfolioOverviewPanel({ organisationId, token, canWrite, onCreateProject, onOpenProduct, onOpenTasks, onOpenRecord }: {
   organisationId: string; token: string; canWrite: boolean; onCreateProject: () => void;
-  onOpenProduct: (id: string) => void; onOpenRecord: (item: AttentionItem) => void;
+  onOpenProduct: (id: string) => void; onOpenTasks: (id: string) => void; onOpenRecord: (item: AttentionItem) => void;
 }) {
   const scope = organisationId + ':' + token;
   const [snapshot, setSnapshot] = useState<{ scope: string; data?: PortfolioData; error?: string }>();
@@ -77,8 +77,8 @@ export default function PortfolioOverviewPanel({ organisationId, token, canWrite
         <div className="table-wrap"><table><thead><tr><th>Project</th><th>Open tasks</th><th>Overdue</th><th>Open</th></tr></thead><tbody>
           {rows.map(item => <tr key={item.id}>
             <td><b>{item.name}</b>{item.description && <small>{item.description}</small>}</td>
-            <td>{item.counts.actionsOpen}</td>
-            <td>{item.counts.actionsOverdue ? <span className="pill red">{item.counts.actionsOverdue}</span> : '0'}</td>
+            <td>{item.counts.actionsOpen ? <button type="button" className="text-button" aria-label={`View ${item.counts.actionsOpen} open tasks in ${item.name}`} onClick={() => onOpenTasks(item.id)}>{item.counts.actionsOpen}</button> : '0'}</td>
+            <td>{item.counts.actionsOverdue ? <button type="button" className="text-button" aria-label={`Open tasks in ${item.name}, including ${item.counts.actionsOverdue} overdue`} onClick={() => onOpenTasks(item.id)}><span className="pill red">{item.counts.actionsOverdue}</span></button> : '0'}</td>
             <td><button type="button" className="secondary small" onClick={() => onOpenProduct(item.id)}>Open project</button></td>
           </tr>)}
           {!rows.length && <tr><td colSpan={4}><p className="empty-line">{data.products.length ? 'No projects match your search.' : 'No projects yet. Create your first project to begin.'}</p></td></tr>}
