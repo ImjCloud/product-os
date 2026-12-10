@@ -21,6 +21,11 @@ export default function NotificationPreferences({ organisationId, token, revisio
   const data = snapshot?.scope === scope ? snapshot.data : undefined;
   const loadError = snapshot?.scope === scope ? snapshot.error : undefined;
   const seconds = Math.max(0, Math.ceil((retryAt - now) / 1000));
+  const validCode = /^\d{6}$/.test(code);
+
+  function resetRetryCountdown(retryAfterSeconds: number) {
+    setRetryAt(Date.now() + retryAfterSeconds * 1000); setNow(Date.now());
+  }
 
   useEffect(() => {
     currentScope.current = scope; setSnapshot(undefined); setBusy(''); setNotice(''); setError(''); setCode(''); setRetryAt(0);
@@ -32,7 +37,7 @@ export default function NotificationPreferences({ organisationId, token, revisio
     api<Settings>('/notification-settings', { signal: controller.signal }, organisationId, token)
       .then(value => {
         if (controller.signal.aborted || currentScope.current !== scope) return;
-        setSnapshot({ scope, data: value }); setRetryAt(Date.now() + value.retryAfterSeconds * 1000); setNow(Date.now());
+        setSnapshot({ scope, data: value }); resetRetryCountdown(value.retryAfterSeconds);
       })
       .catch(error => { if (!controller.signal.aborted && currentScope.current === scope) setSnapshot({ scope, error: error instanceof Error ? error.message : 'Could not load email preferences.' }); });
     return () => controller.abort();
@@ -43,31 +48,33 @@ export default function NotificationPreferences({ organisationId, token, revisio
     return () => window.clearInterval(timer);
   }, [retryAt]);
 
-  async function update(path: string, body: unknown, action: string) {
-    if (operation.current) return;
+  async function update(action: 'preference' | 'verify' | 'request', body: unknown = {}) {
+    if (operation.current || (action === 'request' && seconds > 0)) return;
     const controller = new AbortController(); operation.current = controller; loadController.current?.abort();
     setBusy(action); setNotice(''); setError('');
     try {
-      const value = await api<Settings>(path, { ...json(path.endsWith('/verify') ? 'POST' : 'PATCH', body), signal: controller.signal }, organisationId, token);
+      if (action === 'request') {
+        const result = await api<{ sent: boolean; expiresInSeconds: number; retryAfterSeconds: number }>('/notification-settings/verify-request', { ...json('POST', {}), signal: controller.signal }, organisationId, token);
+        if (controller.signal.aborted || currentScope.current !== scope) return;
+        if (!result.sent) throw new Error('The verification email could not be sent. Please try again.');
+        setSnapshot(current => current?.scope === scope && current.data ? { scope, data: { ...current.data, verificationPending: true } } : current);
+        resetRetryCountdown(result.retryAfterSeconds);
+        setNotice('Check your email for the verification code. It expires in 15 minutes.');
+        return;
+      }
+      const verifying = action === 'verify';
+      const path = verifying ? '/notification-settings/verify' : '/notification-settings';
+      const value = await api<Settings>(path, { ...json(verifying ? 'POST' : 'PATCH', body), signal: controller.signal }, organisationId, token);
       if (controller.signal.aborted || currentScope.current !== scope) return;
-      setSnapshot({ scope, data: value }); setRetryAt(Date.now() + value.retryAfterSeconds * 1000); setNow(Date.now());
-      if (action === 'verify') { setCode(''); setNotice('Email address verified. You can now turn on email updates.'); }
+      setSnapshot({ scope, data: value }); resetRetryCountdown(value.retryAfterSeconds);
+      if (verifying) { setCode(''); setNotice('Email address verified. You can now turn on email updates.'); }
       else setNotice(value.emailEnabled ? 'Email updates are on for this workspace.' : 'Email updates are off. Your in-app notifications remain available.');
-    } catch (error) { if (!controller.signal.aborted && currentScope.current === scope) setError(error instanceof Error ? error.message : 'Could not save your preference.'); }
-    finally { if (operation.current === controller) { operation.current = null; if (currentScope.current === scope) setBusy(''); } }
-  }
-  async function requestCode() {
-    if (operation.current || seconds > 0) return;
-    const controller = new AbortController(); operation.current = controller; loadController.current?.abort();
-    setBusy('request'); setNotice(''); setError('');
-    try {
-      const result = await api<{ sent: boolean; expiresInSeconds: number; retryAfterSeconds: number }>('/notification-settings/verify-request', { ...json('POST', {}), signal: controller.signal }, organisationId, token);
-      if (controller.signal.aborted || currentScope.current !== scope) return;
-      if (!result.sent) throw new Error('The verification email could not be sent. Please try again.');
-      setSnapshot(current => current?.scope === scope && current.data ? { scope, data: { ...current.data, verificationPending: true } } : current);
-      setRetryAt(Date.now() + result.retryAfterSeconds * 1000); setNow(Date.now());
-      setNotice('Check your email for the verification code. It expires in 15 minutes.');
-    } catch (error) { if (!controller.signal.aborted && currentScope.current === scope) setError(error instanceof Error ? error.message : 'Could not send a verification code.'); }
+    } catch (error) {
+      if (!controller.signal.aborted && currentScope.current === scope) {
+        const fallback = action === 'request' ? 'Could not send a verification code.' : 'Could not save your preference.';
+        setError(error instanceof Error ? error.message : fallback);
+      }
+    }
     finally { if (operation.current === controller) { operation.current = null; if (currentScope.current === scope) setBusy(''); } }
   }
 
@@ -80,13 +87,13 @@ export default function NotificationPreferences({ organisationId, token, revisio
       {data && <>
         <p className="small-text">{data.emailAddress} · {data.emailVerified ? 'Verified' : 'Verification needed'}</p>
         {!data.emailAvailable && <p className="alert" role="status">Email delivery is not connected yet. You can continue using in-app notifications.</p>}
-        <label className="check-row"><input type="checkbox" checked={data.emailEnabled} disabled={!!busy || (!data.emailEnabled && (!data.emailAvailable || !data.emailVerified))} onChange={event => update('/notification-settings', { emailEnabled: event.target.checked }, 'preference')} /><span>Email me about important updates</span></label>
+        <label className="check-row"><input type="checkbox" checked={data.emailEnabled} disabled={!!busy || (!data.emailEnabled && (!data.emailAvailable || !data.emailVerified))} onChange={event => update('preference', { emailEnabled: event.target.checked })} /><span>Email me about important updates</span></label>
         {!data.emailVerified && data.emailAvailable && <div className="stack">
           <p className="small-text">Verify your address once before turning on email updates.</p>
-          <div><button type="button" className="secondary" disabled={!!busy || seconds > 0} onClick={requestCode}>{busy === 'request' ? 'Sending code…' : seconds > 0 ? `Resend code in ${seconds}s` : data.verificationPending ? 'Resend verification code' : 'Send verification code'}</button></div>
-          {data.verificationPending && <form className="notification-verification" onSubmit={event => { event.preventDefault(); if (/^\d{6}$/.test(code)) update('/notification-settings/verify', { code }, 'verify'); }}>
+          <div><button type="button" className="secondary" disabled={!!busy || seconds > 0} onClick={() => update('request')}>{busy === 'request' ? 'Sending code…' : seconds > 0 ? `Resend code in ${seconds}s` : data.verificationPending ? 'Resend verification code' : 'Send verification code'}</button></div>
+          {data.verificationPending && <form className="notification-verification" onSubmit={event => { event.preventDefault(); if (validCode) update('verify', { code }); }}>
             <label>Email verification code<input value={code} onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6} required disabled={!!busy} /></label>
-            <button className="primary" disabled={!!busy || !/^\d{6}$/.test(code)}>{busy === 'verify' ? 'Verifying…' : 'Verify email'}</button>
+            <button className="primary" disabled={!!busy || !validCode}>{busy === 'verify' ? 'Verifying…' : 'Verify email'}</button>
           </form>}
         </div>}
         {data.delivery.pending > 0 && <p className="small-text">{data.delivery.pending} email {data.delivery.pending === 1 ? 'update is' : 'updates are'} waiting to be sent.</p>}

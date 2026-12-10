@@ -1,6 +1,19 @@
-# Product OS v0.47.0 — team conversations and connected work
+# Product OS v0.47.1 — team conversations and connected work
 
 Date: **10 December 2026**. This increment adds native team communication around existing work, completes specialist-record navigation and preserves the approved design and compact workbook workflows.
+
+## Implementation simplification in v0.47.1
+
+Ponytail's behavior-preserving simplification pass was kept separate from the feature release. It makes the existing flows easier to maintain without changing their UI, endpoints, validation or data model.
+
+- Six manually maintained route/type mappings became two authoritative definitions with derived indexes. Unknown/prototype keys and the existing SQL ordering remain guarded.
+- Six conversation state-update paths now use one local scope/record guard; the unused operation scope wrapper was removed.
+- Email verification and preference changes share one cancellation, busy-state, error and cleanup lifecycle.
+- Conversation snapshot reads, send responses, idempotency hashes and cursor comparisons share the existing logic instead of repeating it.
+- The preference service with one consumer was removed; the controller retains its read logic and all three mutations share the same user-row lock.
+- The delivery worker expresses queuing, claiming, eligibility and delivery as named steps. Its unused eager user lookup was removed; the current recipient access check remains before sending.
+
+No dependencies, features or database migrations were added by this pass. Existing tests were left unchanged. API/web builds, 229 Jest tests and all 654 API/link checks passed again on the simplified code; browser results are recorded in the verification table below. The 29-check migration rehearsal belongs to the unchanged v0.47 schema.
 
 ## Everyday flow
 

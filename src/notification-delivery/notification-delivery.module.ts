@@ -7,7 +7,7 @@ import { AuthModule } from '../auth/auth.module';
 import { AuthenticatedRequest } from '../auth/organisation.guard';
 import { NotificationEmailService } from './notification-email';
 import { NotificationDeliveryService } from './notification-delivery.service';
-import { NotificationSettingsController, NotificationSettingsService } from './notification-settings.controller';
+import { NotificationSettingsController } from './notification-settings.controller';
 
 @Injectable()
 export class NotificationDeliveryInterceptor implements NestInterceptor {
@@ -43,5 +43,5 @@ export class NotificationJobsController {
   runNow(@Req() req: { headers: Record<string, string | string[] | undefined> }) { return this.run(req); }
 }
 
-@Module({ imports: [AuthModule], controllers: [NotificationSettingsController, NotificationJobsController], providers: [NotificationEmailService, NotificationSettingsService, NotificationDeliveryService, NotificationDeliveryInterceptor, { provide: APP_INTERCEPTOR, useExisting: NotificationDeliveryInterceptor }], exports: [NotificationEmailService, NotificationDeliveryService] })
+@Module({ imports: [AuthModule], controllers: [NotificationSettingsController, NotificationJobsController], providers: [NotificationEmailService, NotificationDeliveryService, NotificationDeliveryInterceptor, { provide: APP_INTERCEPTOR, useExisting: NotificationDeliveryInterceptor }], exports: [NotificationEmailService, NotificationDeliveryService] })
 export class NotificationDeliveryModule {}

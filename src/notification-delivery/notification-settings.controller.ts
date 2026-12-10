@@ -1,6 +1,7 @@
-import { BadRequestException, Body, Controller, Get, HttpException, Injectable, Patch, Post, Req, ServiceUnavailableException, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpException, Patch, Post, Req, ServiceUnavailableException, UseGuards } from '@nestjs/common';
 import { createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
 import { NotificationEmailService } from './notification-email';
@@ -13,11 +14,12 @@ export function verificationHash(userId: string, email: string, code: string) {
   return createHmac('sha256', process.env.JWT_SECRET || '').update('notification-email-verification\n' + userId + '\n' + email + '\n' + code).digest('hex');
 }
 
-@Injectable()
-export class NotificationSettingsService {
+@Controller('notification-settings')
+@UseGuards(OrganisationGuard)
+export class NotificationSettingsController {
   constructor(private readonly prisma: PrismaService, private readonly email: NotificationEmailService) {}
 
-  async read(organisationId: string, userId: string) {
+  private async readSettings(organisationId: string, userId: string) {
     const [user, preference, verification, pending, failed, last] = await Promise.all([
       this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, emailVerifiedAt: true } }),
       this.prisma.notificationPreference.findUnique({ where: { organisationId_userId: { organisationId, userId } } }),
@@ -30,24 +32,22 @@ export class NotificationSettingsService {
     const retryAfterSeconds = verification ? Math.max(0, Math.ceil(((verification.requestCount >= 3 && verification.windowStartedAt.getTime() + 3600_000 > now ? verification.windowStartedAt.getTime() + 3600_000 : verification.requestedAt.getTime() + 60_000) - now) / 1000)) : 0;
     return { emailEnabled: preference?.emailEnabled ?? false, emailVerified: Boolean(user.emailVerifiedAt), emailAddress: user.email, emailAvailable: Boolean(this.email.configuration()), verificationPending: Boolean(!user.emailVerifiedAt && verification && verification.expiresAt.getTime() > now && verification.failedAttempts < 5), retryAfterSeconds, delivery: { pending, failed, lastSentAt: last?.sentAt ?? null } };
   }
-}
 
-@Controller('notification-settings')
-@UseGuards(OrganisationGuard)
-export class NotificationSettingsController {
-  constructor(private readonly prisma: PrismaService, private readonly email: NotificationEmailService, private readonly settings: NotificationSettingsService) {}
+  private async lockUser(tx: Prisma.TransactionClient, userId: string) {
+    // Serialize preference changes and verification on the same durable user lock.
+    await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${userId} FOR UPDATE`;
+    return tx.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, emailVerifiedAt: true } });
+  }
 
   @Get()
-  get(@Req() req: AuthenticatedRequest) { const { organisationId, userId } = req.organisationMembership!; return this.settings.read(organisationId, userId); }
+  get(@Req() req: AuthenticatedRequest) { const { organisationId, userId } = req.organisationMembership!; return this.readSettings(organisationId, userId); }
 
   @Patch()
   async update(@Req() req: AuthenticatedRequest, @Body() body: unknown) {
     const parsed = settingsSchema.safeParse(body); if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
     const { organisationId, userId } = req.organisationMembership!;
     await this.prisma.$transaction(async tx => {
-      // A row lock serializes preference changes and verification without an in-memory limiter.
-      await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${userId} FOR UPDATE`;
-      const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { emailVerifiedAt: true } });
+      const user = await this.lockUser(tx, userId);
       if (parsed.data.emailEnabled && !this.email.configuration()) throw new ServiceUnavailableException('Email delivery is not configured yet.');
       if (parsed.data.emailEnabled && !user.emailVerifiedAt) throw new BadRequestException('Verify your email address before enabling email updates.');
       const before = await tx.notificationPreference.findUnique({ where: { organisationId_userId: { organisationId, userId } } });
@@ -56,7 +56,7 @@ export class NotificationSettingsController {
       if (!after.emailEnabled) await tx.notificationDelivery.updateMany({ where: { notification: { organisationId, userId }, status: 'PENDING' }, data: { status: 'SKIPPED', lastErrorCode: 'OPTED_OUT' } });
       await tx.auditLog.create({ data: { organisationId, actorUserId: userId, entityType: 'NotificationPreference', entityId: after.id, action: 'UPDATED', after: { emailEnabled: after.emailEnabled } } });
     });
-    return this.settings.read(organisationId, userId);
+    return this.readSettings(organisationId, userId);
   }
 
   @Post('verify-request')
@@ -67,8 +67,7 @@ export class NotificationSettingsController {
     const code = randomInt(0, 1000000).toString().padStart(6, '0');
     const now = new Date();
     const prepared = await this.prisma.$transaction(async tx => {
-      await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${userId} FOR UPDATE`;
-      const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, emailVerifiedAt: true } });
+      const user = await this.lockUser(tx, userId);
       if (user.emailVerifiedAt) throw new BadRequestException('Your email address is already verified.');
       const previous = await tx.notificationEmailVerification.findUnique({ where: { userId } });
       const sameWindow = previous && previous.windowStartedAt.getTime() + 3600_000 > now.getTime();
@@ -92,8 +91,7 @@ export class NotificationSettingsController {
     const parsed = codeSchema.safeParse(body); if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
     const { organisationId, userId } = req.organisationMembership!;
     const result = await this.prisma.$transaction(async tx => {
-      await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${userId} FOR UPDATE`;
-      const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, emailVerifiedAt: true } });
+      const user = await this.lockUser(tx, userId);
       if (user.emailVerifiedAt) return true;
       const record = await tx.notificationEmailVerification.findUnique({ where: { userId } });
       if (!record || record.expiresAt.getTime() <= Date.now() || record.failedAttempts >= 5) return false;
@@ -109,6 +107,6 @@ export class NotificationSettingsController {
       return true;
     });
     if (!result) throw new BadRequestException('The code is incorrect or expired. Request a new code if needed.');
-    return this.settings.read(organisationId, userId);
+    return this.readSettings(organisationId, userId);
   }
 }

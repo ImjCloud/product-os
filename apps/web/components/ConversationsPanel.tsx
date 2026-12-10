@@ -59,7 +59,7 @@ export default function ConversationsPanel({ productId, organisationId, token, u
   const nearBottomRef = useRef(true), forceScroll = useRef(false), scroller = useRef<HTMLDivElement>(null), heading = useRef<HTMLHeadingElement>(null);
   const preserveScroll = useRef<{ id: string; height: number; top: number } | null>(null);
   const detailController = useRef<AbortController | null>(null), pollController = useRef<AbortController | null>(null);
-  const operation = useRef<{ scope: string; controller: AbortController } | null>(null);
+  const operation = useRef<AbortController | null>(null);
   const attempts = useRef(new Map<string, { fingerprint: string; clientId: string }>());
   const readThrough = useRef(new Map<string, string>());
   const callbacks = useRef({ onChanged }); callbacks.current = { onChanged };
@@ -72,11 +72,18 @@ export default function ConversationsPanel({ productId, organisationId, token, u
   const draft = drafts[selectedId] || emptyDraft();
   const latestId = detail?.messages.at(-1)?.id;
 
+  function updateDetail(id: string, update: (current: Detail) => Detail) {
+    setDetailSnapshot(current => {
+      if (!current || current.scope !== scope || current.id !== id || !current.data) return current;
+      return { ...current, data: update(current.data) };
+    });
+  }
+
   useEffect(() => {
     scopeRef.current = scope; setPage(1); setStatus('open'); setSelectedId(focusRecordId || ''); setListSnapshot(undefined); setDetailSnapshot(undefined);
     setCreating(false); setTitle(''); setNewDraft(emptyDraft()); setDrafts({}); setContextKey(''); setBusy(''); setError(''); setNotice(''); setUpdateError('');
     attempts.current.clear(); readThrough.current.clear(); nearBottomRef.current = true; setNearBottom(true);
-    return () => { scopeRef.current = ''; detailController.current?.abort(); pollController.current?.abort(); operation.current?.controller.abort(); operation.current = null; };
+    return () => { scopeRef.current = ''; detailController.current?.abort(); pollController.current?.abort(); operation.current?.abort(); operation.current = null; };
   }, [scope]);
   useEffect(() => { if (focusRecordId) { setSelectedId(focusRecordId); setCreating(false); } }, [focusRecordId]);
   useEffect(() => {
@@ -145,7 +152,11 @@ export default function ConversationsPanel({ productId, organisationId, token, u
           const result = await api<MessagePage>(`/conversations/${selectedId}/messages${after ? `?after=${encodeURIComponent(after)}` : ''}`, { signal: controller.signal }, organisationId, token);
           if (stopped || controller.signal.aborted || scopeRef.current !== scope || selectedRef.current !== selectedId || operation.current) return;
           failures = 0; setUpdateError('');
-          setDetailSnapshot(snapshot => snapshot?.scope === scope && snapshot.id === selectedId && snapshot.data ? { ...snapshot, data: { ...snapshot.data, conversation: result.conversation || snapshot.data.conversation, messages: mergeMessages(snapshot.data.messages, result.messages), pagination: { ...snapshot.data.pagination, newerCursor: result.pagination.newerCursor } } } : snapshot);
+          updateDetail(selectedId, current => ({
+            ...current, conversation: result.conversation || current.conversation,
+            messages: mergeMessages(current.messages, result.messages),
+            pagination: { ...current.pagination, newerCursor: result.pagination.newerCursor },
+          }));
           if (result.messages.length) setListRetry(value => value + 1);
           if (result.pagination.hasMore) delay = 1000;
         } catch (error) {
@@ -167,7 +178,12 @@ export default function ConversationsPanel({ productId, organisationId, token, u
     api<{ lastReadAt: string }>(`/conversations/${selectedId}/read`, { ...json('PATCH', { throughMessageId: through }), signal: controller.signal }, organisationId, token)
       .then(result => {
         if (controller.signal.aborted || scopeRef.current !== scope || selectedRef.current !== selectedId) return;
-        setDetailSnapshot(current => current?.scope === scope && current.id === selectedId && current.data ? { ...current, data: { ...current.data, conversation: { ...current.data.conversation, lastReadAt: result.lastReadAt, unread: current.data.messages.at(-1)?.id === through ? false : current.data.conversation.unread } } } : current);
+        updateDetail(selectedId, current => ({
+          ...current, conversation: {
+            ...current.conversation, lastReadAt: result.lastReadAt,
+            unread: current.messages.at(-1)?.id === through ? false : current.conversation.unread,
+          },
+        }));
         setListRetry(value => value + 1);
         void Promise.resolve().then(() => callbacks.current.onChanged?.()).catch(() => {});
       })
@@ -188,7 +204,7 @@ export default function ConversationsPanel({ productId, organisationId, token, u
   }
   async function mutate(action: string, work: (signal: AbortSignal) => Promise<void>, notify = true) {
     if (operation.current) return;
-    const controller = new AbortController(); operation.current = { scope, controller };
+    const controller = new AbortController(); operation.current = controller;
     detailController.current?.abort(); pollController.current?.abort(); setBusy(action); setError(''); setNotice('');
     try {
       await work(controller.signal);
@@ -196,7 +212,7 @@ export default function ConversationsPanel({ productId, organisationId, token, u
       if (notify) { try { await callbacks.current.onChanged?.(); } catch { if (!controller.signal.aborted && scopeRef.current === scope) setNotice('Your change was saved. Refresh the workspace to update its summary.'); } }
     } catch (error) { if (!controller.signal.aborted && scopeRef.current === scope) setError(error instanceof Error ? error.message : 'Could not save your change.'); }
     finally {
-      if (operation.current?.controller === controller) operation.current = null;
+      if (operation.current === controller) operation.current = null;
       if (scopeRef.current === scope) { setBusy(''); setListRetry(value => value + 1); setDetailRetry(value => value + 1); }
     }
   }
@@ -224,7 +240,11 @@ export default function ConversationsPanel({ productId, organisationId, token, u
       const result = await api<{ created: boolean; message: Message; conversation?: Summary }>(`/conversations/${id}/messages`, { ...json('POST', { ...payload, clientId }), signal }, organisationId, token);
       if (signal.aborted || scopeRef.current !== scope) return;
       attempts.current.delete(id); setDrafts(current => ({ ...current, [id]: emptyDraft() })); if (selectedRef.current === id) forceScroll.current = true;
-      setDetailSnapshot(current => current?.scope === scope && current.id === id && current.data ? { ...current, data: { ...current.data, conversation: result.conversation || current.data.conversation, messages: mergeMessages(current.data.messages, [result.message]), pagination: { ...current.data.pagination, newerCursor: result.message.id } } } : current);
+      updateDetail(id, current => ({
+        ...current, conversation: result.conversation || current.conversation,
+        messages: mergeMessages(current.messages, [result.message]),
+        pagination: { ...current.pagination, newerCursor: result.message.id },
+      }));
       if (selectedRef.current === id) setNotice('Message sent.');
     });
   }
@@ -236,7 +256,11 @@ export default function ConversationsPanel({ productId, organisationId, token, u
       if (signal.aborted || scopeRef.current !== scope || selectedRef.current !== id) return;
       if (scroller.current) preserveScroll.current = { id, height: scroller.current.scrollHeight, top: scroller.current.scrollTop };
       nearBottomRef.current = false; setNearBottom(false);
-      setDetailSnapshot(current => current?.scope === scope && current.id === id && current.data ? { ...current, data: { ...current.data, conversation: result.conversation || current.data.conversation, messages: mergeMessages(current.data.messages, result.messages), pagination: { ...current.data.pagination, olderCursor: result.pagination.olderCursor } } } : current);
+      updateDetail(id, current => ({
+        ...current, conversation: result.conversation || current.conversation,
+        messages: mergeMessages(current.messages, result.messages),
+        pagination: { ...current.pagination, olderCursor: result.pagination.olderCursor },
+      }));
     }, false);
   }
   async function follow(following: boolean) {
@@ -244,7 +268,7 @@ export default function ConversationsPanel({ productId, organisationId, token, u
     await mutate('follow', async signal => {
       const result = await api<{ following: boolean }>(`/conversations/${id}/follow`, { ...json('PATCH', { following }), signal }, organisationId, token);
       if (signal.aborted || scopeRef.current !== scope) return;
-      setDetailSnapshot(current => current?.scope === scope && current.id === id && current.data ? { ...current, data: { ...current.data, conversation: { ...current.data.conversation, following: result.following } } } : current);
+      updateDetail(id, current => ({ ...current, conversation: { ...current.conversation, following: result.following } }));
       if (selectedRef.current === id) setNotice(result.following ? 'You will be notified about replies.' : 'Reply notifications are off. Direct mentions will still reach you.');
     }, false);
   }
@@ -253,7 +277,7 @@ export default function ConversationsPanel({ productId, organisationId, token, u
     await mutate('resolve', async signal => {
       const result = await api<{ conversation: Summary }>(`/conversations/${id}`, { ...json('PATCH', { resolved }), signal }, organisationId, token);
       if (signal.aborted || scopeRef.current !== scope) return;
-      setDetailSnapshot(current => current?.scope === scope && current.id === id && current.data ? { ...current, data: { ...current.data, conversation: result.conversation } } : current);
+      updateDetail(id, current => ({ ...current, conversation: result.conversation }));
       if (selectedRef.current === id) setNotice(resolved ? 'Conversation resolved.' : 'Conversation reopened.');
     });
   }

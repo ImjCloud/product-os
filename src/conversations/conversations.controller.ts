@@ -21,6 +21,7 @@ const PAGE_SIZE = 25, MESSAGE_PAGE_SIZE = 50;
 const authorSelect = { id: true, name: true } as const;
 const messageInclude = { author: { select: authorSelect } } as const;
 type Message = Prisma.ConversationMessageGetPayload<{ include: typeof messageInclude }>;
+type MessageInput = z.output<typeof conversationMessageSchema>;
 const summaryInclude = (organisationId: string, userId: string) => ({
   createdBy: { select: authorSelect },
   messages: { where: { organisationId }, include: messageInclude, orderBy: [{ createdAt: 'desc' as const }, { id: 'desc' as const }], take: 1 },
@@ -34,7 +35,9 @@ function parse<T extends z.ZodTypeAny>(schema: T, value: unknown): z.output<T> {
   return result.data;
 }
 const requestHash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const messageHash = (data: MessageInput) => requestHash({ body: data.body, mentions: data.mentionedUserIds });
 const activeProduct = (organisationId: string) => ({ organisationId, archivedAt: null });
+const activeConversation = (organisationId: string, id: string) => ({ id, organisationId, product: activeProduct(organisationId) });
 
 /** Alias c is the scoped conversation. Compare both fields so same-millisecond arrivals remain unread. */
 function unreadSql(userId: string) {
@@ -82,7 +85,7 @@ export class ConversationsController {
       if (existing) {
         this.assertReplay(existing.requestHash, hash);
         const message = await tx.conversationMessage.findFirstOrThrow({ where: { conversationId: existing.id, organisationId: scope.organisationId, authorId: scope.userId, clientId: data.clientId }, include: messageInclude });
-        return { created: false, conversation: await this.loadSummary(tx, existing.id, scope), message: (await this.messagesDto(tx, [message], scope.organisationId))[0] };
+        return this.sendResult(tx, scope, message, false);
       }
       await this.assertMentions(tx, scope.organisationId, data.mentionedUserIds);
       const context = data.contextType ? await this.sharedContext(tx, scope.organisationId, productId, data.contextType, data.contextId!) : null;
@@ -96,26 +99,19 @@ export class ConversationsController {
         organisationId: scope.organisationId, actorUserId: scope.userId, entityType: 'Conversation', entityId: conversation.id,
         action: 'CREATED', after: { title: conversation.title, contextType: conversation.contextType, contextId: conversation.contextId, messageId: message.id },
       } });
-      return { created: true, conversation: await this.loadSummary(tx, conversation.id, scope), message: (await this.messagesDto(tx, [message], scope.organisationId))[0] };
+      return this.sendResult(tx, scope, message, true);
     });
   }
 
   @Get('conversations/:id')
   async detail(@Req() req: AuthenticatedRequest, @Param('id') id: string) {
-    const scope = req.organisationMembership!;
-    return this.prisma.$transaction(async tx => {
-      const conversation = await this.loadSummary(tx, id, scope);
-      return { conversation, ...await this.messagePage(tx, id, scope.organisationId, {}) };
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    return this.readConversation(req.organisationMembership!, id, {});
   }
 
   @Get('conversations/:id/messages')
   async messages(@Req() req: AuthenticatedRequest, @Param('id') id: string, @Query() query: unknown = {}) {
     const scope = req.organisationMembership!, data = parse(messagesQuerySchema, query);
-    return this.prisma.$transaction(async tx => {
-      const conversation = await this.loadSummary(tx, id, scope);
-      return { conversation, ...await this.messagePage(tx, id, scope.organisationId, data) };
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    return this.readConversation(scope, id, data);
   }
 
   @Post('conversations/:id/messages')
@@ -126,8 +122,8 @@ export class ConversationsController {
       const conversation = await this.lockConversation(tx, id, scope);
       const existing = await tx.conversationMessage.findFirst({ where: { organisationId: scope.organisationId, conversationId: id, authorId: scope.userId, clientId: data.clientId }, include: messageInclude });
       if (existing) {
-        this.assertReplay(existing.requestHash, requestHash({ body: data.body, mentions: data.mentionedUserIds }));
-        return { created: false, conversation: await this.loadSummary(tx, id, scope), message: (await this.messagesDto(tx, [existing], scope.organisationId))[0] };
+        this.assertReplay(existing.requestHash, messageHash(data));
+        return this.sendResult(tx, scope, existing, false);
       }
       if (conversation.resolvedAt) throw new ConflictException('This conversation is resolved. Reopen it before sending another message.');
       await this.assertMentions(tx, scope.organisationId, data.mentionedUserIds);
@@ -136,7 +132,7 @@ export class ConversationsController {
         organisationId: scope.organisationId, actorUserId: scope.userId, entityType: 'Conversation', entityId: id,
         action: 'MESSAGE_ADDED', after: { messageId: message.id, mentionedUserIds: data.mentionedUserIds },
       } });
-      return { created: true, conversation: await this.loadSummary(tx, id, scope), message: (await this.messagesDto(tx, [message], scope.organisationId))[0] };
+      return this.sendResult(tx, scope, message, true);
     });
   }
 
@@ -190,17 +186,28 @@ export class ConversationsController {
     if (!await tx.product.findFirst({ where: { id: productId, ...activeProduct(organisationId) }, select: { id: true } })) throw new NotFoundException('Active product not found.');
   }
 
+  private readConversation(scope: Scope, id: string, query: z.output<typeof messagesQuerySchema>) {
+    return this.prisma.$transaction(async tx => {
+      const conversation = await this.loadSummary(tx, id, scope);
+      return { conversation, ...await this.messagePage(tx, id, scope.organisationId, query) };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
+  private async sendResult(tx: Db, scope: Scope, message: Message, created: boolean) {
+    return { created, conversation: await this.loadSummary(tx, message.conversationId, scope), message: (await this.messagesDto(tx, [message], scope.organisationId))[0] };
+  }
+
   private async lockConversation(tx: Db, id: string, scope: Scope) {
-    const reference = await tx.conversation.findFirst({ where: { id, organisationId: scope.organisationId, product: activeProduct(scope.organisationId) }, select: { productId: true } });
+    const reference = await tx.conversation.findFirst({ where: activeConversation(scope.organisationId, id), select: { productId: true } });
     if (!reference) throw new NotFoundException('Conversation not found.');
     await lockProductForMutation(tx, scope.organisationId, reference.productId);
-    const row = await tx.conversation.findFirst({ where: { id, organisationId: scope.organisationId, productId: reference.productId, product: activeProduct(scope.organisationId) } });
+    const row = await tx.conversation.findFirst({ where: { ...activeConversation(scope.organisationId, id), productId: reference.productId } });
     if (!row) throw new NotFoundException('Conversation not found.');
     return row;
   }
 
   private async loadSummary(tx: Db, id: string, scope: Scope) {
-    const row = await tx.conversation.findFirst({ where: { id, organisationId: scope.organisationId, product: activeProduct(scope.organisationId) }, include: summaryInclude(scope.organisationId, scope.userId) });
+    const row = await tx.conversation.findFirst({ where: activeConversation(scope.organisationId, id), include: summaryInclude(scope.organisationId, scope.userId) });
     if (!row) throw new NotFoundException('Conversation not found.');
     const [state] = await tx.$queryRaw<{ unread: boolean }[]>(Prisma.sql`SELECT ${unreadSql(scope.userId)} AS unread FROM "Conversation" c WHERE c.id = ${id} AND c."organisationId" = ${scope.organisationId}`);
     return this.summary(tx, row, scope, state.unread);
@@ -241,7 +248,7 @@ export class ConversationsController {
     if (count !== ids.length) throw new BadRequestException('Mention only current members of this workspace.');
   }
 
-  private async saveMessage(tx: Db, conversation: Conversation, scope: Scope, data: z.output<typeof conversationMessageSchema>, firstMessage = false) {
+  private async saveMessage(tx: Db, conversation: Conversation, scope: Scope, data: MessageInput, firstMessage = false) {
     // A transaction may have waited for the product guard. Its start time must not
     // place a newly committed message behind a read cursor; order sends monotonically.
     const [stamp] = await tx.$queryRaw<{ createdAt: Date }[]>(Prisma.sql`SELECT GREATEST(
@@ -250,7 +257,7 @@ export class ConversationsController {
     ) AS "createdAt"`);
     const message = await tx.conversationMessage.create({ data: {
       organisationId: scope.organisationId, conversationId: conversation.id, authorId: scope.userId, createdAt: stamp.createdAt,
-      clientId: data.clientId, requestHash: requestHash({ body: data.body, mentions: data.mentionedUserIds }), body: data.body, mentionedUserIds: data.mentionedUserIds,
+      clientId: data.clientId, requestHash: messageHash(data), body: data.body, mentionedUserIds: data.mentionedUserIds,
     }, include: messageInclude });
     await tx.conversation.update({ where: { id: conversation.id }, data: { updatedAt: message.createdAt } });
     await tx.conversationParticipant.upsert({ where: { conversationId_userId: { conversationId: conversation.id, userId: scope.userId } }, create: { organisationId: scope.organisationId, conversationId: conversation.id, userId: scope.userId, following: true }, update: { organisationId: scope.organisationId } });
@@ -260,12 +267,15 @@ export class ConversationsController {
     const followers = await tx.conversationParticipant.findMany({ where: { organisationId: scope.organisationId, conversationId: conversation.id, following: true }, select: { userId: true } });
     const candidateIds = [...new Set([...followers.map(row => row.userId), ...data.mentionedUserIds])].filter(id => id !== scope.userId);
     const members = candidateIds.length ? await tx.membership.findMany({ where: { organisationId: scope.organisationId, userId: { in: candidateIds } }, select: { userId: true } }) : [];
-    if (members.length) await tx.notification.createMany({ data: members.map(({ userId }) => ({
-      organisationId: scope.organisationId, userId, type: data.mentionedUserIds.includes(userId) ? 'CONVERSATION_MENTION' : 'CONVERSATION_REPLY',
-      title: data.mentionedUserIds.includes(userId) ? 'You were mentioned in a conversation' : 'New conversation reply',
-      body: `${message.author.name || 'A workspace member'} ${data.mentionedUserIds.includes(userId) ? 'mentioned you' : 'replied'} in “${conversation.title}”.`.slice(0, 2000),
-      entityType: 'Conversation', entityId: conversation.id, conversationMessageId: message.id,
-    })) });
+    if (members.length) await tx.notification.createMany({ data: members.map(({ userId }) => {
+      const mentioned = data.mentionedUserIds.includes(userId);
+      return {
+        organisationId: scope.organisationId, userId, type: mentioned ? 'CONVERSATION_MENTION' : 'CONVERSATION_REPLY',
+        title: mentioned ? 'You were mentioned in a conversation' : 'New conversation reply',
+        body: `${message.author.name || 'A workspace member'} ${mentioned ? 'mentioned you' : 'replied'} in “${conversation.title}”.`.slice(0, 2000),
+        entityType: 'Conversation', entityId: conversation.id, conversationMessageId: message.id,
+      };
+    }) });
     return message;
   }
 
@@ -289,10 +299,9 @@ export class ConversationsController {
     const cursor = cursorId ? await tx.conversationMessage.findFirst({ where: { id: cursorId, conversationId, organisationId }, select: { id: true, createdAt: true } }) : null;
     if (cursorId && !cursor) throw new BadRequestException('The message cursor does not belong to this conversation.');
     const direction = data.after ? 'asc' : 'desc';
-    const boundary: Prisma.ConversationMessageWhereInput = cursor ? { OR: data.after ? [
-      { createdAt: { gt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { gt: cursor.id } },
-    ] : [
-      { createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } },
+    const comparison = data.after ? 'gt' : 'lt';
+    const boundary: Prisma.ConversationMessageWhereInput = cursor ? { OR: [
+      { createdAt: { [comparison]: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { [comparison]: cursor.id } },
     ] } : {};
     const rows = await tx.conversationMessage.findMany({ where: { organisationId, conversationId, ...boundary }, include: messageInclude, orderBy: [{ createdAt: direction }, { id: direction }], take: MESSAGE_PAGE_SIZE + 1 });
     const hasMore = rows.length > MESSAGE_PAGE_SIZE, page = rows.slice(0, MESSAGE_PAGE_SIZE);
@@ -308,7 +317,7 @@ export class ConversationsController {
     const members = ids.length ? await tx.membership.findMany({ where: { organisationId, userId: { in: ids } }, select: { user: { select: authorSelect } } }) : [];
     const byId = new Map(members.map(row => [row.user.id, row.user]));
     return messages.map(message => ({ id: message.id, body: message.body, createdAt: message.createdAt, author: message.author,
-      mentionedUsers: message.mentionedUserIds.flatMap(id => byId.has(id) ? [byId.get(id)!] : []),
+      mentionedUsers: message.mentionedUserIds.flatMap(id => byId.get(id) ?? []),
     }));
   }
 }
