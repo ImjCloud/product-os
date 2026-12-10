@@ -80,21 +80,27 @@ export class ProductsFeedbackController {
   @Post('products/:productId/archive')
   async archiveProduct(@Req() req: AuthenticatedRequest, @Param('productId') productId: string) {
     assertCanWrite(req); const organisationId = req.organisationMembership!.organisationId;
-    const existing = await this.prisma.product.findFirst({ where: { id: productId, organisationId } });
-    if (!existing) throw new NotFoundException('Product not found.');
-    const updated = await this.prisma.product.update({ where: { id: productId }, data: { archivedAt: new Date() } });
-    await this.prisma.auditLog.create({ data: { organisationId, actorUserId: req.organisationMembership!.userId, entityType: 'Product', entityId: productId, action: 'ARCHIVED', before: existing as unknown as Prisma.InputJsonValue, after: updated as unknown as Prisma.InputJsonValue } });
-    return updated;
+    return this.prisma.$transaction(async tx => {
+      const existing = await tx.product.findFirst({ where: { id: productId, organisationId } });
+      if (!existing) throw new NotFoundException('Product not found.');
+      if (existing.archivedAt) return existing;
+      const updated = await tx.product.update({ where: { id: productId }, data: { archivedAt: new Date() } });
+      await tx.auditLog.create({ data: { organisationId, actorUserId: req.organisationMembership!.userId, entityType: 'Product', entityId: productId, action: 'ARCHIVED', before: existing as unknown as Prisma.InputJsonValue, after: updated as unknown as Prisma.InputJsonValue } });
+      return updated;
+    });
   }
 
   @Post('products/:productId/restore')
   async restoreProduct(@Req() req: AuthenticatedRequest, @Param('productId') productId: string) {
     assertCanWrite(req); const organisationId = req.organisationMembership!.organisationId;
-    const existing = await this.prisma.product.findFirst({ where: { id: productId, organisationId } });
-    if (!existing) throw new NotFoundException('Product not found.');
-    const updated = await this.prisma.product.update({ where: { id: productId }, data: { archivedAt: null } });
-    await this.prisma.auditLog.create({ data: { organisationId, actorUserId: req.organisationMembership!.userId, entityType: 'Product', entityId: productId, action: 'RESTORED', before: existing as unknown as Prisma.InputJsonValue, after: updated as unknown as Prisma.InputJsonValue } });
-    return updated;
+    return this.prisma.$transaction(async tx => {
+      const existing = await tx.product.findFirst({ where: { id: productId, organisationId } });
+      if (!existing) throw new NotFoundException('Product not found.');
+      if (!existing.archivedAt) return existing;
+      const updated = await tx.product.update({ where: { id: productId }, data: { archivedAt: null } });
+      await tx.auditLog.create({ data: { organisationId, actorUserId: req.organisationMembership!.userId, entityType: 'Product', entityId: productId, action: 'RESTORED', before: existing as unknown as Prisma.InputJsonValue, after: updated as Prisma.InputJsonValue } });
+      return updated;
+    });
   }
 
   @Get('products/:productId/feedback')
