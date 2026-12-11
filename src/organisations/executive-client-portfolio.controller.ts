@@ -1,4 +1,4 @@
-import { Controller, Get, Req, UseGuards } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Req, UseGuards } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
 import { BearerAuthGuard } from '../auth/bearer-auth.guard';
 import { AuthenticatedRequest } from '../auth/organisation.guard';
@@ -25,7 +25,7 @@ export class ExecutiveClientPortfolioController {
       select: { organisationId: true },
     });
     const ids = roles.map(role => role.organisationId);
-    if (!ids.length) return { clients: [], totals: { clients: 0, projects: 0, activeProjects: 0, archivedProjects: 0, openTasks: 0, markedDone: 0 } };
+    if (!ids.length) throw new ForbiddenException('Executive access is required.');
     const [organisations, tasks] = await Promise.all([
       this.prisma.organisation.findMany({
         where: { id: { in: ids } },
