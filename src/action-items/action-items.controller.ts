@@ -30,9 +30,14 @@ export class ActionItemsController {
       const where = { id: { in: ids }, organisationId: org, productId, OR: [{ visibility: 'SHARED' as const }, { createdById: userId }] };
       const rows = await tx.actionItem.findMany({ where, select: { id: true, status: true, visibility: true, requirementId: true } });
       if (rows.length !== ids.length) throw new BadRequestException('Every action item must belong to this product and organisation.');
-      if (status === 'DONE' && rows.some(row => row.status !== 'DONE')) {
+      if (rows.some(row => row.visibility === 'SHARED')) {
         const project = await tx.product.findFirst({ where: { id: productId, organisationId: org }, select: { projectManagerId: true } });
-        if (project?.projectManagerId) throw new BadRequestException('Submit tasks to the assigned project manager for review instead of marking them done directly.');
+        if (project?.projectManagerId) {
+          if (project.projectManagerId !== userId) throw new ForbiddenException('Only the assigned project manager can bulk-update shared project tasks.');
+          if (status === 'DONE' && rows.some(row => row.visibility === 'SHARED' && row.status !== 'DONE')) throw new BadRequestException('Submit shared task completion for manager review.');
+          const pending = await tx.approvalRequest.findFirst({ where: { organisationId: org, productId, targetType: 'TASK_COMPLETION', targetId: { in: ids }, status: 'PENDING' }, select: { id: true } });
+          if (pending) throw new BadRequestException('Complete the pending task review before changing its status.');
+        }
       }
       await tx.actionItem.updateMany({ where, data: { status } });
       await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'ActionItem', entityId: productId, action: 'BULK_STATUS_UPDATED', after: { ids, status } as Prisma.InputJsonValue } });
@@ -51,10 +56,10 @@ export class ActionItemsController {
     return this.prisma.$transaction(async tx => {
       await lockProductForMutation(tx, org, productId);
       const project = await tx.product.findFirst({ where: { id: productId, organisationId: org }, select: { projectManagerId: true } });
-      if (project?.projectManagerId) {
-        if (d.status === 'DONE') throw new BadRequestException('Submit task completion for manager review.');
-        if (d.assigneeId && project.projectManagerId !== userId) throw new ForbiddenException('Only this project manager may assign staff tasks.');
-        if (d.assigneeId === project.projectManagerId) throw new BadRequestException('Choose a different staff member to ensure independent task review.');
+      if (project?.projectManagerId && d.visibility === 'SHARED') {
+        if (d.status === 'DONE') throw new BadRequestException('Submit shared task completion for manager review.');
+        if (d.assigneeId && project.projectManagerId !== userId) throw new ForbiddenException('Only this project manager may assign shared staff tasks.');
+        if (d.assigneeId === project.projectManagerId) throw new BadRequestException('Choose a different member to ensure independent review.');
       }
       await this.assertLinks(d, productId, org, tx);
       await assertActionReleaseScopeChange(tx, { organisationId: org, productId }, null, d);
@@ -88,10 +93,16 @@ export class ActionItemsController {
       const before = await tx.actionItem.findFirst({ where });
       if (!before) throw new NotFoundException('Action item not found.');
       const project = await tx.product.findFirst({ where: { id: before.productId, organisationId: org }, select: { projectManagerId: true } });
-      if (project?.projectManagerId) {
-        if (d.status === 'DONE' && before.status !== 'DONE') throw new BadRequestException('Submit task completion for manager review.');
-        if (d.assigneeId !== undefined && d.assigneeId !== before.assigneeId && project.projectManagerId !== userId) throw new ForbiddenException('Only this project manager may assign or reassign staff tasks.');
-        if (d.assigneeId && d.assigneeId === project.projectManagerId) throw new BadRequestException('Choose a different staff member for independent review.');
+      if (project?.projectManagerId && (before.visibility === 'SHARED' || d.visibility === 'SHARED')) {
+        const pending = await tx.approvalRequest.findFirst({ where: { organisationId: org, productId: before.productId, targetType: 'TASK_COMPLETION', targetId: id, status: 'PENDING' }, select: { id: true } });
+        if (pending) throw new BadRequestException('This task is awaiting manager review. Return it before editing.');
+        if (d.status === 'DONE' && before.status !== 'DONE') throw new BadRequestException('Submit shared task completion for manager review.');
+        if (d.assigneeId && d.assigneeId === project.projectManagerId) throw new BadRequestException('Choose a different member for independent review.');
+        if (project.projectManagerId !== userId) {
+          if (before.assigneeId !== userId) throw new ForbiddenException('Only assigned staff can update progress on a managed task.');
+          if (Object.keys(d).some(field => !['status','followUpAt'].includes(field))) throw new ForbiddenException('Only the project manager can change task details, assignment or links.');
+          if (before.status === 'DONE' && d.status && d.status !== 'DONE') throw new ForbiddenException('Only the project manager can reopen approved tasks.');
+        }
       }
       await this.assertLinks({ ...before, ...d }, before.productId, org, tx);
       this.assertTaskDates({ ...before, ...d }); this.assertVisibility({ ...before, ...d }, userId, before);
@@ -164,6 +175,14 @@ export class ActionItemsController {
       await lockProductForMutation(tx, org, located.productId);
       const before = await tx.actionItem.findFirst({ where });
       if (!before) throw new NotFoundException('Action item not found.');
+      if (before.visibility === 'SHARED') {
+        const project = await tx.product.findFirst({ where: { id: before.productId, organisationId: org }, select: { projectManagerId: true } });
+        if (project?.projectManagerId) {
+          if (project.projectManagerId !== userId) throw new ForbiddenException('Only the project manager may delete shared project tasks.');
+          const pending = await tx.approvalRequest.findFirst({ where: { organisationId: org, productId: before.productId, targetType: 'TASK_COMPLETION', targetId: id, status: 'PENDING' }, select: { id: true } });
+          if (pending) throw new BadRequestException('Return the pending task review before deleting this task.');
+        }
+      }
       await assertActionReleaseScopeChange(tx, { organisationId: org, productId: before.productId }, before, null);
       await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'ActionItem', entityId: id, action: 'DELETED', before: before as unknown as Prisma.InputJsonValue } });
       await tx.actionItem.delete({ where: { id } });
