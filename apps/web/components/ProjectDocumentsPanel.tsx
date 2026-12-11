@@ -22,7 +22,7 @@ export default function ProjectDocumentsPanel({ productId, organisationId, token
 
   useEffect(() => {
     const controller = new AbortController();
-    setRows([]); setLoading(true); setError(''); setNotice('');
+    setRows([]); setLoading(true); setError('');
     api<Document[]>(`/products/${productId}/documents`, { signal: controller.signal }, organisationId, token)
       .then(items => { if (!controller.signal.aborted) setRows(items); })
       .catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load project documents.'); })
