@@ -307,6 +307,7 @@ try {
   await detail.getByRole('heading', { name: 'Make onboarding checklist discoverable', exact: true }).waitFor();
   check(converted.created && await detail.locator('.requirement-copy').getByText(requestText, { exact: true }).isVisible(), 'Converting a request opens its requirement with the source text as Problem');
   await detail.locator('.source-feedback').getByRole('button', { name: new RegExp(`^${requestText}`) }).click();
+  await page.locator('.feedback-detail[data-feedback-id="' + sourceFeedback.id + '"]').waitFor();
   await feedbackDetail.getByRole('heading', { name: 'Request details', exact: true }).waitFor();
   check(await feedbackDetail.getByLabel('Linked requirement', { exact: true }).inputValue() === converted.requirement.id, 'Source request backlink opens the same linked feedback record');
   await feedbackDetail.getByLabel('Linked requirement', { exact: true }).selectOption(taskRow.requirementId);
