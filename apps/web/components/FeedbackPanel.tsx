@@ -42,7 +42,7 @@ export default function FeedbackPanel({ productId, organisationId, token, rows, 
   return <section className="feedback-workspace">
     <div className="toolbar"><div><h2>Customer and stakeholder feedback</h2><p>Capture the request, connect the requirement and follow its delivery.</p></div>{canWrite && <button className="primary" onClick={() => document.getElementById('feedback-form')?.scrollIntoView({ behavior: 'smooth' })}>＋ Add feedback</button>}</div>
     {error && <div className="alert error" role="alert">{error}</div>}{notice && <p role="status" className="alert success">{notice}</p>}
-    {detail && <section className="panel feedback-detail" aria-label="Feedback details">
+    {detail && <section className="panel feedback-detail" aria-label="Feedback details" data-feedback-id={detail.id}>
       <div className="workbook-heading"><h3 ref={heading} tabIndex={-1}>Request details</h3><button className="secondary" onClick={() => setSelectedId('')}>Close request</button></div>
       <p className="comment-body">{detail.text}</p><p className="small-text">{detail.source} · {label(detail.status)} · {label(detail.severity)} · {detail.owner || 'Unassigned'}</p>
       {detail.sourceUrl && /^https?:\/\//i.test(detail.sourceUrl) && <a href={detail.sourceUrl} target="_blank" rel="noopener noreferrer">Open original source</a>}
