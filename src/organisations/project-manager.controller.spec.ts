@@ -18,6 +18,7 @@ describe('Project manager handoff', () => {
         findFirst: jest.fn().mockResolvedValue({ id: productId, name: 'Client delivery', projectManagerId: null }),
         update: jest.fn().mockResolvedValue({ id: productId, projectManagerId: 'pm-a' }),
       },
+      approvalRequest: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       auditLog: { create: jest.fn().mockResolvedValue({ id: 'audit-a' }) },
       notification: { create: jest.fn().mockResolvedValue({ id: 'note-a' }) },
     };
@@ -34,6 +35,15 @@ describe('Project manager handoff', () => {
     expect(tx.product.update).toHaveBeenCalledWith({ where: { id: productId }, data: { projectManagerId: 'pm-a' } });
     expect(tx.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'PROJECT_MANAGER_ASSIGNED', actorUserId: 'ba-user', organisationId }) });
     expect(tx.notification.create).toHaveBeenCalledWith({ data: expect.objectContaining({ userId: 'pm-a', entityId: productId }) });
+  });
+  it('transfers pending task completion reviews when ownership changes', async () => {
+    tx.approvalRequest.updateMany.mockResolvedValueOnce({ count: 2 });
+    await controller.assign(request, productId, { projectManagerId: 'pm-a' });
+    expect(tx.approvalRequest.updateMany).toHaveBeenCalledWith({
+      where: { organisationId, productId, targetType: 'TASK_COMPLETION', status: 'PENDING' },
+      data: { approverUserId: 'pm-a' },
+    });
+    expect(tx.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'TASK_REVIEWS_REASSIGNED', after: expect.objectContaining({ count: 2 }) }) });
   });
   it('denies ordinary staff before changing a project', async () => {
     tx.membership.findUnique.mockReset().mockResolvedValue({ businessRole: 'STAFF' });
