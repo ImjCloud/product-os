@@ -124,7 +124,6 @@ model Organisation {
   createdAt                 DateTime                   @default(now())
   updatedAt                 DateTime                   @updatedAt
   clientProfile             ClientProfile?
-  projectDocuments          ProjectDocument[]
   memberships               Membership[]
   products                  Product[]
   feedback                  Feedback[]
@@ -252,6 +251,7 @@ model Product {
   digestSnapshots           DigestSnapshot[]
   initiatives               Initiative[]
   workflowStages            WorkflowStage[]
+  projectDocuments          ProjectDocument[]
   documentImports           DocumentImport[]
   documentCandidates        DocumentCandidate[]
   decisions                 Decision[]
