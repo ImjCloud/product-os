@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 
 type PortfolioRow = { id: string; name: string; description?: string | null; counts: {
-  initiatives: number; actionsOpen: number; actionsOverdue: number; risksOpen: number;
+  initiatives: number; actionsOpen: number; actionsDone: number; actionsOverdue: number; risksOpen: number;
   issuesOpen: number; decisionsPending: number; dependenciesOpen: number; changesPending: number;
 }};
 type AttentionItem = { id: string; productId: string; productName: string; title: string; status: string;
@@ -68,20 +68,21 @@ export default function PortfolioOverviewPanel({ organisationId, token, canWrite
       <div className="stats-grid">
         <div className="stat-card"><div className="stat-top"><span>Active projects</span></div><strong>{data.totals.products || 0}</strong></div>
         <div className="stat-card"><div className="stat-top"><span>Open tasks</span></div><strong>{data.totals.actionsOpen || 0}</strong></div>
-        <div className="stat-card"><div className="stat-top"><span>Overdue tasks</span></div><strong>{data.totals.actionsOverdue || 0}</strong></div>
+        <div className="stat-card"><div className="stat-top"><span>Marked done</span></div><strong>{data.totals.actionsDone || 0}</strong></div>
       </div>
       <section className="panel">
         <div className="panel-head"><div><h3>Projects</h3><p>Each project holds its own requirements, tasks and releases.</p></div>
           {data.products.length > 5 && <input aria-label="Find project" placeholder="Find a project…" value={query} onChange={event => setQuery(event.target.value)} />}
         </div>
-        <div className="table-wrap"><table><thead><tr><th>Project</th><th>Open tasks</th><th>Overdue</th><th>Open</th></tr></thead><tbody>
+        <div className="table-wrap"><table><thead><tr><th>Project</th><th>Open tasks</th><th>Marked done</th><th>Overdue</th><th>Open</th></tr></thead><tbody>
           {rows.map(item => <tr key={item.id}>
             <td><b>{item.name}</b>{item.description && <small>{item.description}</small>}</td>
             <td>{item.counts.actionsOpen ? <button type="button" className="text-button" aria-label={`View ${item.counts.actionsOpen} open tasks in ${item.name}`} onClick={() => onOpenTasks(item.id)}>{item.counts.actionsOpen}</button> : '0'}</td>
+            <td>{item.counts.actionsDone || 0}</td>
             <td>{item.counts.actionsOverdue ? <button type="button" className="text-button" aria-label={`Open tasks in ${item.name}, including ${item.counts.actionsOverdue} overdue`} onClick={() => onOpenTasks(item.id)}><span className="pill red">{item.counts.actionsOverdue}</span></button> : '0'}</td>
             <td><button type="button" className="secondary small" onClick={() => onOpenProduct(item.id)}>Open project</button></td>
           </tr>)}
-          {!rows.length && <tr><td colSpan={4}><p className="empty-line">{data.products.length ? 'No projects match your search.' : 'No projects yet. Create your first project to begin.'}</p></td></tr>}
+          {!rows.length && <tr><td colSpan={5}><p className="empty-line">{data.products.length ? 'No projects match your search.' : 'No projects yet. Create your first project to begin.'}</p></td></tr>}
         </tbody></table></div>
       </section>
       {!!attention.length && <section className="panel">
@@ -91,6 +92,7 @@ export default function PortfolioOverviewPanel({ organisationId, token, canWrite
       </section>}
       <details className="panel project-more">
         <summary>More portfolio details</summary>
+        <p className="muted small-text">Marked done is the task status, not a project-manager sign-off. Formal task review is a separate workflow.</p>
         <div className="stats-grid">{signals.map(([name, key]) => <div className="stat-card" key={key}>
           <div className="stat-top"><span>{name}</span></div><strong>{data.totals[key] || 0}</strong>
         </div>)}</div>
