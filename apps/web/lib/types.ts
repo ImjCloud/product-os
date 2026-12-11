@@ -1,5 +1,5 @@
 export type User = { id:string; email:string; name?:string|null };
-export type OrganisationMembership = { id:string; role:string; organisation:{id:string;name:string;slug:string} };
+export type OrganisationMembership = { id:string; role:string; businessRole?:string|null; organisation:{id:string;name:string;slug:string} };
 export type Product = { id:string; name:string; description?:string|null; archivedAt?:string|null };
 export type Feedback = { id:string; text:string; source:string; sentiment:string; severity:string; status:string; theme?:string|null; owner?:string|null; dueAt?:string|null; sourceUrl?:string|null; occurredAt:string; requirementId?:string|null; requirement?:{id:string;title:string;status:string;release?:{id:string;version:string;status:string}|null}|null };
 export type Requirement = { id:string; title:string; problem:string; userStory:string; acceptance:string; status:string; owner?:string|null; priority?:string; dueAt?:string|null; externalRef?:string|null; reach:number; impact:number; confidence:number; effort:number; riceScore:number; releaseId?:string|null; release?:{id:string;version:string;status:string}|null; initiativeId?:string|null; initiative?:{id:string;name:string}|null };
