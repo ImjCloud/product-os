@@ -45,6 +45,13 @@ describe('Portfolio summary task visibility and completion', () => {
     ]));
   });
 
+  it('never exposes portfolio data to a role-assignment-only administrator', async () => {
+    db.membership.findUnique.mockResolvedValueOnce({ organisationId, role: 'ROLE_ADMIN' });
+    await expect(controller.portfolioOverview(request, organisationId)).rejects.toThrow(ForbiddenException);
+    expect(db.product.findMany).not.toHaveBeenCalled();
+    expect(db.actionItem.groupBy).not.toHaveBeenCalled();
+  });
+
   it('never returns any portfolio data to a non-member', async () => {
     db.membership.findUnique.mockResolvedValueOnce(null);
     await expect(controller.portfolioOverview(request, organisationId)).rejects.toThrow(ForbiddenException);
