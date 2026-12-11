@@ -10,6 +10,7 @@ datasource db {
 enum MembershipRole {
   OWNER
   ADMIN
+  ROLE_ADMIN
   PRODUCT_MANAGER
   CONTRIBUTOR
   VIEWER
