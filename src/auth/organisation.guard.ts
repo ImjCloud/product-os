@@ -23,6 +23,11 @@ export class OrganisationGuard implements CanActivate {
       select: { organisationId: true, userId: true, role: true },
     });
     if (!membership) throw new ForbiddenException('You are not a member of this organisation.');
+    // ROLE_ADMIN is restricted to explicitly annotated directory / job-function routes.
+    // It cannot access project data merely by supplying the organisation header.
+    if (membership.role === 'ROLE_ADMIN' && Reflect.getMetadata('allowRoleAdministrator', context.getHandler()) !== true) {
+      throw new ForbiddenException('Role administrators can only manage organisation job functions.');
+    }
     req.organisationMembership = membership;
     return true;
   }

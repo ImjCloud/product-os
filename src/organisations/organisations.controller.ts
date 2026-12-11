@@ -24,8 +24,9 @@ export class OrganisationsController {
   async portfolioOverview(@Req() req: AuthenticatedRequest, @Param('organisationId') organisationId: string) {
     const userId = req.user?.sub;
     if (!userId) throw new BadRequestException('Authenticated identity is required.');
-    const membership = await this.prisma.membership.findUnique({ where: { organisationId_userId: { organisationId, userId } }, select: { organisationId: true } });
+    const membership = await this.prisma.membership.findUnique({ where: { organisationId_userId: { organisationId, userId } }, select: { organisationId: true, role: true } });
     if (!membership) throw new ForbiddenException('Organisation membership is required.');
+    if (membership.role === 'ROLE_ADMIN') throw new ForbiddenException('Role administrators cannot access project portfolios.');
     const products = await this.prisma.product.findMany({ where: { organisationId, archivedAt: null }, select: { id: true, name: true, description: true, updatedAt: true }, orderBy: { updatedAt: 'desc' } });
     const ids = products.map(p => p.id);
     if (!ids.length) return { generatedAt: new Date().toISOString(), totals: { products: 0, initiatives: 0, actionsOpen: 0, actionsDone: 0, actionsOverdue: 0, risksOpen: 0, issuesOpen: 0, decisionsPending: 0, dependenciesOpen: 0, changesPending: 0 }, products: [], attentionItems: [] };

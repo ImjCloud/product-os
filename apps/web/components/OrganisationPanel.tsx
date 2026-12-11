@@ -24,12 +24,13 @@ type Props = {
   onLeft: () => Promise<void>;
 };
 
-const roles = ['ADMIN', 'PRODUCT_MANAGER', 'CONTRIBUTOR', 'VIEWER'];
+const roles = ['ADMIN', 'ROLE_ADMIN', 'PRODUCT_MANAGER', 'CONTRIBUTOR', 'VIEWER'];
 const jobFunctions = ['CEO','CIO','EXECUTIVE','BUSINESS_ANALYST','PROJECT_MANAGER','STAFF'] as const;
 const jobLabel = (role: string) => ({ CEO: 'CEO', CIO: 'CIO', EXECUTIVE: 'Executive', BUSINESS_ANALYST: 'Business analyst', PROJECT_MANAGER: 'Project manager', STAFF: 'Staff' } as Record<string,string>)[role] || role;
 const roleName = (role: string) => ({
   OWNER: 'Owner',
   ADMIN: 'Admin',
+  ROLE_ADMIN: 'Role administrator',
   PRODUCT_MANAGER: 'Product manager',
   CONTRIBUTOR: 'Contributor',
   VIEWER: 'Viewer',
@@ -50,6 +51,7 @@ export default function OrganisationPanel({
   const controller = useRef<AbortController | null>(null);
   const owner = role === 'OWNER';
   const manager = owner || role === 'ADMIN';
+  const roleAdmin = role === 'ROLE_ADMIN';
   const root = '/organisations/' + encodeURIComponent(organisationId);
 
   useEffect(() => {
@@ -90,13 +92,13 @@ export default function OrganisationPanel({
       <div>
         <div className="eyebrow">ORGANISATION / PEOPLE & ACCESS</div>
         <h2>Organisation & team</h2>
-        <p>Manage the organisation once. Keep projects, people and permissions together.</p>
+        <p>{roleAdmin ? 'Assign staff job functions and executive access.' : 'Manage the organisation once. Keep projects, people and permissions together.'}</p>
       </div>
     </div>
     {error && <div className="alert error" role="alert">{error}<button type="button" className="text-button" onClick={() => setError('')}>Dismiss</button></div>}
     {notice && <p className="alert success" role="status">{notice}</p>}
 
-    <section className="panel form-panel">
+    {!roleAdmin && <section className="panel form-panel">
       <div className="panel-head"><div><h3>Organisation details</h3><p>The organisation contains your projects, products and members.</p></div></div>
       <p><strong>{organisationName}</strong> <span className="muted small-text">· {roleName(role)}</span></p>
       {owner && (editing ? <form className="stack" onSubmit={event => {
@@ -106,36 +108,36 @@ export default function OrganisationPanel({
         <label>Organisation name<input value={name} onChange={event => setName(event.target.value)} minLength={2} maxLength={120} required disabled={!!busy} /></label>
         <div className="row-actions"><button className="primary" disabled={!!busy || name.trim().length < 2 || name.trim() === organisationName}>Save name</button><button type="button" className="secondary" disabled={!!busy} onClick={() => { setEditing(false); setName(organisationName); }}>Cancel</button></div>
       </form> : <div><button type="button" className="secondary" onClick={() => setEditing(true)}>Edit organisation name</button></div>)}
-    </section>
+    </section>}
 
     <section className="panel table-panel">
-      <div className="panel-head"><div><h3>Team members ({members.length})</h3><p>Access applies to every project within this organisation.</p></div></div>
-      <div className="table-scroll"><table><thead><tr><th>Person</th><th>Job function</th><th>Access</th><th>Manage</th></tr></thead><tbody>
+      <div className="panel-head"><div><h3>{roleAdmin ? 'Assign job functions' : `Team members (${members.length})`}</h3><p>{roleAdmin ? 'Assign responsibilities without changing project access.' : 'Access applies to every project within this organisation.'}</p></div></div>
+      <div className="table-scroll"><table><thead><tr><th>Person</th><th>Job function</th>{!roleAdmin&&<><th>Access</th><th>Manage</th></>}</tr></thead><tbody>
         {members.map(member => {
-          const canManageMember = manager && member.role !== 'OWNER' && !(member.role === 'ADMIN' && !owner) && member.userId !== userId;
+          const canManageMember = manager && member.role !== 'OWNER' && !(['ADMIN','ROLE_ADMIN'].includes(member.role) && !owner) && member.userId !== userId;
           return <tr key={member.id}>
             <td className="primary-cell">{member.user?.name || 'Team member'}<small>{member.user?.email || 'Email unavailable'}{member.userId === userId ? ' · You' : ''}</small></td>
-            <td>{manager && (member.role !== 'OWNER' || owner) ? <select aria-label={'Job function for ' + (member.user?.email || 'team member')} value={member.businessRole || ''} disabled={!!busy} onChange={event => void request(root + '/members/' + encodeURIComponent(member.userId) + '/business-role', 'PATCH', { businessRole: event.target.value || null }, 'Job function updated.', reloadMembers)}><option value="">Not assigned</option>{jobFunctions.map(value => <option value={value} key={value}>{jobLabel(value)}</option>)}</select> : member.businessRole ? jobLabel(member.businessRole) : <span className="muted">Not assigned</span>}</td>
-            <td>{canManageMember ? <select id={'role-' + member.id} aria-label={'Role for ' + (member.user?.email || 'team member')} value={member.role} disabled={!!busy} onChange={event => {
+            <td>{(manager || roleAdmin) && (member.role !== 'OWNER' || owner) && (!roleAdmin || (member.userId !== userId && !['ADMIN','ROLE_ADMIN'].includes(member.role))) ? <select aria-label={'Job function for ' + (member.user?.email || 'team member')} value={member.businessRole || ''} disabled={!!busy} onChange={event => void request(root + '/members/' + encodeURIComponent(member.userId) + '/business-role', 'PATCH', { businessRole: event.target.value || null }, 'Job function updated.', reloadMembers)}><option value="">Not assigned</option>{jobFunctions.map(value => <option value={value} key={value}>{jobLabel(value)}</option>)}</select> : member.businessRole ? jobLabel(member.businessRole) : <span className="muted">Not assigned</span>}</td>
+            {!roleAdmin&&<><td>{canManageMember ? <select id={'role-' + member.id} aria-label={'Role for ' + (member.user?.email || 'team member')} value={member.role} disabled={!!busy} onChange={event => {
                 const next = event.target.value;
-                if (next === 'ADMIN' && !window.confirm('Grant organisation administration to this member?')) return;
+                if (['ADMIN','ROLE_ADMIN'].includes(next) && !window.confirm('Grant organisation administration to this member?')) return;
                 void request(root + '/members/' + encodeURIComponent(member.userId), 'PATCH', { role: next }, 'Member role updated.', reloadMembers);
               }}>
-                {roles.map(value => <option key={value} value={value} disabled={value === 'ADMIN' && !owner}>{roleName(value)}</option>)}
+                {roles.map(value => <option key={value} value={value} disabled={['ADMIN','ROLE_ADMIN'].includes(value) && !owner}>{roleName(value)}</option>)}
               </select> : roleName(member.role)}</td>
             <td>{canManageMember ? <div className="row-actions">
               <button type="button" className="text-danger" disabled={!!busy} onClick={() => {
                 if (!window.confirm('Remove ' + (member.user?.email || 'this member') + ' from this organisation? They will lose access to its projects.')) return;
                 void request(root + '/members/' + encodeURIComponent(member.userId), 'DELETE', {}, 'Member removed.', reloadMembers);
               }}>Remove</button>
-            </div> : <span className="muted small-text">{member.role === 'OWNER' ? 'Owner' : member.userId === userId ? 'Your account' : 'Managed by owner'}</span>}</td>
+            </div> : <span className="muted small-text">{member.role === 'OWNER' ? 'Owner' : member.userId === userId ? 'Your account' : 'Managed by owner'}</span>}</td></>}
           </tr>;
         })}
-        {!members.length && <tr><td colSpan={4}><p role="status">No members to display.</p></td></tr>}
+        {!members.length && <tr><td colSpan={roleAdmin?2:4}><p role="status">No members to display.</p></td></tr>}
       </tbody></table></div>
-      <details><summary>What can each role do?</summary>
+      {!roleAdmin&&<details><summary>What can each role do?</summary>
         <p className="muted small-text">Job function (CEO, CIO, Business analyst, Project manager or Staff) identifies responsibilities. Access level still governs existing permissions; these are separate assignments. Owner: organisation settings and all access. Admin: members and shared work, but not owners or other admins. Product manager and contributor: edit shared product work. Viewer: read shared work, follow conversations and manage personal work. Private work remains restricted to authorised people.</p>
-      </details>
+      </details>}
     </section>
 
     {manager && <form className="panel form-panel" onSubmit={event => {
@@ -149,13 +151,13 @@ export default function OrganisationPanel({
           <option value="CONTRIBUTOR">Contributor (recommended)</option>
           <option value="PRODUCT_MANAGER">Product manager</option>
           <option value="VIEWER">Viewer — read only</option>
-          {owner && <option value="ADMIN">Admin</option>}
+          {owner && <><option value="ADMIN">Admin</option><option value="ROLE_ADMIN">Role administrator — job assignments only</option></>}
         </select></label>
       </div>
       <button className="primary" disabled={!!busy || !email.trim()}>Add member</button>
     </form>}
 
-    {!owner && <section className="panel">
+    {!owner && !roleAdmin && <section className="panel">
       <div className="panel-head"><div><h3>Leave organisation</h3><p>Leaving removes your access but preserves the organisation and its work.</p></div></div>
       <button type="button" className="text-danger" disabled={!!busy} onClick={() => {
         if (!window.confirm('Leave ' + organisationName + '? You will lose access to its projects until an admin adds you again.')) return;
