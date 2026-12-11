@@ -3,4 +3,6 @@ import { AuthModule } from '../auth/auth.module';
 import { OrganisationsController } from './organisations.controller';
 import { MembersController } from './members.controller';
 import { ExecutiveController } from './executive.controller';
-@Module({ imports: [AuthModule], controllers: [OrganisationsController, MembersController, ExecutiveController] }) export class OrganisationsModule {}
+import { ClientProfileController } from './client-profile.controller';
+import { ExecutiveClientPortfolioController } from './executive-client-portfolio.controller';
+@Module({ imports: [AuthModule], controllers: [OrganisationsController, MembersController, ExecutiveController, ClientProfileController, ExecutiveClientPortfolioController] }) export class OrganisationsModule {}
