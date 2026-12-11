@@ -26,7 +26,7 @@ type Props = {
 
 const roles = ['ADMIN', 'PRODUCT_MANAGER', 'CONTRIBUTOR', 'VIEWER'];
 const jobFunctions = ['CEO','CIO','EXECUTIVE','BUSINESS_ANALYST','PROJECT_MANAGER','STAFF'] as const;
-const jobLabel = (role: string) => ({ BUSINESS_ANALYST: 'Business analyst', PROJECT_MANAGER: 'Project manager' } as Record<string,string>)[role] || role.replaceAll('_',' ').toLowerCase().replace(/\\b\\w/g, c => c.toUpperCase());
+const jobLabel = (role: string) => ({ CEO: 'CEO', CIO: 'CIO', EXECUTIVE: 'Executive', BUSINESS_ANALYST: 'Business analyst', PROJECT_MANAGER: 'Project manager', STAFF: 'Staff' } as Record<string,string>)[role] || role;
 const roleName = (role: string) => ({
   OWNER: 'Owner',
   ADMIN: 'Admin',
