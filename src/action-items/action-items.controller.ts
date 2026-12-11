@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
@@ -30,6 +30,10 @@ export class ActionItemsController {
       const where = { id: { in: ids }, organisationId: org, productId, OR: [{ visibility: 'SHARED' as const }, { createdById: userId }] };
       const rows = await tx.actionItem.findMany({ where, select: { id: true, status: true, visibility: true, requirementId: true } });
       if (rows.length !== ids.length) throw new BadRequestException('Every action item must belong to this product and organisation.');
+      if (status === 'DONE' && rows.some(row => row.status !== 'DONE')) {
+        const project = await tx.product.findFirst({ where: { id: productId, organisationId: org }, select: { projectManagerId: true } });
+        if (project?.projectManagerId) throw new BadRequestException('Submit tasks to the assigned project manager for review instead of marking them done directly.');
+      }
       await tx.actionItem.updateMany({ where, data: { status } });
       await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'ActionItem', entityId: productId, action: 'BULK_STATUS_UPDATED', after: { ids, status } as Prisma.InputJsonValue } });
       const completed = rows.filter(row => isCompletionTransition(row, { ...row, status })).map(row => row.requirementId!);
@@ -46,6 +50,12 @@ export class ActionItemsController {
     this.assertTaskDates(d); this.assertVisibility(d, userId);
     return this.prisma.$transaction(async tx => {
       await lockProductForMutation(tx, org, productId);
+      const project = await tx.product.findFirst({ where: { id: productId, organisationId: org }, select: { projectManagerId: true } });
+      if (project?.projectManagerId) {
+        if (d.status === 'DONE') throw new BadRequestException('Submit task completion for manager review.');
+        if (d.assigneeId && project.projectManagerId !== userId) throw new ForbiddenException('Only this project manager may assign staff tasks.');
+        if (d.assigneeId === project.projectManagerId) throw new BadRequestException('Choose a different staff member to ensure independent task review.');
+      }
       await this.assertLinks(d, productId, org, tx);
       await assertActionReleaseScopeChange(tx, { organisationId: org, productId }, null, d);
       const created = await tx.actionItem.create({ data: {
@@ -77,6 +87,12 @@ export class ActionItemsController {
       // Reread after taking the lock: another member may have changed status, links or visibility.
       const before = await tx.actionItem.findFirst({ where });
       if (!before) throw new NotFoundException('Action item not found.');
+      const project = await tx.product.findFirst({ where: { id: before.productId, organisationId: org }, select: { projectManagerId: true } });
+      if (project?.projectManagerId) {
+        if (d.status === 'DONE' && before.status !== 'DONE') throw new BadRequestException('Submit task completion for manager review.');
+        if (d.assigneeId !== undefined && d.assigneeId !== before.assigneeId && project.projectManagerId !== userId) throw new ForbiddenException('Only this project manager may assign or reassign staff tasks.');
+        if (d.assigneeId && d.assigneeId === project.projectManagerId) throw new BadRequestException('Choose a different staff member for independent review.');
+      }
       await this.assertLinks({ ...before, ...d }, before.productId, org, tx);
       this.assertTaskDates({ ...before, ...d }); this.assertVisibility({ ...before, ...d }, userId, before);
       await assertActionReleaseScopeChange(tx, { organisationId: org, productId: before.productId }, before, { ...before, ...d });
