@@ -122,6 +122,28 @@ try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } }); context.setDefaultTimeout(15000);
   const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
   await login(page, owner.user.email, password); console.log('Browser check: signed in.');
+  // Role administrator sees only role assignments, never project, CRM or executive data.
+  const roleAdministrator = await api('/auth/register', 'POST', {
+    email: `role-admin-${suffix}@example.test`, name: 'Role Administrator', password,
+  });
+  await prisma.membership.create({ data: { organisationId: organisation.id, userId: roleAdministrator.user.id, role: 'ROLE_ADMIN' } });
+  const rolePage = await context.newPage(); rolePage.on('pageerror', error => errors.push(error.message));
+  await rolePage.goto('http://localhost:3002', { waitUntil: 'domcontentloaded' });
+  await rolePage.getByLabel('Email address').fill(roleAdministrator.user.email);
+  await rolePage.getByLabel('Password', { exact: true }).fill(password);
+  await rolePage.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await rolePage.getByRole('heading', { name: 'Organisation & team', exact: true }).first().waitFor();
+  await rolePage.getByLabel('Job function for ' + viewer.user.email).waitFor();
+  check(await rolePage.getByLabel('Active project or product', { exact: true }).count() === 0, 'Role administrator has no project selector');
+  check(await rolePage.locator('nav button:not([aria-expanded])').filter({ hasText: /^Tasks$/ }).count() === 0, 'Role administrator has no task navigation');
+  const assignedJob = await api(`/organisations/${organisation.id}/members/${viewer.user.id}/business-role`, 'PATCH', { businessRole: 'STAFF' }, roleAdministrator.accessToken, organisation.id);
+  check(assignedJob.businessRole === 'STAFF', 'Role administrator can assign a staff job function');
+  for (const endpoint of ['/products', `/organisations/${organisation.id}/portfolio-overview`, '/executive/clients']) {
+    const denied = await fetch(`http://localhost:3000/api${endpoint}`, { headers: { Authorization: `Bearer ${roleAdministrator.accessToken}`, 'X-Organisation-Id': organisation.id } });
+    check(denied.status === 403, `Role administrator cannot open ${endpoint}`);
+  }
+  await rolePage.close();
+  console.log('Browser check: restricted role administrator verified.');
   await page.getByRole('heading', { name: product.name, exact: true }).waitFor();
   await navigate(page, 'Home', 'Initiatives & milestones');
   await page.getByRole('heading', { name: 'Initiatives', exact: true }).waitFor();
