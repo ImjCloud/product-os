@@ -58,7 +58,7 @@ export default function ProjectDocumentsPanel({ productId, organisationId, token
       <div className="form-grid">
         <label>Document title<input maxLength={180} required value={title} onChange={event => setTitle(event.target.value)} placeholder="e.g. Signed NDA" /></label>
         <label>Category<select value={category} onChange={event => setCategory(event.target.value)}>{types.map(type => <option key={type} value={type}>{label(type)}</option>)}</select></label>
-        <label className="span-2">File<input type="file" accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg" onChange={event => setFile(event.target.files?.[0] || null)} /></label>
+        <label className="span-2">File<input key={revision} type="file" accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg" onChange={event => setFile(event.target.files?.[0] || null)} /></label>
       </div>
       <button type="submit" className="primary" disabled={busy || !file || !title.trim()}>{busy ? 'Saving…' : 'Save document'}</button>
     </form>
