@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -184,6 +184,34 @@ try {
   check(approvedTask.status === 'DONE', 'Project manager approval closes the assigned task');
   await staffPage.close(); await pmPage.close();
   console.log('Browser check: managed task completion review verified.');
+
+  // Project initiation documents belong to the project, not to a public folder.
+  const staffDocAttempt = await fetch(`http://localhost:3000/api/products/${product.id}/documents`, {
+    headers: { Authorization: `Bearer ${staff.accessToken}`, 'X-Organisation-Id': organisation.id },
+  });
+  check(staffDocAttempt.status === 403, 'Regular staff cannot browse restricted initiation documents');
+  const unassignedManagerAttempt = await fetch(`http://localhost:3000/api/products/${product.id}/documents`, {
+    headers: { Authorization: `Bearer ${pm.accessToken}`, 'X-Organisation-Id': organisation.id },
+  });
+  check(unassignedManagerAttempt.status === 403, 'Unassigned project managers cannot browse another project documents');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.getByRole('heading', { name: product.name, exact: true }).waitFor();
+  await navigate(page, 'Delivery', 'Project documents');
+  await page.getByRole('heading', { name: 'Project documents', exact: true }).first().waitFor();
+  const ndaPath = resolve(work, 'signed-nda.pdf');
+  await writeFile(ndaPath, Buffer.from('%PDF-1.7\\nSigned onboarding NDA'));
+  await page.getByLabel('Document title').fill('Signed onboarding NDA');
+  await page.getByLabel('Category').selectOption('NDA');
+  await page.locator('input[type=file]').setInputFiles(ndaPath);
+  await page.getByRole('button', { name: 'Save document' }).click();
+  await page.getByText('Document saved to this project.').waitFor();
+  await page.getByText('signed-nda.pdf').waitFor();
+  const documentDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download', exact: true }).click();
+  const savedNda = await documentDownload;
+  check(savedNda.suggestedFilename() === 'signed-nda.pdf', 'Only authorised users can download the original project evidence');
+  await navigate(page, 'Home', 'Overview');
+  console.log('Browser check: project document upload and restricted access verified.');
 
   await page.getByRole('heading', { name: product.name, exact: true }).waitFor();
   await navigate(page, 'Home', 'Initiatives & milestones');
