@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -162,6 +162,16 @@ try {
   await staffPage.close(); await pmPage.close();
   console.log('Browser check: managed task completion review verified.');
 
+  // Project initiation documents belong to the project, not to a public folder.
+  const staffDocAttempt = await fetch(`http://localhost:3000/api/products/${product.id}/documents`, {
+    headers: { Authorization: `Bearer ${staff.accessToken}`, 'X-Organisation-Id': organisation.id },
+  });
+  check(staffDocAttempt.status === 403, 'Regular staff cannot browse restricted initiation documents');
+  const unassignedManagerAttempt = await fetch(`http://localhost:3000/api/products/${product.id}/documents`, {
+    headers: { Authorization: `Bearer ${pm.accessToken}`, 'X-Organisation-Id': organisation.id },
+  });
+  check(unassignedManagerAttempt.status === 403, 'Unassigned project managers cannot browse another project documents');
+  await page.reload({ waitUntil: 'domcontentloaded' });
   await page.getByRole('heading', { name: product.name, exact: true }).waitFor();
   await navigate(page, 'Home', 'Initiatives & milestones');
   await page.getByRole('heading', { name: 'Initiatives', exact: true }).waitFor();
