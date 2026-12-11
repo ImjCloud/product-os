@@ -1,0 +1,79 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { api, apiUpload, apiDownload } from '@/lib/api';
+
+type Document = { id: string; title: string; documentType: string; fileName: string; fileSize: number; uploadedById: string; createdAt: string };
+const types = ['NDA','SDD','PDD','AGREEMENT','REQUIREMENTS','OTHER'] as const;
+const label = (type: string) => ({ NDA: 'NDA', SDD: 'Solution design (SDD)', PDD: 'Process design (PDD)', AGREEMENT: 'Agreement', REQUIREMENTS: 'Requirements', OTHER: 'Other' } as Record<string,string>)[type] || type;
+const size = (bytes: number) => bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+
+export default function ProjectDocumentsPanel({ productId, organisationId, token }: { productId: string; organisationId: string; token: string }) {
+  const [rows, setRows] = useState<Document[]>([]);
+  const [title, setTitle] = useState('');
+  const [category, setCategory] = useState<string>('OTHER');
+  const [file, setFile] = useState<File | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const scope = `${organisationId}:${productId}:${token}`;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setRows([]); setLoading(true); setError(''); setNotice('');
+    api<Document[]>(`/products/${productId}/documents`, { signal: controller.signal }, organisationId, token)
+      .then(items => { if (!controller.signal.aborted) setRows(items); })
+      .catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load project documents.'); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [scope, organisationId, productId, token, revision]);
+
+  async function upload(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!file || !title.trim() || busy) return;
+    if (file.size > 4 * 1024 * 1024) { setError('Files must be no larger than 4 MB.'); return; }
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const data = new FormData();
+      data.append('file', file); data.append('title', title.trim()); data.append('documentType', category);
+      await apiUpload(`/products/${productId}/documents/upload`, data, organisationId, token);
+      setTitle(''); setFile(null); setCategory('OTHER');
+      setNotice('Document saved to this project.');
+      setRevision(value => value + 1);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not save the document.'); }
+    finally { setBusy(false); }
+  }
+
+  return <section className="workspace-section">
+    <div className="toolbar">
+      <div><div className="eyebrow">PROJECT / INITIATION & EVIDENCE</div><h2>Project documents</h2><p>Keep signed NDAs, design documents and agreements with the project they support.</p></div>
+      <button type="button" className="secondary" onClick={() => setRevision(value => value + 1)} disabled={busy}>Refresh</button>
+    </div>
+    {error && <p className="alert error" role="alert">{error}</p>}
+    {notice && <p className="alert success" role="status">{notice}</p>}
+    <form className="panel form-panel" onSubmit={upload}>
+      <div className="panel-head"><div><h3>Add a document</h3><p>PDF, DOCX, XLSX, PNG or JPEG, up to 4 MB. Files are downloaded as attachments.</p></div></div>
+      <div className="form-grid">
+        <label>Document title<input maxLength={180} required value={title} onChange={event => setTitle(event.target.value)} placeholder="e.g. Signed NDA" /></label>
+        <label>Category<select value={category} onChange={event => setCategory(event.target.value)}>{types.map(type => <option key={type} value={type}>{label(type)}</option>)}</select></label>
+        <label className="span-2">File<input type="file" accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg" onChange={event => setFile(event.target.files?.[0] || null)} /></label>
+      </div>
+      <button type="submit" className="primary" disabled={busy || !file || !title.trim()}>{busy ? 'Saving…' : 'Save document'}</button>
+    </form>
+    <section className="panel">
+      <div className="panel-head"><div><h3>Documents ({rows.length})</h3><p>Only authorised project participants can open these files.</p></div></div>
+      {loading ? <p className="muted" role="status">Loading documents…</p> :
+        <div className="table-wrap"><table><thead><tr><th>Document</th><th>Category</th><th>Uploaded</th><th></th></tr></thead><tbody>
+          {rows.map(item => <tr key={item.id}>
+            <td><b>{item.title}</b><small>{item.fileName} · {size(item.fileSize)}</small></td>
+            <td>{label(item.documentType)}</td>
+            <td>{new Date(item.createdAt).toLocaleDateString()}</td>
+            <td><button type="button" className="secondary small" onClick={() => apiDownload(`/products/${productId}/documents/${item.id}/download`, organisationId, token, item.fileName).catch(cause => setError(cause instanceof Error ? cause.message : 'Download failed.'))}>Download</button></td>
+          </tr>)}
+          {!rows.length && <tr><td colSpan={4}><p className="empty-line">No project documents uploaded yet.</p></td></tr>}
+        </tbody></table></div>}
+    </section>
+  </section>;
+}
