@@ -1,0 +1,100 @@
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { TaskReviewController } from './task-review.controller';
+import { PrismaService } from '../database/prisma.service';
+import { AuthenticatedRequest } from '../auth/organisation.guard';
+
+jest.mock('../releases/release-completion', () => ({
+  ...jest.requireActual('../releases/release-completion'),
+  lockProductForMutation: jest.fn().mockResolvedValue(undefined),
+  createReleasesForCompletedRequirements: jest.fn().mockResolvedValue([]),
+}));
+
+describe('Manager-reviewed task closure', () => {
+  const organisationId = 'org-a', productId = 'project-a', taskId = 'task-a';
+  const staff = { organisationMembership: { organisationId, userId: 'staff-a', role: 'CONTRIBUTOR' } } as unknown as AuthenticatedRequest;
+  const manager = { organisationMembership: { organisationId, userId: 'pm-a', role: 'PRODUCT_MANAGER' } } as unknown as AuthenticatedRequest;
+  let tx: any, db: any, controller: TaskReviewController;
+  let task: any, pending: any;
+  beforeEach(() => {
+    task = { id: taskId, organisationId, productId, title: 'Finish integration', assigneeId: 'staff-a', status: 'IN_PROGRESS', visibility: 'SHARED', requirementId: null };
+    pending = { id: 'approval-a', organisationId, productId, targetType: 'TASK_COMPLETION', targetId: taskId, approverUserId: 'pm-a', requesterUserId: 'staff-a', status: 'PENDING' };
+    tx = {
+      product: { findFirst: jest.fn().mockResolvedValue({ id: productId, projectManagerId: 'pm-a' }) },
+      actionItem: {
+        findFirst: jest.fn().mockImplementation(async () => task),
+        update: jest.fn().mockImplementation(async ({ data }: any) => { task = { ...task, ...data }; return task; }),
+      },
+      membership: { findUnique: jest.fn().mockResolvedValue({ businessRole: 'PROJECT_MANAGER' }) },
+      approvalRequest: {
+        findFirst: jest.fn().mockResolvedValue(pending),
+        create: jest.fn().mockResolvedValue({ ...pending, status: 'PENDING' }),
+        update: jest.fn().mockResolvedValue({ ...pending, status: 'APPROVED' }),
+      },
+      auditLog: { create: jest.fn().mockResolvedValue({ id: 'audit-a' }) },
+      notification: { create: jest.fn().mockResolvedValue({ id: 'notification-a' }) },
+    };
+    db = {
+      product: { findFirst: jest.fn().mockResolvedValue({ id: productId, projectManagerId: 'pm-a' }) },
+      actionItem: { findFirst: jest.fn().mockResolvedValue({ productId }), findMany: jest.fn().mockResolvedValue([{ id: taskId, title: task.title, status: task.status }]) },
+      approvalRequest: { findMany: jest.fn().mockResolvedValue([pending]) },
+      $transaction: jest.fn((fn: any) => fn(tx)),
+    };
+    controller = new TaskReviewController(db as PrismaService);
+  });
+
+  it('submits assigned shared work for review and notifies its manager', async () => {
+    tx.approvalRequest.findFirst.mockResolvedValueOnce(null);
+    const result = await controller.submit(staff, taskId, { note: 'Completed and tested.' });
+    expect(result).toMatchObject({ submitted: true, reviewId: 'approval-a' });
+    expect(tx.approvalRequest.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      organisationId, productId, targetType: 'TASK_COMPLETION', targetId: taskId,
+      requesterUserId: 'staff-a', approverUserId: 'pm-a',
+    }) });
+    expect(tx.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'TASK_SUBMITTED' }) });
+    expect(tx.notification.create).toHaveBeenCalledWith({ data: expect.objectContaining({ userId: 'pm-a', entityType: 'ActionItem', entityId: taskId }) });
+  });
+
+  it('never creates duplicate pending submissions', async () => {
+    await expect(controller.submit(staff, taskId, {})).resolves.toMatchObject({ submitted: false, status: 'PENDING' });
+    expect(tx.approvalRequest.create).not.toHaveBeenCalled();
+    expect(tx.notification.create).not.toHaveBeenCalled();
+  });
+
+  it('allows only the designated project manager to approve, closing the task', async () => {
+    const result = await controller.decide(manager, taskId, { decision: 'APPROVED', note: 'Verified and accepted.' });
+    expect(result).toMatchObject({ decision: 'APPROVED', taskId });
+    expect(tx.actionItem.update).toHaveBeenCalledWith({ where: { id: taskId }, data: { status: 'DONE' } });
+    expect(tx.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'TASK_APPROVED' }) });
+    expect(tx.notification.create).toHaveBeenCalledWith({ data: expect.objectContaining({ userId: 'staff-a', type: 'TASK_REVIEW_APPROVED' }) });
+  });
+
+  it('returns work for rework without marking it done', async () => {
+    await controller.decide(manager, taskId, { decision: 'RETURNED', note: 'Fix acceptance criteria.' });
+    expect(tx.actionItem.update).not.toHaveBeenCalled();
+    expect(tx.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'TASK_RETURNED' }) });
+  });
+
+  it('does not allow staff to decide their own task or impersonate a project manager', async () => {
+    await expect(controller.decide(staff, taskId, { decision: 'APPROVED', note: 'Approved by myself' })).rejects.toThrow(ForbiddenException);
+    expect(tx.approvalRequest.update).not.toHaveBeenCalled();
+  });
+
+  it('does not allow unassigned staff to submit another member\'s task', async () => {
+    db.actionItem.findFirst.mockResolvedValueOnce(null);
+    await expect(controller.submit(staff, taskId, {})).rejects.toThrow(NotFoundException);
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('requires substantive manager feedback when deciding a review', async () => {
+    await expect(controller.decide(manager, taskId, { decision: 'APPROVED', note: 'x' })).rejects.toThrow(BadRequestException);
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('shows relevant pending submissions and assigned staff tasks', async () => {
+    const data = await controller.list(staff, productId);
+    expect(data).toMatchObject({ enabled: true, manager: false, assigned: [{ pendingReview: true }] });
+    expect(db.approvalRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ organisationId, productId, targetType: 'TASK_COMPLETION', requesterUserId: 'staff-a' }),
+    }));
+  });
+});

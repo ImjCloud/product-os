@@ -1,0 +1,122 @@
+import { BadRequestException, Body, Controller, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { z } from 'zod';
+import { PrismaService } from '../database/prisma.service';
+import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
+import { assertCanWrite } from '../auth/roles';
+import { lockProductForMutation, isCompletionTransition, createReleasesForCompletedRequirements } from '../releases/release-completion';
+
+const TASK_REVIEW = 'TASK_COMPLETION';
+const submitSchema = z.object({ note: z.string().trim().max(2000).default('') }).strict();
+const decisionSchema = z.object({ decision: z.enum(['APPROVED', 'RETURNED']), note: z.string().trim().min(3).max(3000) }).strict();
+
+@Controller()
+@UseGuards(OrganisationGuard)
+export class TaskReviewController {
+  constructor(private readonly prisma: PrismaService) {}
+
+  @Get('products/:productId/task-reviews')
+  async list(@Req() req: AuthenticatedRequest, @Param('productId') productId: string) {
+    const { organisationId, userId } = req.organisationMembership!;
+    const project = await this.prisma.product.findFirst({ where: { id: productId, organisationId, archivedAt: null }, select: { id: true, projectManagerId: true } });
+    if (!project) throw new NotFoundException('Project not found.');
+    if (!project.projectManagerId) return { enabled: false, assigned: [], pending: [] };
+    const manager = project.projectManagerId === userId;
+    const [assigned, pending] = await Promise.all([
+      this.prisma.actionItem.findMany({
+        where: { organisationId, productId, assigneeId: userId, visibility: 'SHARED', status: { not: 'DONE' } },
+        select: { id: true, title: true, status: true },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+      }),
+      this.prisma.approvalRequest.findMany({
+        where: { organisationId, productId, targetType: TASK_REVIEW, status: 'PENDING', ...(manager ? {} : { requesterUserId: userId }) },
+        select: { id: true, targetId: true, title: true, requesterUserId: true, createdAt: true },
+        orderBy: { createdAt: 'asc' },
+        take: 100,
+      }),
+    ]);
+    return { enabled: true, manager, assigned: assigned.map(task => ({
+      ...task, pendingReview: pending.some(item => item.targetId === task.id),
+    })), pending };
+  }
+
+  @Post('action-items/:taskId/submit-review')
+  async submit(@Req() req: AuthenticatedRequest, @Param('taskId') taskId: string, @Body() body: unknown) {
+    assertCanWrite(req);
+    const parsed = submitSchema.safeParse(body || {});
+    if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
+    const { organisationId, userId } = req.organisationMembership!;
+    const located = await this.prisma.actionItem.findFirst({ where: { id: taskId, organisationId, visibility: 'SHARED', assigneeId: userId }, select: { productId: true } });
+    if (!located) throw new NotFoundException('Assigned shared task not found.');
+    return this.prisma.$transaction(async tx => {
+      await lockProductForMutation(tx, organisationId, located.productId);
+      const project = await tx.product.findFirst({ where: { id: located.productId, organisationId, archivedAt: null }, select: { id: true, projectManagerId: true } });
+      const task = await tx.actionItem.findFirst({ where: { id: taskId, organisationId, productId: located.productId, visibility: 'SHARED', assigneeId: userId } });
+      if (!project || !task) throw new NotFoundException('Task or project not available.');
+      if (!project.projectManagerId) throw new BadRequestException('Assign a project manager before submitting work for review.');
+      const reviewer = await tx.membership.findUnique({ where: { organisationId_userId: { organisationId, userId: project.projectManagerId } }, select: { businessRole: true } });
+      if (reviewer?.businessRole !== 'PROJECT_MANAGER') throw new BadRequestException('The project manager is no longer designated. Ask the BA to reassign project ownership.');
+      if (project.projectManagerId === userId) throw new BadRequestException('A task cannot be self-approved by its assignee. Reassign it to another member.');
+      if (task.status === 'DONE') throw new BadRequestException('Task has already been completed.');
+      const pending = await tx.approvalRequest.findFirst({ where: { organisationId, productId: located.productId, targetType: TASK_REVIEW, targetId: taskId, status: 'PENDING' } });
+      if (pending) return { submitted: false, reviewId: pending.id, status: pending.status };
+      const row = await tx.approvalRequest.create({ data: {
+        organisationId, productId: located.productId, targetType: TASK_REVIEW, targetId: taskId,
+        title: task.title, rationale: parsed.data.note || 'Task completion submitted for review.',
+        requesterUserId: userId, approverUserId: project.projectManagerId,
+      } });
+      await tx.auditLog.create({ data: { organisationId, actorUserId: userId, entityType: 'ApprovalRequest', entityId: row.id, action: 'TASK_SUBMITTED', after: { taskId, projectId: located.productId } } });
+      await tx.notification.create({ data: {
+        organisationId, userId: project.projectManagerId, type: 'TASK_REVIEW_REQUESTED',
+        title: 'Task completion awaiting your review', body: task.title, entityType: 'ActionItem', entityId: taskId,
+      } });
+      return { submitted: true, reviewId: row.id, status: row.status };
+    });
+  }
+
+  @Patch('action-items/:taskId/review')
+  async decide(@Req() req: AuthenticatedRequest, @Param('taskId') taskId: string, @Body() body: unknown) {
+    assertCanWrite(req);
+    const parsed = decisionSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
+    const { organisationId, userId } = req.organisationMembership!;
+    const located = await this.prisma.actionItem.findFirst({ where: { id: taskId, organisationId, visibility: 'SHARED' }, select: { productId: true } });
+    if (!located) throw new NotFoundException('Shared task not found.');
+    return this.prisma.$transaction(async tx => {
+      await lockProductForMutation(tx, organisationId, located.productId);
+      const project = await tx.product.findFirst({ where: { id: located.productId, organisationId, archivedAt: null }, select: { projectManagerId: true } });
+      if (project?.projectManagerId !== userId) throw new ForbiddenException('Only this project manager can review task completion.');
+      const membership = await tx.membership.findUnique({ where: { organisationId_userId: { organisationId, userId } }, select: { businessRole: true } });
+      if (membership?.businessRole !== 'PROJECT_MANAGER') throw new ForbiddenException('Project manager designation is required.');
+      const task = await tx.actionItem.findFirst({ where: { id: taskId, productId: located.productId, organisationId, visibility: 'SHARED' } });
+      if (!task) throw new NotFoundException('Task not found.');
+      const pending = await tx.approvalRequest.findFirst({ where: { organisationId, productId: located.productId, targetType: TASK_REVIEW, targetId: taskId, approverUserId: userId, status: 'PENDING' } });
+      if (!pending) throw new BadRequestException('No task completion is awaiting your review.');
+      if (task.assigneeId !== pending.requesterUserId) throw new BadRequestException('The task was reassigned after submission. Ask its current assignee to submit fresh evidence.');
+      if (pending.requesterUserId === userId) throw new ForbiddenException('You cannot approve your own submitted task.');
+      const approved = parsed.data.decision === 'APPROVED';
+      if (approved && task.status === 'DONE') throw new BadRequestException('Task is already marked done.');
+      const review = await tx.approvalRequest.update({ where: { id: pending.id }, data: {
+        status: approved ? 'APPROVED' : 'REJECTED', decisionNote: parsed.data.note, decidedAt: new Date(),
+      } });
+      let releaseDrafts: { id: string; version: string }[] = [];
+      if (approved) {
+        const completed = await tx.actionItem.update({ where: { id: taskId }, data: { status: 'DONE' } });
+        releaseDrafts = await createReleasesForCompletedRequirements(tx, { organisationId, productId: located.productId, userId }, isCompletionTransition(task, completed) ? [completed.requirementId!] : []);
+      } else if (task.status === 'BLOCKED') {
+        // Keep a blocked task blocked; the manager's return comment is still recorded below.
+      } else if (task.status !== 'IN_PROGRESS') {
+        await tx.actionItem.update({ where: { id: taskId }, data: { status: 'IN_PROGRESS' } });
+      }
+      await tx.auditLog.create({ data: { organisationId, actorUserId: userId, entityType: 'ApprovalRequest', entityId: pending.id, action: approved ? 'TASK_APPROVED' : 'TASK_RETURNED', before: pending as unknown as Prisma.InputJsonValue, after: review as unknown as Prisma.InputJsonValue } });
+      if (pending.requesterUserId) await tx.notification.create({ data: {
+        organisationId, userId: pending.requesterUserId,
+        type: approved ? 'TASK_REVIEW_APPROVED' : 'TASK_REVIEW_RETURNED',
+        title: approved ? 'Task completion approved' : 'Task returned for changes',
+        body: parsed.data.note, entityType: 'ActionItem', entityId: taskId,
+      } });
+      return { decision: parsed.data.decision, taskId, reviewId: review.id, releaseDrafts };
+    });
+  }
+}

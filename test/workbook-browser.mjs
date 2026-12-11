@@ -122,6 +122,44 @@ try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } }); context.setDefaultTimeout(15000);
   const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
   await login(page, owner.user.email, password); console.log('Browser check: signed in.');
+  // Managed projects require accountable assignment and independent manager approval.
+  const pm = await api('/auth/register', 'POST', { email: `browser-pm-${suffix}@example.test`, name: 'Browser Project Manager', password });
+  const staff = await api('/auth/register', 'POST', { email: `browser-staff-${suffix}@example.test`, name: 'Browser Team Member', password });
+  await prisma.membership.update({ where: { organisationId_userId: { organisationId: organisation.id, userId: owner.user.id } }, data: { businessRole: 'BUSINESS_ANALYST' } });
+  await prisma.membership.createMany({ data: [
+    { organisationId: organisation.id, userId: pm.user.id, role: 'PRODUCT_MANAGER', businessRole: 'PROJECT_MANAGER' },
+    { organisationId: organisation.id, userId: staff.user.id, role: 'CONTRIBUTOR', businessRole: 'STAFF' },
+  ] });
+  const managedProject = await api('/products', 'POST', { name: 'Managed browser delivery' }, owner.accessToken, organisation.id);
+  await api(`/products/${managedProject.id}/project-manager`, 'PATCH', { projectManagerId: pm.user.id }, owner.accessToken, organisation.id);
+  const managedTask = await api(`/products/${managedProject.id}/action-items`, 'POST', {
+    title: 'Review my completed handoff', status: 'IN_PROGRESS', priority: 'HIGH',
+    visibility: 'SHARED', assigneeId: staff.user.id,
+  }, pm.accessToken, organisation.id);
+  const bypass = await fetch(`http://localhost:3000/api/action-items/${managedTask.id}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${staff.accessToken}`, 'X-Organisation-Id': organisation.id },
+    body: JSON.stringify({ status: 'DONE' }),
+  });
+  check(bypass.status === 400, 'Managed project staff cannot close their own tasks without manager review');
+  const staffPage = await context.newPage(); staffPage.on('pageerror', error => errors.push(error.message));
+  await login(staffPage, staff.user.email, password);
+  await selectProduct(staffPage, { label: managedProject.name });
+  await navigate(staffPage, 'My Work', 'Tasks');
+  await staffPage.getByRole('button', { name: 'Submit completed work', exact: true }).click();
+  await staffPage.getByText('Awaiting project manager review', { exact: true }).waitFor();
+  const pmPage = await context.newPage(); pmPage.on('pageerror', error => errors.push(error.message));
+  await login(pmPage, pm.user.email, password);
+  await selectProduct(pmPage, { label: managedProject.name });
+  await navigate(pmPage, 'My Work', 'Tasks');
+  await pmPage.getByRole('button', { name: 'Review', exact: true }).click();
+  await pmPage.getByLabel('Review note').fill('Verified working solution.');
+  await pmPage.getByRole('button', { name: 'Approve', exact: true }).click();
+  await pmPage.getByText('No task completion is awaiting review.', { exact: true }).waitFor();
+  const approvedTask = await prisma.actionItem.findUnique({ where: { id: managedTask.id } });
+  check(approvedTask.status === 'DONE', 'Project manager approval closes the assigned task');
+  await staffPage.close(); await pmPage.close();
+  console.log('Browser check: managed task completion review verified.');
+
   await page.getByRole('heading', { name: product.name, exact: true }).waitFor();
   await navigate(page, 'Home', 'Initiatives & milestones');
   await page.getByRole('heading', { name: 'Initiatives', exact: true }).waitFor();
