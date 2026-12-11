@@ -56,15 +56,15 @@ export class ProjectManagerController {
         throw new BadRequestException('Choose a designated project manager from this organisation.');
       }
       if (project.projectManagerId === parsed.data.projectManagerId) {
-        return { projectId, projectManagerId: project.projectManagerId, manager: assignee.user, changed: false };
+        return { productId, projectManagerId: project.projectManagerId, manager: assignee.user, changed: false };
       }
       const updated = await tx.product.update({
-        where: { id: projectId },
+        where: { id: productId },
         data: { projectManagerId: parsed.data.projectManagerId },
       });
       await tx.auditLog.create({
         data: {
-          organisationId, actorUserId: userId, entityType: 'Product', entityId: projectId,
+          organisationId, actorUserId: userId, entityType: 'Product', entityId: productId,
           action: 'PROJECT_MANAGER_ASSIGNED',
           before: { projectManagerId: project.projectManagerId },
           after: { projectManagerId: updated.projectManagerId },
@@ -74,10 +74,10 @@ export class ProjectManagerController {
         data: {
           organisationId, userId: parsed.data.projectManagerId, type: 'PROJECT_MANAGER_ASSIGNED',
           title: 'Project assigned to you', body: project.name,
-          entityType: 'Product', entityId: projectId,
+          entityType: 'Product', entityId: productId,
         },
       });
-      return { projectId, projectManagerId: updated.projectManagerId, manager: assignee.user, changed: true };
+      return { productId, projectManagerId: updated.projectManagerId, manager: assignee.user, changed: true };
     });
   }
 }
