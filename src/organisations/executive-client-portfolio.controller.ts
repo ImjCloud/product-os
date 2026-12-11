@@ -21,7 +21,7 @@ export class ExecutiveClientPortfolioController {
   async clients(@Req() req: AuthenticatedRequest) {
     const userId = req.user!.sub!;
     const roles = await this.prisma.membership.findMany({
-      where: { userId, businessRole: { in: [...EXECUTIVE_FUNCTIONS] } },
+      where: { userId, role: { not: 'ROLE_ADMIN' }, businessRole: { in: [...EXECUTIVE_FUNCTIONS] } },
       select: { organisationId: true },
     });
     const ids = roles.map(role => role.organisationId);
