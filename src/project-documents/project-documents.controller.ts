@@ -86,7 +86,7 @@ export class ProjectDocumentsController {
       });
       await tx.auditLog.create({ data: {
         organisationId, actorUserId: userId, entityType: 'ProjectDocument', entityId: created.id,
-        action: 'UPLOADED', after: { projectId, title: created.title, fileName: created.fileName, category: documentType } as Prisma.InputJsonValue,
+        action: 'UPLOADED', after: { projectId: productId, title: created.title, fileName: created.fileName, category: documentType } as Prisma.InputJsonValue,
       } });
       return created;
     });
