@@ -53,7 +53,7 @@ export class ApprovalsController {
   async list(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Query('scope') scope?: string) {
     const org = req.organisationMembership!.organisationId; const userId = req.organisationMembership!.userId;
     await this.assertProduct(productId, org);
-    const where: any = { organisationId: org, productId };
+    const where: any = { organisationId: org, productId, targetType: { not: 'TASK_COMPLETION' } };
     if (scope === 'assigned') where.approverUserId = userId;
     if (scope === 'requested') where.requesterUserId = userId;
     return this.prisma.approvalRequest.findMany({ where, include: { requester: { select: { id: true, name: true, email: true } }, approver: { select: { id: true, name: true, email: true } } }, orderBy: [{ status: 'asc' }, { dueAt: 'asc' }, { createdAt: 'desc' }], take: 300 });
@@ -98,6 +98,7 @@ export class ApprovalsController {
     const parsed = decisionSchema.safeParse(body); if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
     const before = await this.prisma.approvalRequest.findFirst({ where: { id, organisationId: org, productId } });
     if (!before) throw new NotFoundException('Approval request not found.');
+    if (before.targetType === 'TASK_COMPLETION') throw new BadRequestException('Use the task review action to decide task completion.');
     if (before.approverUserId !== userId) throw new ForbiddenException('Only the assigned approver can decide this request.');
     if (before.status !== 'PENDING') throw new BadRequestException('Only pending approval requests can receive a decision.');
     return this.prisma.$transaction(async tx => {
@@ -120,6 +121,7 @@ export class ApprovalsController {
     const org = req.organisationMembership!.organisationId; const userId = req.organisationMembership!.userId;
     const before = await this.prisma.approvalRequest.findFirst({ where: { id, organisationId: org, productId } });
     if (!before) throw new NotFoundException('Approval request not found.');
+    if (before.targetType === 'TASK_COMPLETION') throw new BadRequestException('Task reviews cannot be withdrawn from generic approvals.');
     if (before.requesterUserId !== userId) throw new ForbiddenException('Only the requester can withdraw this approval.');
     if (before.status !== 'PENDING') throw new BadRequestException('Only pending approval requests can be withdrawn.');
     return this.prisma.$transaction(async tx => {
