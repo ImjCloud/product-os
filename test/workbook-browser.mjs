@@ -308,7 +308,10 @@ try {
   check(converted.created && await detail.locator('.requirement-copy').getByText(requestText, { exact: true }).isVisible(), 'Converting a request opens its requirement with the source text as Problem');
   await detail.locator('.source-feedback').getByRole('button', { name: new RegExp(`^${requestText}`) }).click();
   await page.locator('.feedback-detail[data-feedback-id="' + sourceFeedback.id + '"]').waitFor();
-  await feedbackDetail.getByRole('heading', { name: 'Request details', exact: true }).waitFor();
+  await page.waitForFunction(({ feedbackId, requirementId }) => {
+    const record = document.querySelector('.feedback-detail[data-feedback-id="' + feedbackId + '"]');
+    return record?.querySelector('select[aria-label="Linked requirement"]')?.value === requirementId;
+  }, { feedbackId: sourceFeedback.id, requirementId: converted.requirement.id });
   check(await feedbackDetail.getByLabel('Linked requirement', { exact: true }).inputValue() === converted.requirement.id, 'Source request backlink opens the same linked feedback record');
   await feedbackDetail.getByLabel('Linked requirement', { exact: true }).selectOption(taskRow.requirementId);
   const relinkResponse = page.waitForResponse(response => response.url().endsWith(`/api/feedback/${sourceFeedback.id}`) && response.request().method() === 'PATCH');
