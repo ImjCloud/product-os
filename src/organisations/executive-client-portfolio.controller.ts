@@ -1,0 +1,81 @@
+import { Controller, ForbiddenException, Get, Req, UseGuards } from '@nestjs/common';
+import { PrismaService } from '../database/prisma.service';
+import { BearerAuthGuard } from '../auth/bearer-auth.guard';
+import { AuthenticatedRequest } from '../auth/organisation.guard';
+import { visibleActionItemFilter } from '../action-items/action-item-access';
+
+const EXECUTIVE_FUNCTIONS = ['CEO', 'CIO', 'EXECUTIVE'] as const;
+const MS_PER_YEAR = 365.25 * 86400 * 1000;
+
+/**
+ * Across-client portfolio is limited to organisations where the current user
+ * was explicitly assigned an executive job function. It never enumerates
+ * organisations merely because the user can sign in.
+ */
+@Controller('executive')
+@UseGuards(BearerAuthGuard)
+export class ExecutiveClientPortfolioController {
+  constructor(private readonly prisma: PrismaService) {}
+
+  @Get('clients')
+  async clients(@Req() req: AuthenticatedRequest) {
+    const userId = req.user!.sub!;
+    const roles = await this.prisma.membership.findMany({
+      where: { userId, businessRole: { in: [...EXECUTIVE_FUNCTIONS] } },
+      select: { organisationId: true },
+    });
+    const ids = roles.map(role => role.organisationId);
+    if (!ids.length) throw new ForbiddenException('Executive access is required.');
+    const [organisations, tasks] = await Promise.all([
+      this.prisma.organisation.findMany({
+        where: { id: { in: ids } },
+        select: {
+          id: true, name: true, createdAt: true,
+          clientProfile: { select: { contactName: true, email: true, phone: true, website: true, relationshipStartedAt: true, notes: true } },
+          products: { select: { id: true, archivedAt: true, createdAt: true } },
+        },
+        orderBy: { name: 'asc' },
+      }),
+      this.prisma.actionItem.groupBy({
+        by: ['organisationId', 'status'],
+        where: { organisationId: { in: ids }, ...visibleActionItemFilter(userId) },
+        _count: { _all: true },
+      }),
+    ]);
+    const grouped = new Map<string, { open: number; done: number }>();
+    for (const task of tasks) {
+      const counts = grouped.get(task.organisationId) || { open: 0, done: 0 };
+      if (task.status === 'DONE') counts.done += task._count._all;
+      else counts.open += task._count._all;
+      grouped.set(task.organisationId, counts);
+    }
+    const now = Date.now();
+    const clients = organisations.map(org => {
+      const started = org.clientProfile?.relationshipStartedAt;
+      const years = started ? Math.max(0, Math.floor((now - started.getTime()) / MS_PER_YEAR)) : null;
+      const projectCount = org.products.length;
+      // An indicative, transparent relationship index, not a profitability rating.
+      // No tenure points are assumed when the start date has not been recorded.
+      const relationshipIndex = Math.min(100, (years || 0) * 5 + projectCount * 3);
+      const activeProjects = org.products.filter(project => !project.archivedAt).length;
+      return {
+        id: org.id, name: org.name, profile: org.clientProfile,
+        tenureYears: years, relationshipIndex,
+        projects: projectCount, activeProjects, archivedProjects: projectCount - activeProjects,
+        tasks: grouped.get(org.id) || { open: 0, done: 0 },
+      };
+    });
+    return {
+      generatedAt: new Date(now).toISOString(),
+      clients: clients.sort((a, b) => b.relationshipIndex - a.relationshipIndex || a.name.localeCompare(b.name)),
+      totals: {
+        clients: clients.length,
+        projects: clients.reduce((sum, client) => sum + client.projects, 0),
+        activeProjects: clients.reduce((sum, client) => sum + client.activeProjects, 0),
+        archivedProjects: clients.reduce((sum, client) => sum + client.archivedProjects, 0),
+        openTasks: clients.reduce((sum, client) => sum + client.tasks.open, 0),
+        markedDone: clients.reduce((sum, client) => sum + client.tasks.done, 0),
+      },
+    };
+  }
+}
