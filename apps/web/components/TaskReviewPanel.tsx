@@ -7,8 +7,8 @@ type PendingReview = { id: string; targetId: string; title: string; requesterUse
 type ReviewList = { enabled: boolean; manager?: boolean; assigned: AssignedTask[]; pending: PendingReview[] };
 
 export default function TaskReviewPanel({
-  productId, organisationId, token, canWrite, onChanged,
-}: { productId: string; organisationId: string; token: string; canWrite: boolean; onChanged: () => Promise<void> }) {
+  productId, organisationId, token, canWrite, recordRevision, onChanged,
+}: { productId: string; organisationId: string; token: string; canWrite: boolean; recordRevision: number; onChanged: () => Promise<void> }) {
   const [data, setData] = useState<ReviewList | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -23,7 +23,7 @@ export default function TaskReviewPanel({
       .then(result => { if (!controller.signal.aborted) setData(result); })
       .catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load task reviews.'); });
     return () => controller.abort();
-  }, [productId, organisationId, token, revision]);
+  }, [productId, organisationId, token, revision, recordRevision]);
 
   async function act(path: string, method: 'POST' | 'PATCH', payload: unknown) {
     if (!canWrite || busy) return;
