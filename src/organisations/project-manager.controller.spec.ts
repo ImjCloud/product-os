@@ -10,7 +10,7 @@ describe('Project manager handoff', () => {
   let tx: any, db: any, controller: ProjectManagerController;
   beforeEach(() => {
     tx = {
-      $executeRaw: jest.fn().mockResolvedValue(1),
+      $queryRaw: jest.fn().mockResolvedValue([{ id: productId }]),
       membership: { findUnique: jest.fn().mockResolvedValueOnce({ businessRole: 'BUSINESS_ANALYST' }).mockResolvedValueOnce({
         businessRole: 'PROJECT_MANAGER', user: { id: 'pm-a', name: 'Project Manager', email: 'pm@example.test' },
       }) },
