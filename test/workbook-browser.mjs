@@ -195,6 +195,8 @@ try {
   });
   check(unassignedManagerAttempt.status === 403, 'Unassigned project managers cannot browse another project documents');
   await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.getByLabel('Active project or product', { exact: true }).locator('option').filter({ hasText: /^Workbook browser product$/ }).waitFor({ state: 'attached' });
+  await selectProduct(page, { label: product.name });
   await page.getByRole('heading', { name: product.name, exact: true }).waitFor();
   await navigate(page, 'Delivery', 'Project documents');
   await page.getByRole('heading', { name: 'Project documents', exact: true }).first().waitFor();
