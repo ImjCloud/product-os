@@ -219,6 +219,7 @@ model Membership {
 
 model Product {
   id                        String                     @id @default(cuid())
+  projectManagerId          String?
   organisationId            String
   name                      String
   description               String?
