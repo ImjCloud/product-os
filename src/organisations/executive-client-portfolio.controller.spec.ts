@@ -27,7 +27,7 @@ describe('Cross-organisation executive clients', () => {
     const result = await controller.clients(request);
     expect(result.totals).toMatchObject({ clients: 1, projects: 2, activeProjects: 1, archivedProjects: 1, openTasks: 4, markedDone: 6 });
     expect(result.clients[0].relationshipIndex).toBeGreaterThanOrEqual(6);
-    expect(db.membership.findMany).toHaveBeenCalledWith({ where: { userId: 'executive-a', businessRole: { in: ['CEO','CIO','EXECUTIVE'] } }, select: { organisationId: true } });
+    expect(db.membership.findMany).toHaveBeenCalledWith({ where: { userId: 'executive-a', role: { not: 'ROLE_ADMIN' }, businessRole: { in: ['CEO','CIO','EXECUTIVE'] } }, select: { organisationId: true } });
     expect(db.organisation.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['org-a'] } } }));
     expect(db.actionItem.groupBy).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
       organisationId: { in: ['org-a'] },
