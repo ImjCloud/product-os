@@ -8,8 +8,8 @@ type Assignment = { projectId: string; projectManagerId: string | null; manager:
 type Candidate = { userId: string; user: Manager };
 
 export default function ProjectManagerHandoff({
-  projectId, organisationId, token, canAssign,
-}: { projectId: string; organisationId: string; token: string; canAssign: boolean }) {
+  projectId, organisationId, token, canAssign, onAssigned,
+}: { projectId: string; organisationId: string; token: string; canAssign: boolean; onAssigned?: (managerId: string | null) => void }) {
   const [assignment, setAssignment] = useState<Assignment | null>(null);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [selection, setSelection] = useState('');
@@ -42,7 +42,7 @@ export default function ProjectManagerHandoff({
       const next = await api<Assignment>(
         `/products/${projectId}/project-manager`, json('PATCH', { projectManagerId: selection }), organisationId, token,
       );
-      setAssignment(next); setNotice('Project manager assigned and notified.');
+      setAssignment(next); onAssigned?.(next.projectManagerId); setNotice('Project manager assigned and notified.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not assign the project manager.');
     } finally { setSaving(false); }
