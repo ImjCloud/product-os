@@ -208,6 +208,7 @@ model Membership {
   organisationId String
   userId         String
   role           MembershipRole @default(CONTRIBUTOR)
+  businessRole   String?
   createdAt      DateTime       @default(now())
   organisation   Organisation   @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)

@@ -7,6 +7,7 @@ export type OrganisationMember = {
   id: string;
   userId: string;
   role: string;
+  businessRole?: string | null;
   createdAt: string;
   user?: { id: string; name?: string | null; email: string };
 };
@@ -24,6 +25,8 @@ type Props = {
 };
 
 const roles = ['ADMIN', 'PRODUCT_MANAGER', 'CONTRIBUTOR', 'VIEWER'];
+const jobFunctions = ['CEO','CIO','EXECUTIVE','BUSINESS_ANALYST','PROJECT_MANAGER','STAFF'] as const;
+const jobLabel = (role: string) => ({ CEO: 'CEO', CIO: 'CIO', EXECUTIVE: 'Executive', BUSINESS_ANALYST: 'Business analyst', PROJECT_MANAGER: 'Project manager', STAFF: 'Staff' } as Record<string,string>)[role] || role;
 const roleName = (role: string) => ({
   OWNER: 'Owner',
   ADMIN: 'Admin',
@@ -107,11 +110,12 @@ export default function OrganisationPanel({
 
     <section className="panel table-panel">
       <div className="panel-head"><div><h3>Team members ({members.length})</h3><p>Access applies to every project within this organisation.</p></div></div>
-      <div className="table-scroll"><table><thead><tr><th>Person</th><th>Access</th><th>Manage</th></tr></thead><tbody>
+      <div className="table-scroll"><table><thead><tr><th>Person</th><th>Job function</th><th>Access</th><th>Manage</th></tr></thead><tbody>
         {members.map(member => {
           const canManageMember = manager && member.role !== 'OWNER' && !(member.role === 'ADMIN' && !owner) && member.userId !== userId;
           return <tr key={member.id}>
             <td className="primary-cell">{member.user?.name || 'Team member'}<small>{member.user?.email || 'Email unavailable'}{member.userId === userId ? ' · You' : ''}</small></td>
+            <td>{manager && (member.role !== 'OWNER' || owner) ? <select aria-label={'Job function for ' + (member.user?.email || 'team member')} value={member.businessRole || ''} disabled={!!busy} onChange={event => void request(root + '/members/' + encodeURIComponent(member.userId) + '/business-role', 'PATCH', { businessRole: event.target.value || null }, 'Job function updated.', reloadMembers)}><option value="">Not assigned</option>{jobFunctions.map(value => <option value={value} key={value}>{jobLabel(value)}</option>)}</select> : member.businessRole ? jobLabel(member.businessRole) : <span className="muted">Not assigned</span>}</td>
             <td>{canManageMember ? <select id={'role-' + member.id} aria-label={'Role for ' + (member.user?.email || 'team member')} value={member.role} disabled={!!busy} onChange={event => {
                 const next = event.target.value;
                 if (next === 'ADMIN' && !window.confirm('Grant organisation administration to this member?')) return;
@@ -127,10 +131,10 @@ export default function OrganisationPanel({
             </div> : <span className="muted small-text">{member.role === 'OWNER' ? 'Owner' : member.userId === userId ? 'Your account' : 'Managed by owner'}</span>}</td>
           </tr>;
         })}
-        {!members.length && <tr><td colSpan={3}><p role="status">No members to display.</p></td></tr>}
+        {!members.length && <tr><td colSpan={4}><p role="status">No members to display.</p></td></tr>}
       </tbody></table></div>
       <details><summary>What can each role do?</summary>
-        <p className="muted small-text">Owner: organisation settings and all access. Admin: members and shared work, but not owners or other admins. Product manager and contributor: edit shared product work. Viewer: read shared work, follow conversations and manage personal work. Private work remains restricted to authorised people.</p>
+        <p className="muted small-text">Job function (CEO, CIO, Business analyst, Project manager or Staff) identifies responsibilities. Access level still governs existing permissions; these are separate assignments. Owner: organisation settings and all access. Admin: members and shared work, but not owners or other admins. Product manager and contributor: edit shared product work. Viewer: read shared work, follow conversations and manage personal work. Private work remains restricted to authorised people.</p>
       </details>
     </section>
 
