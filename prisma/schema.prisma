@@ -123,6 +123,7 @@ model Organisation {
   slug                      String                     @unique
   createdAt                 DateTime                   @default(now())
   updatedAt                 DateTime                   @updatedAt
+  clientProfile             ClientProfile?
   memberships               Membership[]
   products                  Product[]
   feedback                  Feedback[]
@@ -168,6 +169,18 @@ model Organisation {
   conversationMessages      ConversationMessage[]
   conversationParticipants  ConversationParticipant[]
   notificationPreferences   NotificationPreference[]
+}
+
+model ClientProfile {
+  organisationId        String   @id
+  contactName           String   @default("")
+  email                 String   @default("")
+  phone                 String   @default("")
+  website               String   @default("")
+  relationshipStartedAt DateTime?
+  notes                 String   @default("") @db.Text
+  updatedAt             DateTime @updatedAt
+  organisation          Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
 }
 
 model User {
