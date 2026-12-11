@@ -105,6 +105,11 @@ try {
   organisation = (await api('/organisations', 'POST', { name: `Browser workspace ${suffix}` }, owner.accessToken)).organisation;
   await prisma.membership.create({ data: { organisationId: organisation.id, userId: viewer.user.id, role: 'VIEWER' } });
   const product = await api('/products', 'POST', { name: 'Workbook browser product' }, owner.accessToken, organisation.id);
+  await prisma.initiative.createMany({ data: [
+    { organisationId: organisation.id, productId: product.id, name: 'Active browser initiative', status: 'IN_PROGRESS' },
+    { organisationId: organisation.id, productId: product.id, name: 'Delivered browser initiative', status: 'COMPLETED' },
+    { organisationId: organisation.id, productId: product.id, name: 'Cancelled browser initiative', status: 'CANCELLED' },
+  ] });
   const launch = { headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] };
   if (process.env.CHROMIUM_PACKAGE_PATH) {
     const { default: binary } = await import(pathToFileURL(require.resolve(process.env.CHROMIUM_PACKAGE_PATH)).href);
@@ -118,6 +123,15 @@ try {
   const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
   await login(page, owner.user.email, password); console.log('Browser check: signed in.');
   await page.getByRole('heading', { name: product.name, exact: true }).waitFor();
+  await navigate(page, 'Home', 'Initiatives & milestones');
+  await page.getByRole('heading', { name: 'Initiatives', exact: true }).waitFor();
+  check(await page.getByText('Active browser initiative', { exact: true }).isVisible(), 'Active initiative is visible by default');
+  check(await page.getByText('Delivered browser initiative', { exact: true }).count() === 0 && await page.getByText('Cancelled browser initiative', { exact: true }).count() === 0, 'Finished initiatives do not clutter active delivery');
+  await page.getByRole('button', { name: 'Show completed / cancelled (2)' }).click();
+  check(await page.getByText('Delivered browser initiative', { exact: true }).isVisible() && await page.getByText('Cancelled browser initiative', { exact: true }).isVisible(), 'Finished initiative history can be reopened');
+  await page.getByRole('button', { name: 'Hide completed / cancelled (2)' }).click();
+  check(await page.getByText('Delivered browser initiative', { exact: true }).count() === 0, 'Finished initiative history collapses again');
+  await navigate(page, 'Home', 'Overview');
   for (const [label, target] of [['Requests', 'Requests & feedback'], ['Requirements', 'Requirements'], ['Tasks', 'Tasks'], ['Releases', 'Releases']]) {
     await page.locator('button.stat-card').filter({ hasText: label }).click();
     await page.getByRole('heading', { name: target, exact: true }).first().waitFor(); checks += 1;
