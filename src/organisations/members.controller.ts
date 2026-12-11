@@ -4,14 +4,16 @@ import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
 import { assertCanWrite } from '../auth/roles';
 const addSchema = z.object({ email: z.string().email().max(254), role: z.enum(['ADMIN','ROLE_ADMIN','PRODUCT_MANAGER','CONTRIBUTOR','VIEWER']).default('CONTRIBUTOR') }).strict();
-const roleSchema = z.object({ role: z.enum(['ADMIN','PRODUCT_MANAGER','CONTRIBUTOR','VIEWER']) }).strict();
+const roleSchema = z.object({ role: z.enum(['ADMIN','ROLE_ADMIN','PRODUCT_MANAGER','CONTRIBUTOR','VIEWER']) }).strict();
 export const businessRoleSchema = z.object({ businessRole: z.enum(['CEO','CIO','EXECUTIVE','BUSINESS_ANALYST','PROJECT_MANAGER','STAFF']).nullable() }).strict();
 @Controller('organisations/:organisationId/members')
 @UseGuards(OrganisationGuard)
 export class MembersController {
   constructor(private readonly prisma: PrismaService) {}
   private assertSelected(req: AuthenticatedRequest, id: string) { if (req.organisationMembership!.organisationId !== id) throw new ForbiddenException('Organisation does not match the selected organisation.'); }
-  @Get() @SetMetadata('allowRoleAdministrator', true) async list(@Req() req: AuthenticatedRequest, @Param('organisationId') id: string) { this.assertSelected(req,id); return this.prisma.membership.findMany({ where: { organisationId: id }, include: { user: { select: { id: true, email: true, name: true } } }, orderBy: [{ role: 'asc' }, { createdAt: 'asc' }] }); }
+  @Get()
+  @SetMetadata('allowRoleAdministrator', true)
+  async list(@Req() req: AuthenticatedRequest, @Param('organisationId') id: string) { this.assertSelected(req,id); return this.prisma.membership.findMany({ where: { organisationId: id }, include: { user: { select: { id: true, email: true, name: true } } }, orderBy: [{ role: 'asc' }, { createdAt: 'asc' }] }); }
   // Searchable source for the BA's later project-owner assignment flow.
   @Get('project-managers')
   async projectManagers(@Req() req: AuthenticatedRequest, @Param('organisationId') id: string) {
