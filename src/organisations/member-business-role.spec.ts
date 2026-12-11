@@ -44,7 +44,7 @@ describe('Organisation job function administration', () => {
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
-  it('does not let admins change the owner's job function', async () => {
+  it("does not let admins change the owner's job function", async () => {
     tx.membership.findUnique.mockResolvedValueOnce({ id: 'owner-membership', userId: 'owner-1', role: 'OWNER', businessRole: null });
     await expect(controller.updateBusinessRole(admin, organisationId, 'owner-1', { businessRole: 'CEO' })).rejects.toThrow(ForbiddenException);
     expect(tx.membership.update).not.toHaveBeenCalled();
