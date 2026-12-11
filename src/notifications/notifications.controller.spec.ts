@@ -20,6 +20,12 @@ describe('My Work and notification boundaries', () => {
     await expect(new NotificationsController(prisma).inbox(req, { page: '0' })).rejects.toBeInstanceOf(BadRequestException);
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
+  it('resolves a project assignment only when the target is active and in the organisation', async () => {
+    const tx: any = { product: { findFirst: jest.fn().mockResolvedValueOnce({ id: 'project-a' }).mockResolvedValueOnce(null) } };
+    await expect(resolveNotificationTarget(tx, 'org-a', 'manager-a', 'Product', 'project-a')).resolves.toEqual({ entityType: 'Product', entityId: 'project-a', productId: 'project-a' });
+    expect(tx.product.findFirst).toHaveBeenCalledWith({ where: { id: 'project-a', organisationId: 'org-a', archivedAt: null }, select: { id: true } });
+    await expect(resolveNotificationTarget(tx, 'org-a', 'manager-a', 'Product', 'project-b')).resolves.toBeNull();
+  });
   it('never treats an unsupported stored entity type as an executable destination', async () => {
     expect(await resolveNotificationTarget({} as any, 'org-a', 'user-b', 'javascript:alert(1)', 'anything')).toBeNull();
   });

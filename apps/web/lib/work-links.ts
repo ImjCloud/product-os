@@ -1,9 +1,10 @@
-export type WorkTab = 'Action items' | 'Approvals' | 'Notifications' | 'Personal Tracking' | 'Requirements' | 'Releases' | 'Feedback' | 'Initiative command' | 'Analysis registers' | 'Delivery analysis' | 'Evidence Centre' | 'UAT management' | 'Conversations' | 'Deployment operations';
+export type WorkTab = 'Overview' | 'Action items' | 'Approvals' | 'Notifications' | 'Personal Tracking' | 'Requirements' | 'Releases' | 'Feedback' | 'Initiative command' | 'Analysis registers' | 'Delivery analysis' | 'Evidence Centre' | 'UAT management' | 'Conversations' | 'Deployment operations';
 export type WorkRecordKind = 'decisions' | 'risks' | 'dependencies' | 'stakeholders' | 'issues' | 'change-requests' | 'process-analyses' | 'test-cases' | 'benefits';
 export type WorkTarget = { entityType: string; entityId: string; productId: string; trackerId?: string };
 export type OpenWork = (tab: WorkTab, recordId?: string, productId?: string, trackerId?: string, recordKind?: WorkRecordKind) => void;
 
 const destinations: Record<string, { tab: WorkTab; kind?: WorkRecordKind; recordType?: string }> = {
+  Product: { tab: 'Overview' },
   ActionItem: { tab: 'Action items', recordType: 'ACTION_ITEM' },
   ApprovalRequest: { tab: 'Approvals' },
   PersonalActionItem: { tab: 'Personal Tracking' },
