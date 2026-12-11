@@ -143,6 +143,7 @@ model Organisation {
   initiatives               Initiative[]
   workflowStages            WorkflowStage[]
   workflowTransitions       WorkflowTransition[]
+  projectDocuments          ProjectDocument[]
   documentImports           DocumentImport[]
   documentCandidates        DocumentCandidate[]
   decisions                 Decision[]
@@ -250,6 +251,7 @@ model Product {
   digestSnapshots           DigestSnapshot[]
   initiatives               Initiative[]
   workflowStages            WorkflowStage[]
+  projectDocuments          ProjectDocument[]
   documentImports           DocumentImport[]
   documentCandidates        DocumentCandidate[]
   decisions                 Decision[]
@@ -804,6 +806,26 @@ enum DocumentCandidateStatus {
   APPROVED
   REJECTED
   IMPORTED
+}
+
+model ProjectDocument {
+  id             String       @id @default(cuid())
+  organisationId String
+  productId      String
+  uploadedById   String
+  title          String
+  documentType   String
+  fileName       String
+  mimeType       String
+  fileSize       Int
+  fileHash       String
+  fileContent    Bytes
+  createdAt      DateTime     @default(now())
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  product        Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, fileHash])
+  @@index([organisationId, productId, createdAt])
 }
 
 model DocumentImport {
