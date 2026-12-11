@@ -28,10 +28,11 @@ export class OrganisationsController {
     if (!membership) throw new ForbiddenException('Organisation membership is required.');
     const products = await this.prisma.product.findMany({ where: { organisationId, archivedAt: null }, select: { id: true, name: true, description: true, updatedAt: true }, orderBy: { updatedAt: 'desc' } });
     const ids = products.map(p => p.id);
-    if (!ids.length) return { generatedAt: new Date().toISOString(), totals: { products: 0, initiatives: 0, actionsOpen: 0, actionsOverdue: 0, risksOpen: 0, issuesOpen: 0, decisionsPending: 0, dependenciesOpen: 0, changesPending: 0 }, products: [], attentionItems: [] };
-    const [initiatives, actions, risks, issues, decisions, dependencies, changes] = await Promise.all([
+    if (!ids.length) return { generatedAt: new Date().toISOString(), totals: { products: 0, initiatives: 0, actionsOpen: 0, actionsDone: 0, actionsOverdue: 0, risksOpen: 0, issuesOpen: 0, decisionsPending: 0, dependenciesOpen: 0, changesPending: 0 }, products: [], attentionItems: [] };
+    const [initiatives, actions, doneActions, risks, issues, decisions, dependencies, changes] = await Promise.all([
       this.prisma.initiative.groupBy({ by: ['productId'], where: { organisationId, productId: { in: ids }, status: { notIn: ['COMPLETED', 'CANCELLED'] } }, _count: { _all: true } }),
       this.prisma.actionItem.findMany({ where: { organisationId, productId: { in: ids }, ...visibleActionItemFilter(userId), status: { not: 'DONE' } }, select: { productId: true, dueAt: true } }),
+      this.prisma.actionItem.groupBy({ by: ['productId'], where: { organisationId, productId: { in: ids }, ...visibleActionItemFilter(userId), status: 'DONE' }, _count: { _all: true } }),
       this.prisma.risk.groupBy({ by: ['productId'], where: { organisationId, productId: { in: ids }, status: { notIn: ['CLOSED', 'ACCEPTED'] } }, _count: { _all: true } }),
       this.prisma.issue.groupBy({ by: ['productId'], where: { organisationId, productId: { in: ids }, status: { notIn: ['RESOLVED', 'CLOSED'] } }, _count: { _all: true } }),
       this.prisma.decision.groupBy({ by: ['productId'], where: { organisationId, productId: { in: ids }, status: { in: ['PROPOSED', 'DEFERRED'] } }, _count: { _all: true } }),
@@ -57,7 +58,7 @@ export class OrganisationsController {
       ...attentionChanges.map(x => ({ ...x, kind: 'change', label: 'Pending change request', target: 'Analysis registers', registerKind: 'change-requests', productName: productNames.get(x.productId) || '' })),
     ].slice(0, 40);
     const map = (rows: any[]) => Object.fromEntries(rows.map(row => [row.productId, row._count._all]));
-    const byProduct = { initiatives: map(initiatives), risks: map(risks), issues: map(issues), decisions: map(decisions), dependencies: map(dependencies), changes: map(changes) };
+    const byProduct = { initiatives: map(initiatives), done: map(doneActions), risks: map(risks), issues: map(issues), decisions: map(decisions), dependencies: map(dependencies), changes: map(changes) };
     const taskCounts = new Map<string, { open: number; overdue: number }>();
     for (const action of actions) {
       const counts = taskCounts.get(action.productId) || { open: 0, overdue: 0 };
@@ -70,6 +71,7 @@ export class OrganisationsController {
       counts: {
         initiatives: byProduct.initiatives[product.id] || 0,
         actionsOpen: taskCounts.get(product.id)?.open || 0,
+        actionsDone: byProduct.done[product.id] || 0,
         actionsOverdue: taskCounts.get(product.id)?.overdue || 0,
         risksOpen: byProduct.risks[product.id] || 0,
         issuesOpen: byProduct.issues[product.id] || 0,
@@ -78,7 +80,7 @@ export class OrganisationsController {
         changesPending: byProduct.changes[product.id] || 0,
       },
     }));
-    const keys = ['initiatives','actionsOpen','actionsOverdue','risksOpen','issuesOpen','decisionsPending','dependenciesOpen','changesPending'];
+    const keys = ['initiatives','actionsOpen','actionsDone','actionsOverdue','risksOpen','issuesOpen','decisionsPending','dependenciesOpen','changesPending'];
     const totals: Record<string, number> = { products: rows.length };
     for (const key of keys) totals[key] = rows.reduce((sum, row) => sum + Number((row.counts as any)[key] || 0), 0);
     return { generatedAt: now.toISOString(), totals, products: rows, attentionItems };
