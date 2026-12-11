@@ -145,6 +145,8 @@ try {
   await login(staffPage, staff.user.email, password);
   await selectProduct(staffPage, { label: managedProject.name });
   await navigate(staffPage, 'My Work', 'Tasks');
+  check(await staffPage.getByRole('button', { name: 'Edit task', exact: true }).isDisabled(), 'Assigned staff cannot edit shared task details in a managed project');
+  check(await staffPage.getByLabel('Status for task Review my completed handoff').locator('option[value="DONE"]').count() === 0, 'Managed staff cannot bypass approval with the Done status selector');
   await staffPage.getByRole('button', { name: 'Submit completed work', exact: true }).click();
   await staffPage.getByText('Awaiting project manager review', { exact: true }).waitFor();
   const pmPage = await context.newPage(); pmPage.on('pageerror', error => errors.push(error.message));

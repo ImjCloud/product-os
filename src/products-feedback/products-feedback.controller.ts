@@ -39,7 +39,7 @@ export class ProductsFeedbackController {
     return this.prisma.product.findMany({
       where: { organisationId: req.organisationMembership!.organisationId, archivedAt: null },
       orderBy: { createdAt: 'desc' },
-      select: { id: true, name: true, description: true, createdAt: true, updatedAt: true },
+      select: { id: true, name: true, description: true, projectManagerId: true, createdAt: true, updatedAt: true },
     });
   }
 
