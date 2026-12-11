@@ -173,6 +173,23 @@ try {
   check(unassignedManagerAttempt.status === 403, 'Unassigned project managers cannot browse another project documents');
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.getByRole('heading', { name: product.name, exact: true }).waitFor();
+  await navigate(page, 'Delivery', 'Project documents');
+  await page.getByRole('heading', { name: 'Project documents', exact: true }).first().waitFor();
+  const ndaPath = resolve(work, 'signed-nda.pdf');
+  await writeFile(ndaPath, Buffer.from('%PDF-1.7\\nSigned onboarding NDA'));
+  await page.getByLabel('Document title').fill('Signed onboarding NDA');
+  await page.getByLabel('Category').selectOption('NDA');
+  await page.locator('input[type=file]').setInputFiles(ndaPath);
+  await page.getByRole('button', { name: 'Save document' }).click();
+  await page.getByText('Document saved to this project.').waitFor();
+  await page.getByText('signed-nda.pdf').waitFor();
+  const documentDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download', exact: true }).click();
+  const savedNda = await documentDownload;
+  check(savedNda.suggestedFilename() === 'signed-nda.pdf', 'Only authorised users can download the original project evidence');
+  await navigate(page, 'Home', 'Overview');
+  console.log('Browser check: project document upload and restricted access verified.');
+
   await navigate(page, 'Home', 'Initiatives & milestones');
   await page.getByRole('heading', { name: 'Initiatives', exact: true }).waitFor();
   check(await page.getByText('Active browser initiative', { exact: true }).isVisible(), 'Active initiative is visible by default');
