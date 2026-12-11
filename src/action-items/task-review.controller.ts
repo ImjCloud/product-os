@@ -55,6 +55,8 @@ export class TaskReviewController {
       const task = await tx.actionItem.findFirst({ where: { id: taskId, organisationId, productId: located.productId, visibility: 'SHARED', assigneeId: userId } });
       if (!project || !task) throw new NotFoundException('Task or project not available.');
       if (!project.projectManagerId) throw new BadRequestException('Assign a project manager before submitting work for review.');
+      const reviewer = await tx.membership.findUnique({ where: { organisationId_userId: { organisationId, userId: project.projectManagerId } }, select: { businessRole: true } });
+      if (reviewer?.businessRole !== 'PROJECT_MANAGER') throw new BadRequestException('The project manager is no longer designated. Ask the BA to reassign project ownership.');
       if (project.projectManagerId === userId) throw new BadRequestException('A task cannot be self-approved by its assignee. Reassign it to another member.');
       if (task.status === 'DONE') throw new BadRequestException('Task has already been completed.');
       const pending = await tx.approvalRequest.findFirst({ where: { organisationId, productId: located.productId, targetType: TASK_REVIEW, targetId: taskId, status: 'PENDING' } });
@@ -91,6 +93,7 @@ export class TaskReviewController {
       if (!task) throw new NotFoundException('Task not found.');
       const pending = await tx.approvalRequest.findFirst({ where: { organisationId, productId: located.productId, targetType: TASK_REVIEW, targetId: taskId, approverUserId: userId, status: 'PENDING' } });
       if (!pending) throw new BadRequestException('No task completion is awaiting your review.');
+      if (task.assigneeId !== pending.requesterUserId) throw new BadRequestException('The task was reassigned after submission. Ask its current assignee to submit fresh evidence.');
       if (pending.requesterUserId === userId) throw new ForbiddenException('You cannot approve your own submitted task.');
       const approved = parsed.data.decision === 'APPROVED';
       if (approved && task.status === 'DONE') throw new BadRequestException('Task is already marked done.');
