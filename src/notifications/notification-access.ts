@@ -5,7 +5,7 @@ import { visiblePersonalActionFilter, visiblePersonalTrackerFilter } from '../pe
 
 // Null marks a target with a dedicated access rule below; shared targets name their Prisma delegate.
 const targetModels = {
-  ActionItem: null, ApprovalRequest: 'approvalRequest', PersonalActionItem: null, PersonalTracker: null,
+  Product: null, ActionItem: null, ApprovalRequest: 'approvalRequest', PersonalActionItem: null, PersonalTracker: null,
   Requirement: 'requirement', Feedback: 'feedback', Release: 'release', Initiative: 'initiative',
   Decision: 'decision', Risk: 'risk', Dependency: 'dependency', Stakeholder: 'stakeholder',
   Issue: 'issue', ChangeRequest: 'changeRequest', ProcessAnalysis: 'processAnalysis', TestCase: 'testCase',
@@ -27,7 +27,9 @@ export function visibleNotificationSql(organisationId: string, userId: string) {
   ))`);
   return Prisma.sql`n."organisationId" = ${organisationId} AND n."userId" = ${userId} AND (
     n."entityType" IS NULL OR n."entityType" NOT IN (${Prisma.join(NOTIFICATION_TARGET_TYPES)})
-    OR (n."entityType" = 'ActionItem' AND EXISTS (
+    OR (n."entityType" = 'Product' AND EXISTS (
+      SELECT 1 FROM "Product" p WHERE p.id = n."entityId" AND p."organisationId" = ${organisationId} AND p."archivedAt" IS NULL
+    )) OR (n."entityType" = 'ActionItem' AND EXISTS (
       SELECT 1 FROM "ActionItem" a JOIN "Product" p ON p.id = a."productId"
       WHERE a.id = n."entityId" AND a."organisationId" = ${organisationId}
         AND (a.visibility = 'SHARED' OR a."createdById" = ${userId})
@@ -72,7 +74,10 @@ export async function resolveNotificationTarget(db: Db, organisationId: string, 
   if (!entityType || !entityId || !(NOTIFICATION_TARGET_TYPES as readonly string[]).includes(entityType)) return null;
   const product = { organisationId, archivedAt: null };
   let row: { productId: string; trackerId?: string } | null = null;
-  if (entityType === 'ActionItem') {
+  if (entityType === 'Product') {
+    const found = await db.product.findFirst({ where: { id: entityId, organisationId, archivedAt: null }, select: { id: true } });
+    if (found) row = { productId: found.id };
+  } else if (entityType === 'ActionItem') {
     row = await db.actionItem.findFirst({ where: { id: entityId, organisationId, ...visibleActionItemFilter(userId), product }, select: { productId: true } });
   } else if (entityType === 'PersonalTracker') {
     row = await db.personalTracker.findFirst({ where: { id: entityId, ...visiblePersonalTrackerFilter(organisationId, userId), product }, select: { productId: true } });
