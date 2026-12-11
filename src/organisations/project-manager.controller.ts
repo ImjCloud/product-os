@@ -62,6 +62,10 @@ export class ProjectManagerController {
         where: { id: productId },
         data: { projectManagerId: parsed.data.projectManagerId },
       });
+      const transferred = await tx.approvalRequest.updateMany({
+        where: { organisationId, productId, targetType: 'TASK_COMPLETION', status: 'PENDING' },
+        data: { approverUserId: parsed.data.projectManagerId },
+      });
       await tx.auditLog.create({
         data: {
           organisationId, actorUserId: userId, entityType: 'Product', entityId: productId,
@@ -70,6 +74,7 @@ export class ProjectManagerController {
           after: { projectManagerId: updated.projectManagerId },
         },
       });
+      if (transferred.count) await tx.auditLog.create({ data: { organisationId, actorUserId: userId, entityType: 'Product', entityId: productId, action: 'TASK_REVIEWS_REASSIGNED', after: { count: transferred.count, approverUserId: parsed.data.projectManagerId } } });
       await tx.notification.create({
         data: {
           organisationId, userId: parsed.data.projectManagerId, type: 'PROJECT_MANAGER_ASSIGNED',
