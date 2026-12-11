@@ -13,6 +13,7 @@ import { LegacyImportController } from './legacy-import/legacy-import.controller
 import { NotificationsModule } from './notifications/notifications.module';
 import { InitiativesModule } from './initiatives/initiatives.module';
 import { DocumentIntelligenceModule } from './document-intelligence/document-intelligence.module';
+import { ProjectDocumentsModule } from './project-documents/project-documents.module';
 import { AnalysisRegistersModule } from './analysis-registers/analysis-registers.module';
 import { AnalysisDeliveryModule } from './analysis-delivery/analysis-delivery.module';
 import { EvidenceModule } from './evidence/evidence.module';
@@ -24,7 +25,7 @@ import { ConversationsModule } from './conversations/conversations.module';
 import { NotificationDeliveryModule } from './notification-delivery/notification-delivery.module';
 
 @Module({
-  imports: [DatabaseModule, AuthModule, OrganisationsModule, ProductsFeedbackModule, RequirementsModule, ReleasesModule, MetricsModule, AuditModule, ActionItemsModule, NotificationsModule, InitiativesModule, DocumentIntelligenceModule, AnalysisRegistersModule, AnalysisDeliveryModule, EvidenceModule, ApprovalsModule, WorkspaceIntelligenceModule, PersonalTrackingModule, ConversationsModule, NotificationDeliveryModule],
+  imports: [DatabaseModule, AuthModule, OrganisationsModule, ProductsFeedbackModule, RequirementsModule, ReleasesModule, MetricsModule, AuditModule, ActionItemsModule, NotificationsModule, InitiativesModule, DocumentIntelligenceModule, ProjectDocumentsModule, AnalysisRegistersModule, AnalysisDeliveryModule, EvidenceModule, ApprovalsModule, WorkspaceIntelligenceModule, PersonalTrackingModule, ConversationsModule, NotificationDeliveryModule],
   controllers: [HealthController, LegacyImportController, WorkbookController],
 })
 export class AppModule {}
