@@ -90,6 +90,18 @@ try {
   check(await ownerPage.locator('#workspace-navigation').count()===0,'Company setup owner has no product navigation.');
   check(await ownerPage.getByLabel('Workspace',{exact:true}).count()===0,'Company setup owner has no workspace switcher.');
   await ownerPage.getByRole('heading',{name:'Team members (1)',exact:true}).waitFor();
+  const invitation = ownerPage.getByRole('region',{name:'Company join link and requests'});
+  const companyDetails = ownerPage.getByRole('heading',{name:'Organisation details',exact:true});
+  await ownerPage.setViewportSize({width:1320,height:960});
+  const inviteDesktop = await invitation.boundingBox(), detailsDesktop = await companyDetails.boundingBox();
+  check(inviteDesktop.x < detailsDesktop.x,'Desktop setup puts invitations before company details.');
+  if(process.env.OWNER_VISUAL_DIR) await ownerPage.screenshot({path:process.env.OWNER_VISUAL_DIR+'/Company-Owner-Desktop.png',fullPage:true});
+  await ownerPage.setViewportSize({width:390,height:844});
+  const inviteMobile = await invitation.boundingBox(), detailsMobile = await companyDetails.boundingBox();
+  check(inviteMobile.y + inviteMobile.height <= detailsMobile.y && await ownerPage.evaluate(()=>document.documentElement.scrollWidth===window.innerWidth),'Mobile setup stacks without sideways page overflow.');
+  if(process.env.OWNER_VISUAL_DIR) await ownerPage.screenshot({path:process.env.OWNER_VISUAL_DIR+'/Company-Owner-Mobile.png',fullPage:true});
+  await ownerPage.setViewportSize({width:1320,height:960});
+
   await ownerPage.getByRole('button',{name:'Edit organisation name'}).click();
   await ownerPage.getByLabel('Organisation name',{exact:true}).fill('Acme Pilot '+tag+' Updated');
   await ownerPage.getByRole('button',{name:'Save name'}).click();
@@ -194,7 +206,11 @@ try {
   check((await request('/organisations','POST',{kind:'personal',name:'Approved blocked '+tag},staff.accessToken)).status===403,'An approved company email cannot create a personal workspace.');
   check(await prisma.auditLog.count({where:{organisationId:companyId,action:'COMPANY_JOIN_APPROVED'}})===2,'Approvals were recorded in the company audit trail.');
 
-  await ownerPage.getByRole('button',{name:'Replace join link'}).click();
+  ownerPage.once('dialog', dialog => dialog.dismiss());
+  await ownerPage.getByRole('button',{name:'Generate new link',exact:true}).click();
+  check((await request('/company-join/inspect','POST',{token:joinToken})).status===201,'Cancelling new-link generation keeps the current link active.');
+  ownerPage.once('dialog', dialog => dialog.accept());
+  await ownerPage.getByRole('button',{name:'Generate new link',exact:true}).click();
   await ownerPage.waitForFunction(old => document.querySelector('input[readonly]')?.value !== old, link.href);
   check((await request('/company-join/inspect','POST',{token:joinToken})).status===404,'The replaced link no longer accepts new requests.');
   const newLink = new URL(await linkInput.inputValue());

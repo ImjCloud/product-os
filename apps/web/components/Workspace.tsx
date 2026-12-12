@@ -329,9 +329,9 @@ export default function Workspace(){
  if(!sessionReady||(token&&!membershipsReady))return <main className="auth-shell"><p role="status">Opening your Product OS workspace…</p></main>;
  if(token&&user&&companySetupOnly)return <main className="company-owner-screen">
   <header className="company-owner-header">
-   <div className="brand-mark" aria-hidden="true">P</div>
-   <div><div className="eyebrow">PRODUCT OS / COMPANY SETUP</div><h1>Organisation &amp; team</h1></div>
-   <button className="secondary" type="button" onClick={signOut}>Sign out</button>
+   <div className="company-owner-brand"><div className="brand-mark" aria-hidden="true">P</div><strong>Product OS</strong><span>Company setup</span></div>
+   <button className="secondary company-owner-signout" type="button" onClick={signOut}><Icon name="logout"/> Sign out</button>
+   <div className="company-owner-heading"><h1>Organisation &amp; team</h1><p>Invite colleagues, approve requests and give each person the right role.</p></div>
   </header>
   {error&&<p className="alert error" role="alert">{error}</p>}
   {organisationPanel}

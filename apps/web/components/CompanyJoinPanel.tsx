@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { api, json } from '@/lib/api';
+import Icon from './Icon';
 
 const functions = [
   ['CEO','CEO'], ['CIO','CIO'], ['EXECUTIVE','Executive'], ['BUSINESS_ANALYST','Business analyst'],
@@ -9,8 +10,8 @@ const functions = [
 ] as const;
 type Queue = { expiresAt: string | null; requests: { userId: string; user: { name?: string | null; email: string; emailVerifiedAt: string | null } }[] };
 
-export default function CompanyJoinPanel({ organisationId, token, onApproved }: {
-  organisationId: string; token: string; onApproved: () => Promise<void>;
+export default function CompanyJoinPanel({ organisationId, token, onApproved, setupOnly }: {
+  organisationId: string; token: string; onApproved: () => Promise<void>; setupOnly?: boolean;
 }) {
   const [queue, setQueue] = useState<Queue | null>(null);
   const [url, setUrl] = useState('');
@@ -38,23 +39,34 @@ export default function CompanyJoinPanel({ organisationId, token, onApproved }: 
     finally { setBusy(false); }
   }
   const active = !!queue?.expiresAt && new Date(queue.expiresAt).getTime() > Date.now();
-  return <section className="panel form-panel" aria-label="Company join link and requests">
-    <div className="panel-head"><div><h3>Join your organisation</h3><p>Share one link with your team. Nobody gets project access until you approve their request and assign a job function.</p></div></div>
+  return <section className={setupOnly ? "panel form-panel company-owner-invite" : "panel form-panel"} aria-label="Company join link and requests">
+    <div className="panel-head"><div>
+      {setupOnly&&<div className="owner-section-icon"><Icon name="link"/></div>}
+      <h3>{setupOnly?'Invite your team':'Join your organisation'}</h3>
+      <p>{setupOnly?'Share a join link. Teammates wait for your approval and role assignment.':'Share one link with your team. Nobody gets project access until you approve their request and assign a job function.'}</p>
+    </div>{setupOnly&&queue&&<span className={active?'pill green':'pill'}>{active?'Link active':'No active link'}</span>}</div>
     {error && <p className="alert error" role="alert">{error}</p>}
     {notice && <p className="alert success" role="status">{notice}</p>}
     <div className="row-actions">
-      <button type="button" className="primary" disabled={busy} onClick={() => void action(async () => {
-        const result = await api<{ token: string }>(linkPath, { method: 'POST' }, undefined, token);
-        setUrl(window.location.origin + '/join/' + result.token); await refresh();
-      })}>{active ? 'Replace join link' : 'Generate join link'}</button>
+      <button type="button" className={url ? 'secondary' : 'primary'} disabled={busy || !queue} onClick={() => {
+        if (active && !window.confirm('Generate a new join link? The active link will stop accepting new requests. Existing requests will stay.')) return;
+        void action(async () => {
+          const result = await api<{ token: string }>(linkPath, { method: 'POST' }, undefined, token);
+          setUrl(window.location.origin + '/join/' + result.token); await refresh();
+        });
+      }}>{active ? 'Generate new link' : 'Generate join link'}</button>
       {active && <button type="button" className="secondary" disabled={busy} onClick={() => void action(async () => {
         await api(linkPath, { method: 'DELETE' }, undefined, token); setUrl(''); await refresh(); setNotice('Join link revoked. Existing requests can still be reviewed.');
       })}>Revoke link</button>}
-      <button type="button" className="secondary" disabled={busy} onClick={() => void action(refresh)}>Refresh requests</button>
+      {!setupOnly&&<button type="button" className="secondary" disabled={busy} onClick={() => void action(refresh)}>Refresh requests</button>}
     </div>
-    {active && <p className="muted">The link expires {new Date(queue!.expiresAt!).toLocaleDateString()}. Replacing it stops the previous link from accepting new requests.</p>}
-    {url && <div className="row-actions"><label>Company join link<input readOnly value={url} /></label><button type="button" className="secondary" onClick={() => void action(async () => { await navigator.clipboard.writeText(url); setNotice('Company join link copied.'); })}>Copy link</button></div>}
-    <h4>Requests awaiting approval{queue ? ' (' + queue.requests.length + ')' : ''}</h4>
+    {active && <p className="muted">The link expires {new Date(queue!.expiresAt!).toLocaleDateString()}.{url ? ' Copy this link to keep sharing it.' : ' To share the active link, use the copy you saved. Generate a new one if you no longer have it.'}</p>}
+    {url && <div className="row-actions"><label>Company join link<input readOnly value={url} /></label><button type="button" className="primary" disabled={busy} onClick={() => void action(async () => { await navigator.clipboard.writeText(url); setNotice('Company join link copied.'); })}>Copy link</button></div>}
+    <div className={setupOnly?'company-owner-requests':undefined}>
+    <div className={setupOnly?'company-owner-requests-head':undefined}>
+      <h4>Requests awaiting approval{queue ? ' (' + queue.requests.length + ')' : ''}</h4>
+      {setupOnly&&<button type="button" className="text-button" disabled={busy} onClick={() => void action(refresh)}>Refresh requests</button>}
+    </div>
     {queue?.requests.length === 0 && <p className="muted">No pending requests.</p>}
     {queue?.requests.map(({ userId, user }) => <form className="stack" aria-label={'Join request from ' + user.email} key={userId} onSubmit={event => {
       event.preventDefault(); const form = new FormData(event.currentTarget);
@@ -73,5 +85,6 @@ export default function CompanyJoinPanel({ organisationId, token, onApproved }: 
         })}>Decline request</button>
       </div>
     </form>)}
+    </div>
   </section>;
 }

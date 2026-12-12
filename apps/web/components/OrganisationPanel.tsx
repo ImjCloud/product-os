@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, json } from '@/lib/api';
 import CompanyJoinPanel from './CompanyJoinPanel';
+import Icon from './Icon';
 
 export type OrganisationMember = {
   id: string;
@@ -90,7 +91,7 @@ export default function OrganisationPanel({
     if (active.current) onMembersChanged(next);
   }
 
-  return <div className="workspace-intelligence">
+  return <div className={setupOnly ? "workspace-intelligence company-owner-panels" : "workspace-intelligence"}>
     {!setupOnly&&<div className="toolbar">
       <div>
         <div className="eyebrow">ORGANISATION / PEOPLE & ACCESS</div>
@@ -101,9 +102,11 @@ export default function OrganisationPanel({
     {error && <div className="alert error" role="alert">{error}<button type="button" className="text-button" onClick={() => setError('')}>Dismiss</button></div>}
     {notice && <p className="alert success" role="status">{notice}</p>}
 
-    {!roleAdmin && <section className="panel form-panel">
-      <div className="panel-head"><div><h3>Organisation details</h3><p>{setupOnly ? 'This is the name teammates will see when they join.' : 'The organisation contains your projects, products and members.'}</p></div></div>
-      <p><strong>{organisationName}</strong> <span className="muted small-text">· {roleName(role)}</span></p>
+    {setupOnly && manager && !isPersonal && <CompanyJoinPanel organisationId={organisationId} token={token} onApproved={reloadMembers} setupOnly />}
+    {!roleAdmin && <section className={setupOnly ? "panel form-panel company-owner-details" : "panel form-panel"}>
+      {setupOnly&&<div className="owner-section-icon"><Icon name="briefcase"/></div>}
+      <div className="panel-head"><div><h3>Organisation details</h3><p>{setupOnly ? 'The name teammates see when they join.' : 'The organisation contains your projects, products and members.'}</p></div></div>
+      <p className={setupOnly?"company-owner-name":undefined}><strong>{organisationName}</strong>{!setupOnly&&<span className="muted small-text"> · {roleName(role)}</span>}</p>
       {owner && (editing ? <form className="stack" onSubmit={event => {
         event.preventDefault();
         void request(root, 'PATCH', { name: name.trim() }, 'Organisation name updated.', result => { onRenamed(result.name); setEditing(false); });
@@ -113,16 +116,14 @@ export default function OrganisationPanel({
       </form> : <div><button type="button" className="secondary" onClick={() => setEditing(true)}>Edit organisation name</button></div>)}
     </section>}
 
-    {setupOnly && manager && !isPersonal && <CompanyJoinPanel organisationId={organisationId} token={token} onApproved={reloadMembers} />}
-
-    <section className="panel table-panel">
-      <div className="panel-head"><div><h3>{roleAdmin ? 'Assign job functions' : `Team members (${members.length})`}</h3><p>{roleAdmin ? 'Assign responsibilities without changing project access.' : 'Manage roles and access for people in this organisation.'}</p></div></div>
+    <section className={setupOnly ? "panel table-panel company-owner-roster" : "panel table-panel"}>
+      <div className="panel-head">{setupOnly&&<div className="owner-section-icon"><Icon name="users"/></div>}<div><h3>{roleAdmin ? 'Assign job functions' : `Team members (${members.length})`}</h3><p>{roleAdmin ? 'Assign responsibilities without changing project access.' : 'Manage roles and access for people in this organisation.'}</p></div></div>
       <div className="table-scroll"><table><thead><tr><th>Person</th><th>Job function</th>{!roleAdmin&&<><th>Access</th><th>Manage</th></>}</tr></thead><tbody>
         {members.map(member => {
           const canManageMember = manager && member.role !== 'OWNER' && !(['ADMIN','ROLE_ADMIN'].includes(member.role) && !owner) && member.userId !== userId;
           return <tr key={member.id}>
             <td className="primary-cell">{member.user?.name || 'Team member'}<small>{member.user?.email || 'Email unavailable'}{member.userId === userId ? ' · You' : ''}</small></td>
-            <td>{(manager || roleAdmin) && (member.role !== 'OWNER' || (owner && !setupOnly)) && (!roleAdmin || (member.userId !== userId && !['ADMIN','ROLE_ADMIN'].includes(member.role))) ? <select aria-label={'Job function for ' + (member.user?.email || 'team member')} value={member.businessRole || ''} disabled={!!busy} onChange={event => void request(root + '/members/' + encodeURIComponent(member.userId) + '/business-role', 'PATCH', { businessRole: event.target.value || null }, 'Job function updated.', reloadMembers)}><option value="">Not assigned</option>{jobFunctions.map(value => <option value={value} key={value}>{jobLabel(value)}</option>)}</select> : member.businessRole ? jobLabel(member.businessRole) : <span className="muted">Not assigned</span>}</td>
+            <td>{(manager || roleAdmin) && (member.role !== 'OWNER' || (owner && !setupOnly)) && (!roleAdmin || (member.userId !== userId && !['ADMIN','ROLE_ADMIN'].includes(member.role))) ? <select aria-label={'Job function for ' + (member.user?.email || 'team member')} value={member.businessRole || ''} disabled={!!busy} onChange={event => void request(root + '/members/' + encodeURIComponent(member.userId) + '/business-role', 'PATCH', { businessRole: event.target.value || null }, 'Job function updated.', reloadMembers)}><option value="">Not assigned</option>{jobFunctions.map(value => <option value={value} key={value}>{jobLabel(value)}</option>)}</select> : setupOnly&&member.role==='OWNER' ? <span className="muted">Company setup</span> : member.businessRole ? jobLabel(member.businessRole) : <span className="muted">Not assigned</span>}</td>
             {!roleAdmin&&<><td>{canManageMember ? <select id={'role-' + member.id} aria-label={'Role for ' + (member.user?.email || 'team member')} value={member.role} disabled={!!busy} onChange={event => {
                 const next = event.target.value;
                 if (['ADMIN','ROLE_ADMIN'].includes(next) && !window.confirm('Grant organisation administration to this member?')) return;
