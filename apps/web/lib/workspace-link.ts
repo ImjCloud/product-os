@@ -1,4 +1,4 @@
-export type WorkspaceLink = { organisationId: string; notificationId?: string; conversationId?: string; view?: 'notifications' };
+export type WorkspaceLink = { organisationId: string; notificationId?: string; conversationId?: string; view?: 'notifications' | 'home' | 'team' };
 
 /** URLs carry identifiers only. The API resolves current membership and record access after sign-in. */
 export function readWorkspaceLink(href: string): WorkspaceLink | null {
@@ -16,7 +16,7 @@ export function readWorkspaceLink(href: string): WorkspaceLink | null {
     if (!organisationId || !id.test(organisationId) || [notificationId, conversationId, view].filter(value => value !== null).length !== 1) return null;
     if (notificationId && id.test(notificationId)) return { organisationId, notificationId };
     if (conversationId && id.test(conversationId)) return { organisationId, conversationId };
-    if (view === 'notifications') return { organisationId, view };
+    if (view === 'notifications' || view === 'home' || view === 'team') return { organisationId, view };
     return null;
   } catch { return null; }
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { api, json } from '@/lib/api';
+import CompanyJoinPanel from './CompanyJoinPanel';
 
 export type OrganisationMember = {
   id: string;
@@ -15,6 +16,7 @@ export type OrganisationMember = {
 type Props = {
   organisationId: string;
   organisationName: string;
+  isPersonal?: boolean;
   role: string;
   userId: string;
   token: string;
@@ -37,7 +39,7 @@ const roleName = (role: string) => ({
 } as Record<string, string>)[role] || role;
 
 export default function OrganisationPanel({
-  organisationId, organisationName, role, userId, token, members,
+  organisationId, organisationName, isPersonal, role, userId, token, members,
   onMembersChanged, onRenamed, onLeft,
 }: Props) {
   const [editing, setEditing] = useState(false);
@@ -140,11 +142,13 @@ export default function OrganisationPanel({
       </details>}
     </section>
 
-    {manager && <form className="panel form-panel" onSubmit={event => {
+    {manager && !isPersonal && <CompanyJoinPanel organisationId={organisationId} token={token} onApproved={reloadMembers} />}
+
+    {manager && !isPersonal && <form className="panel form-panel" onSubmit={event => {
       event.preventDefault();
       void request(root + '/members', 'POST', { email: email.trim().toLowerCase(), role: inviteRole }, 'Member added.', async () => { await reloadMembers(); if (active.current) setEmail(''); });
     }}>
-      <div className="panel-head"><div><h3>Add a teammate</h3><p>The person must already have a Product OS account. Invitations are not available yet.</p></div></div>
+      <div className="panel-head"><div><h3>Add a teammate</h3><p>The person must already have a Product OS account. For new teammates, use the company join link above.</p></div></div>
       <div className="form-grid">
         <label>Email address<input type="email" value={email} onChange={event => setEmail(event.target.value)} required maxLength={254} disabled={!!busy} placeholder="teammate@company.com" /></label>
         <label>Access level<select value={inviteRole} onChange={event => setInviteRole(event.target.value)} disabled={!!busy}>

@@ -124,6 +124,10 @@ model Organisation {
   slug                      String                     @unique
   createdAt                 DateTime                   @default(now())
   updatedAt                 DateTime                   @updatedAt
+  isPersonal                Boolean                    @default(false)
+  joinTokenHash             String?                    @unique
+  joinTokenExpiresAt        DateTime?
+  joinRequests              OrganisationJoinRequest[]
   clientProfile             ClientProfile?
   memberships               Membership[]
   products                  Product[]
@@ -195,6 +199,7 @@ model User {
   emailVerifiedAt          DateTime?
   createdAt                DateTime               @default(now())
   updatedAt                DateTime               @updatedAt
+  organisationJoinRequests OrganisationJoinRequest[]
   memberships              Membership[]
   auditLogs                AuditLog[]
   assignedActionItems      ActionItem[]           @relation("ActionItemAssignee")
@@ -216,6 +221,18 @@ model User {
   conversationParticipants ConversationParticipant[]
   notificationPreferences  NotificationPreference[]
   emailVerification        NotificationEmailVerification?
+}
+
+model OrganisationJoinRequest {
+  organisationId String
+  userId         String
+  status         String   @default("PENDING")
+  createdAt      DateTime @default(now())
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user           User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([organisationId, userId])
+  @@index([userId])
 }
 
 model Membership {

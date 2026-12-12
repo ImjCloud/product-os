@@ -7,7 +7,7 @@ import { BearerAuthGuard } from '../auth/bearer-auth.guard';
 import { AuthenticatedRequest } from '../auth/organisation.guard';
 
 const renameSchema = z.object({ name: z.string().trim().min(2).max(120) }).strict();
-const createSchema = z.object({ name: z.string().trim().min(2).max(120), slug: z.string().trim().min(2).max(60).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional() }).strict();
+const createSchema = z.object({ name: z.string().trim().min(2).max(120), kind: z.enum(['personal','company']).optional(), slug: z.string().trim().min(2).max(60).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional() }).strict();
 const slugify = (value: string) => value.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 55);
 
 @Controller('organisations')
@@ -17,7 +17,7 @@ export class OrganisationsController {
 
   @Get()
   async list(@Req() req: AuthenticatedRequest) {
-    return this.prisma.membership.findMany({ where: { userId: req.user!.sub! }, include: { organisation: { select: { id: true, name: true, slug: true, createdAt: true } } }, orderBy: { createdAt: 'asc' } });
+    return this.prisma.membership.findMany({ where: { userId: req.user!.sub! }, include: { organisation: { select: { id: true, name: true, slug: true, createdAt: true, isPersonal: true } } }, orderBy: { createdAt: 'asc' } });
   }
 
   @Get(':organisationId/portfolio-overview')
@@ -100,10 +100,10 @@ export class OrganisationsController {
         select: { role: true },
       });
       if (membership?.role !== 'OWNER') throw new ForbiddenException('Only the organisation owner can rename this organisation.');
-      const previous = await tx.organisation.findUnique({ where: { id: organisationId } });
+      const previous = await tx.organisation.findUnique({ where: { id: organisationId }, select: { id: true, name: true, slug: true, isPersonal: true, createdAt: true, updatedAt: true } });
       if (!previous) throw new NotFoundException('Organisation not found.');
       if (previous.name === parsed.data.name) return previous;
-      const updated = await tx.organisation.update({ where: { id: organisationId }, data: { name: parsed.data.name } });
+      const updated = await tx.organisation.update({ where: { id: organisationId }, data: { name: parsed.data.name }, select: { id: true, name: true, slug: true, isPersonal: true, createdAt: true, updatedAt: true } });
       await tx.auditLog.create({
         data: {
           organisationId, actorUserId: userId, entityType: 'Organisation', entityId: organisationId,
@@ -141,11 +141,14 @@ export class OrganisationsController {
   async create(@Req() req: AuthenticatedRequest, @Body() body: unknown) {
     const parsed = createSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
+    const company = parsed.data.kind === 'company';
+    const approved = (process.env.COMPANY_SETUP_OWNER_IDS || '').split(',').map(id => id.trim()).filter(Boolean);
+    if (company && !approved.includes(req.user!.sub!)) throw new ForbiddenException('This account has not been approved to set up a company workspace.');
     const slug = parsed.data.slug || slugify(parsed.data.name);
     if (await this.prisma.organisation.findUnique({ where: { slug }, select: { id: true } })) throw new ConflictException('This organisation URL is already in use.');
     if (slug.length < 2) throw new BadRequestException('Organisation name must produce a valid slug.');
     return this.prisma.$transaction(async tx => {
-      const organisation = await tx.organisation.create({ data: { name: parsed.data.name, slug } });
+      const organisation = await tx.organisation.create({ data: { name: parsed.data.name, slug, isPersonal: !company }, select: { id: true, name: true, slug: true, createdAt: true, isPersonal: true } });
       await tx.membership.create({ data: { organisationId: organisation.id, userId: req.user!.sub!, role: 'OWNER' } });
       await tx.auditLog.create({ data: { organisationId: organisation.id, actorUserId: req.user!.sub!, entityType: 'Organisation', entityId: organisation.id, action: 'CREATED', after: organisation as unknown as Prisma.InputJsonValue } });
       return { organisation, role: 'OWNER' };

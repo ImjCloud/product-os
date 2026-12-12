@@ -30,6 +30,7 @@ describe('Organisation access and administration', () => {
     expect(updated).toMatchObject({ name: 'New name', slug: 'stable-slug' });
     expect(tx.organisation.update).toHaveBeenCalledWith({
       where: { id: organisationId }, data: { name: 'New name' },
+      select: { id: true, name: true, slug: true, isPersonal: true, createdAt: true, updatedAt: true },
     });
     expect(tx.membership.findUnique).toHaveBeenCalledWith({
       where: { organisationId_userId: { organisationId, userId: 'user-1' } },
