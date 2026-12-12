@@ -1,1 +1,1 @@
-{"git":{"deploymentEnabled":{"pos-pilot":false}}}
+{"git":{"deploymentEnabled":{"pos-pilot":true}},"buildCommand":"node scripts/build-pos-pilot.mjs"}
