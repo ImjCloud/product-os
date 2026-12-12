@@ -204,6 +204,8 @@ model ClientOpportunity {
   clientId       String
   name           String
   summary        String               @default("") @db.Text
+  productId      String?              @unique
+  product        Product?             @relation(fields: [productId], references: [id], onDelete: SetNull)
   createdAt      DateTime             @default(now())
   updatedAt      DateTime             @updatedAt
   client         ClientDirectoryEntry @relation(fields: [organisationId, clientId], references: [organisationId, id], onDelete: Cascade)
@@ -287,6 +289,9 @@ model Membership {
 model Product {
   id                        String                     @id @default(cuid())
   projectManagerId          String?
+  leadAnalystId             String?
+  assistantAnalystId        String?
+  opportunity               ClientOpportunity?
   organisationId            String
   name                      String
   description               String?

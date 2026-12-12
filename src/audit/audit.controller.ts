@@ -1,3 +1,4 @@
+import { isExecutive, visibleProjectScope } from '../auth/project-scope';
 import { visibleActionItemFilter } from '../action-items/action-item-access';
 import { BadRequestException, Controller, Get, NotFoundException, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
@@ -11,6 +12,17 @@ const querySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 
+const projectAuditRecords = new Set([
+  'Feedback', 'Requirement', 'Release', 'Deployment', 'Metric', 'ActionItem', 'PersonalTracker', 'MetricSnapshot',
+  'WorkbookImport', 'DigestSnapshot', 'Initiative', 'WorkflowStage', 'ProjectDocument', 'DocumentImport', 'DocumentCandidate',
+  'Decision', 'Risk', 'Dependency', 'Stakeholder', 'StakeholderEngagementLog', 'Issue', 'ChangeRequest', 'ProcessAnalysis',
+  'TestCase', 'TestExecution', 'BenefitMeasure', 'BenefitMeasurement', 'UatCycle', 'ApprovalRequest', 'EvidenceItem', 'Conversation',
+]);
+type ProjectAuditRow = { entityType: string; entityId: string; before: Prisma.JsonValue; after: Prisma.JsonValue };
+function snapshotProject(value: Prisma.JsonValue) {
+  return value && typeof value === 'object' && !Array.isArray(value) && typeof value.productId === 'string'
+    ? value.productId : undefined;
+}
 @Controller('audit')
 @UseGuards(OrganisationGuard)
 export class AuditController {
@@ -48,7 +60,7 @@ export class AuditController {
       orderBy: { createdAt: 'desc' },
       take: p.data.limit,
     });
-    return rows.map(row => this.safeEntry(row));
+    return (await this.visibleProjectRows(req, rows)).map(row => this.safeEntry(row));
   }
 
   @Get(':entityType/:entityId')
@@ -77,7 +89,34 @@ export class AuditController {
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
-    return rows.map(row => this.safeEntry(row));
+    return (await this.visibleProjectRows(req, rows)).map(row => this.safeEntry(row));
+  }
+
+  private async visibleProjectRows<T extends ProjectAuditRow>(req: AuthenticatedRequest, rows: T[]): Promise<T[]> {
+    const member = req.organisationMembership!;
+    if (isExecutive(member.businessRole) || !rows.length) return rows;
+    const organisationId = member.organisationId;
+    const groups = new Map<string, Set<string>>();
+    for (const row of rows) {
+      if (!projectAuditRecords.has(row.entityType)) continue;
+      const ids = groups.get(row.entityType) ?? new Set<string>();
+      ids.add(row.entityId); groups.set(row.entityType, ids);
+    }
+    const lookups = [...groups].map(([type, ids]) => Prisma.sql`
+      SELECT ${type}::text AS type, id, "productId" FROM ${Prisma.raw('"' + type + '"')}
+      WHERE "organisationId" = ${organisationId} AND id IN (${Prisma.join([...ids])})
+    `);
+    const related = lookups.length
+      ? await this.prisma.$queryRaw<{ type: string; id: string; productId: string }[]>(Prisma.join(lookups, ' UNION ALL ')) : [];
+    const linked = new Map(related.map(row => [row.type + ':' + row.id, row.productId]));
+    const projectKeys = rows.map(row => row.entityType === 'Product' ? row.entityId :
+      linked.get(row.entityType + ':' + row.entityId) ?? snapshotProject(row.after) ?? snapshotProject(row.before));
+    const ids = [...new Set(projectKeys.filter((id): id is string => Boolean(id)))];
+    const allowed = new Set(ids.length ? (await this.prisma.product.findMany({
+      where: { id: { in: ids }, organisationId, ...visibleProjectScope(member) }, select: { id: true },
+    })).map(row => row.id) : []);
+    return rows.filter((row, index) => !['ClientDirectoryEntry', 'ClientOpportunity'].includes(row.entityType)
+      && (!projectKeys[index] || allowed.has(projectKeys[index]!)));
   }
 
   private safeEntry<T extends { entityType: string; before: Prisma.JsonValue; after: Prisma.JsonValue }>(row: T): T {

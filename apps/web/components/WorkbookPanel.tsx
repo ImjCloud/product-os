@@ -26,7 +26,8 @@ function CountTable({ counts }: { counts: Counts }) {
   </tbody></table></div>;
 }
 
-export default function WorkbookPanel({ productId, productName, organisationId, token, canWrite, onImported, onOpenRelease }: {
+export default function WorkbookPanel({ productId, productName, organisationId, token, canWrite, onImported, onOpenRelease, openOnMount, onAutoOpened }: {
+  openOnMount?: boolean; onAutoOpened?: () => void;
   productId: string; productName: string; organisationId: string; token: string; canWrite: boolean; onImported: () => Promise<void>; onOpenRelease: (id: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -46,6 +47,13 @@ export default function WorkbookPanel({ productId, productName, organisationId, 
     requestVersion.current++;
     return () => { requestVersion.current++; };
   }, [productId, organisationId, token]);
+
+  useEffect(() => {
+    if (openOnMount && dialog.current && !dialog.current.open) {
+      dialog.current.showModal();
+      onAutoOpened?.();
+    }
+  }, [openOnMount, onAutoOpened]);
 
   function chooseFile(next: File | null) {
     requestVersion.current++;

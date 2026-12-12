@@ -5197,3 +5197,33 @@ textarea {
 .client-directory-form { margin-bottom: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
 .client-directory-form h3, .client-directory-form .row-actions { margin: 0; }
 .client-directory-form fieldset { min-width: 0; border: 0; margin: 0; padding: 0; }
+
+.executive-overview-tiles .stat-card {
+  text-align: left;
+}
+.executive-overview-tiles .stat-card[aria-pressed="true"] {
+  outline: 2px solid var(--card-accent);
+  outline-offset: 2px;
+}
+.executive-overview-tiles .stat-card:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 4px;
+}
+
+.executive-create-dialog {
+  color: inherit;
+  background: var(--surface, #fff);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  width: min(32rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: clamp(16px, 4vw, 28px);
+  box-shadow: 0 22px 80px #10241d44;
+  overflow: auto;
+}
+.executive-create-dialog::backdrop { background: #10241d77; }
+.executive-create-dialog h2 { margin: 0; }
+.executive-advanced-contacts > summary { cursor: pointer; padding: 7px 0; }
+.executive-advanced-contacts > fieldset { margin-top: 8px; }
+.executive-client-suggestions { list-style: none; margin: 0; padding: 0 8px; border: 1px solid var(--line); border-radius: 10px; }
+.executive-client-suggestions button { width: 100%; text-align: left; }

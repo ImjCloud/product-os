@@ -16,6 +16,34 @@ const EXECUTIVE_FUNCTIONS = ['CEO', 'CIO', 'EXECUTIVE'] as const;
 export class ExecutiveClientPortfolioController {
   constructor(private readonly prisma: PrismaService) {}
 
+  @Get('delivery-overview')
+  async deliveryOverview(@Req() req: AuthenticatedRequest) {
+    const roles = await this.prisma.membership.findMany({
+      where: { userId: req.user!.sub!, companySetupOnly: false, role: { not: 'ROLE_ADMIN' }, businessRole: { in: [...EXECUTIVE_FUNCTIONS] } },
+      select: { organisationId: true },
+    });
+    const ids = roles.map(role => role.organisationId);
+    if (!ids.length) throw new ForbiddenException('Executive access is required.');
+    const [projects, releases] = await Promise.all([
+      this.prisma.product.findMany({
+        where: { organisationId: { in: ids }, archivedAt: null },
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+        select: { id: true, name: true, organisation: { select: { id: true, name: true } } },
+      }),
+      this.prisma.release.findMany({
+        where: { organisationId: { in: ids }, status: 'RELEASED', product: { organisationId: { in: ids } } },
+        orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+        select: { id: true, version: true, organisationId: true, product: { select: { organisationId: true, name: true, organisation: { select: { id: true, name: true } } } } },
+      }),
+    ]);
+    return {
+      projects,
+      releases: releases.filter(row => row.organisationId === row.product.organisationId).map(({ id, version, product }) => ({
+        id, version, project: product.name, organisation: product.organisation,
+      })),
+    };
+  }
+
   @Get('clients')
   async clients(@Req() req: AuthenticatedRequest) {
     const userId = req.user!.sub!;

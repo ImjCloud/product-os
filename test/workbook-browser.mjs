@@ -746,6 +746,9 @@ try {
   await executivePage.getByLabel('Password', { exact: true }).fill(password);
   await executivePage.getByRole('button', { name: 'Sign in', exact: true }).click();
   await executivePage.getByRole('heading', { name: 'Executive dashboard', exact: true, level: 1 }).waitFor();
+  const relationships = executivePage.locator('details').filter({ hasText: 'Workspace relationships and delivery records' });
+  await relationships.waitFor();
+  if (!(await relationships.evaluate(el => el.open))) await relationships.locator('summary').first().click();
   await executivePage.getByRole('cell', { name: /Sample client contact/ }).waitFor();
   check(await executivePage.getByText('+234 800 000 0000', { exact: true }).isVisible(), 'Executive lands on client and contact information');
   check(await executivePage.locator('#workspace-navigation').count() === 0 &&

@@ -4,7 +4,6 @@ import { useState } from 'react';
 import type { OrganisationMembership, User } from '@/lib/types';
 import { api, json } from '@/lib/api';
 import ExecutiveClientsPanel from './ExecutiveClientsPanel';
-import ExecutiveClientDirectory from './ExecutiveClientDirectory';
 import ExecutiveOverviewPanel from './ExecutiveOverviewPanel';
 import ClientProfilePanel from './ClientProfilePanel';
 import ProjectDocumentsPanel from './ProjectDocumentsPanel';
@@ -70,10 +69,10 @@ export default function ExecutiveWorkspace({ user, token, organisationId, member
       {approvalNotice}
       {notice && <p className="alert success" role="status">{notice}</p>}
       {view.kind === 'clients'
-        ? <>
-          {selectedMembership?.organisation.isPersonal===false&&<ExecutiveClientDirectory key={organisationId} organisationId={organisationId} organisationName={selectedMembership.organisation.name} token={token} canWrite={['OWNER','ADMIN','PRODUCT_MANAGER','CONTRIBUTOR'].includes(selectedMembership.role)}/>}
-          <ExecutiveClientsPanel token={token} onOpenClient={id => openClient('client', id)} onOpenProjects={id => openClient('delivery', id)} />
-        </>
+        ? <ExecutiveClientsPanel key={organisationId} token={token}
+            company={selectedMembership?.organisation.isPersonal === false ? selectedMembership.organisation : undefined}
+            canWrite={['OWNER', 'ADMIN', 'PRODUCT_MANAGER', 'CONTRIBUTOR'].includes(selectedMembership?.role ?? '')}
+            onOpenClient={id => openClient('client', id)} onOpenProjects={id => openClient('delivery', id)} />
         : <>
           <nav aria-label="Executive navigation" className="executive-navigation">
             <button type="button" className="secondary" onClick={() => setView({ kind: 'clients' })}>All clients</button>

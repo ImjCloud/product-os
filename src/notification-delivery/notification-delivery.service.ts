@@ -101,10 +101,10 @@ export class NotificationDeliveryService {
       const target = await resolveNotificationTarget(tx, n.organisationId, n.userId, n.entityType, n.entityId);
       if (!target) return null;
       if (isProjectWideAlert(n.type) || n.type === 'PROJECT_MANAGER_ASSIGNED' || n.type === 'TASK_BLOCKER_ESCALATED' || n.type === 'TASK_REVIEW_REQUESTED') {
-        const project = await tx.product.findFirst({ where: { id: target.productId, organisationId: n.organisationId, archivedAt: null }, select: { projectManagerId: true } });
+        const project = await tx.product.findFirst({ where: { id: target.productId, organisationId: n.organisationId, archivedAt: null }, select: { projectManagerId: true, leadAnalystId: true, assistantAnalystId: true } });
         if (!project) return null;
         if (isProjectWideAlert(n.type)) {
-          const teammate = await tx.membership.findFirst({ where: { ...projectAlertMemberships(n.organisationId, target.productId, project.projectManagerId), userId: n.userId }, select: { id: true } });
+          const teammate = await tx.membership.findFirst({ where: { ...projectAlertMemberships(n.organisationId, target.productId, project.projectManagerId, [project.leadAnalystId, project.assistantAnalystId].filter((id): id is string => !!id)), userId: n.userId }, select: { id: true } });
           if (!teammate) return null;
         } else if (member.businessRole !== 'PROJECT_MANAGER' || project.projectManagerId !== n.userId) return null;
       }

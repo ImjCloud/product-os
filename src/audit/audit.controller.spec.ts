@@ -9,6 +9,8 @@ describe('AuditController private action-item history', () => {
   beforeEach(() => {
     prisma = {
       actionItem: { findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      product: { findMany: jest.fn().mockResolvedValue([]) },
       auditLog: { findMany: jest.fn().mockResolvedValue([]) },
     };
     controller = new AuditController(prisma);

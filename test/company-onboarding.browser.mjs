@@ -219,12 +219,13 @@ try {
     }
   }
   const directory=approvedCeoHome.getByRole('region',{name:'Client directory',exact:true});
-  await directory.getByRole('button',{name:'Add client',exact:true}).click();
-  await directory.getByLabel('Client name',{exact:true}).fill('Sample Noma Services');
-  await directory.getByLabel('Contact name',{exact:true}).fill('Sample Lee');
-  await directory.getByLabel('Contact email',{exact:true}).fill('sample-lee@example.test');
-  await directory.getByRole('button',{name:'Save client',exact:true}).click();
-  await directory.getByText('Client added.',{exact:true}).waitFor();
+  await approvedCeoHome.getByRole('button',{name:'Add client',exact:true}).click();
+  const addClient=approvedCeoHome.getByRole('dialog',{name:'Add client',exact:true});
+  await addClient.getByLabel('Client name',{exact:true}).fill('Sample Noma Services');
+  await addClient.getByRole('button',{name:'Save client',exact:true}).click();
+  await approvedCeoHome.getByText('Client added.',{exact:true}).waitFor();
+  await directory.getByText('Sample Noma Services',{exact:true}).waitFor();
+  check(!await addClient.isVisible(),'Top Add Client opens a centered dialog and accepts only a name.');
   await directory.getByRole('button',{name:'Edit client Sample Noma Services',exact:true}).click();
   await directory.getByLabel('Phone',{exact:true}).fill('+234 800 000 1111');
   await directory.getByRole('button',{name:'Save client',exact:true}).click();
@@ -277,6 +278,98 @@ try {
   check((await request('/executive/client-directory/'+otherClient.data.id+'/opportunities/'+saved.id,'PATCH',{name:'Wrong client'},ceoLogin.accessToken,companyId)).status===404,'Opportunity edits must match the correct client.');
   check(await prisma.auditLog.count({where:{organisationId:companyId,entityType:'ClientOpportunity'}})===3,'Opportunity creates and edits have audit entries.');
   check(await prisma.product.count({where:{organisationId:companyId}})===0,'Recording an opportunity does not create work.');
+
+  const activeProject = await prisma.product.create({data:{organisationId:companyId,name:'Tile test active project'}});
+  const archivedProject = await prisma.product.create({data:{organisationId:companyId,name:'Tile test archived project',archivedAt:new Date()}});
+  await prisma.release.createMany({data:[
+    {organisationId:companyId,productId:activeProject.id,version:'Released test v1',status:'RELEASED'},
+    {organisationId:companyId,productId:archivedProject.id,version:'Draft test v2',status:'PLANNING'},
+  ]});
+  await approvedCeoHome.getByRole('button',{name:'Refresh',exact:true}).click();
+  const executiveTiles = approvedCeoHome.locator('.executive-overview-tiles');
+  await executiveTiles.getByRole('button',{name:/Active projects 1/}).waitFor();
+  check((await executiveTiles.getByRole('button').allTextContents()).map(label=>label.replace(/\d/g,'')).join('|')==='Clients|Active projects|Released versions|Opportunities','Four overview tiles appear in the requested order.');
+  await executiveTiles.getByRole('button',{name:/^Active projects/}).click();
+  const projectList=approvedCeoHome.getByRole('region',{name:'Active projects list'});
+  check(await projectList.getByText('Tile test active project',{exact:true}).isVisible() && !await projectList.getByText('Tile test archived project',{exact:true}).isVisible(),'Active projects opens a list without archived rows.');
+  await executiveTiles.getByRole('button',{name:/^Released versions/}).click();
+  const releaseList=approvedCeoHome.getByRole('region',{name:'Released versions list'});
+  check(await releaseList.getByText('Released test v1',{exact:true}).isVisible() && !await releaseList.getByText('Draft test v2',{exact:true}).isVisible(),'Released versions opens a list without draft releases.');
+  await executiveTiles.getByRole('button',{name:/Opportunities 2/}).click();
+  check(await approvedCeoHome.getByRole('region',{name:'Opportunities list',exact:true}).getByText('Client portal rollout',{exact:true}).isVisible(),'Opportunities shows the company opportunity list.');
+  await executiveTiles.getByRole('button',{name:/^Clients/}).click();
+  await directory.getByText('Sample Noma Services',{exact:true}).waitFor();
+  check(await approvedCeoHome.getByRole('button',{name:'Add client',exact:true}).isVisible(),'Clients returns to the client records and add client action.');
+  check((await request('/executive/client-directory/opportunities','GET',undefined,staff.accessToken,companyId)).status===403,'The aggregate opportunities list is executive-only.');
+
+  await approvedCeoHome.getByRole('button',{name:'Add opportunity',exact:true}).click();
+  const addOpp=approvedCeoHome.getByRole('dialog',{name:'Add opportunity',exact:true});
+  await addOpp.getByLabel('Client name',{exact:true}).fill('noma');
+  await addOpp.getByRole('button',{name:'Sample Noma Services',exact:true}).click();
+  await addOpp.getByLabel('Opportunity name',{exact:true}).fill('Existing client top-form test');
+  await addOpp.getByRole('button',{name:'Save opportunity',exact:true}).click();
+  await approvedCeoHome.getByRole('region',{name:'Opportunities list',exact:true}).getByText('Existing client top-form test',{exact:true}).waitFor();
+  const unchanged = await prisma.clientDirectoryEntry.findUniqueOrThrow({where:{id:prismaClient.id}});
+  check(unchanged.phone==='+234 800 000 1111','Typeahead adds to the existing client without changing contact details.');
+
+  await approvedCeoHome.getByRole('button',{name:'Add opportunity',exact:true}).click();
+  await addOpp.getByLabel('Client name',{exact:true}).fill('Brand new client via opportunity');
+  await addOpp.getByLabel('Opportunity name',{exact:true}).fill('New client opportunity top-form test');
+  await addOpp.getByText('Advanced',{exact:false}).click();
+  await addOpp.getByLabel('Contact person',{exact:true}).fill('Synthetic contact');
+  await addOpp.getByLabel('Contact email',{exact:true}).fill('new-contact@example.test');
+  await addOpp.getByRole('button',{name:'Save opportunity',exact:true}).click();
+  await approvedCeoHome.getByRole('region',{name:'Opportunities list',exact:true}).getByText('New client opportunity top-form test',{exact:true}).waitFor();
+  const combined = await prisma.clientOpportunity.findFirstOrThrow({where:{organisationId:companyId,name:'New client opportunity top-form test'},include:{client:true}});
+  check(combined.client.name==='Brand new client via opportunity' && combined.client.email==='new-contact@example.test','One save links the new client and opportunity and stores Advanced contact details on the client.');
+  const justCreatedPath='/executive/client-directory/opportunities';
+  const duplicateClient = await request(justCreatedPath,'POST',{client:{name:'Brand new client via opportunity'},opportunity:{name:'Should never save'}},ceoLogin.accessToken,companyId);
+  check(duplicateClient.status===409 && (await prisma.clientOpportunity.count({where:{organisationId:companyId,name:'Should never save'}}))===0,'Duplicate clients are rejected without leaving orphan opportunities.');
+  check((await request(justCreatedPath,'POST',{client:{name:'Staff attempt'},opportunity:{name:'Not allowed'}},staff.accessToken,companyId)).status===403,'Staff cannot create a client and opportunity.');
+
+  await approvedCeoHome.setViewportSize({width:390,height:760});
+  await approvedCeoHome.getByRole('button',{name:'Add opportunity',exact:true}).click();
+  const bounds=await addOpp.boundingBox();
+  check(bounds && bounds.x>0 && bounds.x+bounds.width<390,'Opportunity dialog fits inside a phone viewport.');
+  await addOpp.getByLabel('Client name',{exact:true}).fill('Unsaved new client');
+  await approvedCeoHome.keyboard.press('Escape');
+  check(!await addOpp.isVisible() && (await prisma.clientDirectoryEntry.count({where:{organisationId:companyId,name:'Unsaved new client'}}))===0,'Escape closes the dialog without saving.');
+  await approvedCeoHome.setViewportSize({width:1280,height:850});
+
+  const analyst = await prisma.user.findUniqueOrThrow({where:{email:credentials('analyst').email}});
+  const manager = await prisma.user.findUniqueOrThrow({where:{email:credentials('manager').email}});
+  const assistantAccount = credentials('assistant-ba');
+  const assistantBa = await prisma.user.create({data:{email:assistantAccount.email,name:assistantAccount.name,passwordHash}});
+  await prisma.membership.create({data:{organisationId:companyId,userId:assistantBa.id,role:'CONTRIBUTOR',businessRole:'BUSINESS_ANALYST'}});
+  const movePath = '/executive/client-directory/'+combined.client.id+'/opportunities/'+combined.id+'/move-to-work';
+  check((await request(movePath,'POST',{leadAnalystId:staff.user.id},ceoLogin.accessToken,companyId)).status===400,'Only an eligible BA can lead a project.');
+  await approvedCeoHome.getByRole('region',{name:'Opportunities list',exact:true}).getByRole('listitem').filter({hasText:'New client opportunity top-form test'}).getByRole('button',{name:'Move to work',exact:true}).click();
+  const moveDialog = approvedCeoHome.getByRole('dialog',{name:'Move to work',exact:true});
+  const candidateResponse = await request('/executive/client-directory/opportunity-assignees','GET',undefined,ceoLogin.accessToken,companyId);
+  assert.equal(candidateResponse.status,200,'Eligible team endpoint must load');
+  assert.ok(candidateResponse.data.some(x=>x.user.id===analyst.id),'Lead analyst must be selectable');
+
+  await moveDialog.getByRole('combobox',{name:/Lead Business Analyst/}).selectOption(analyst.id);
+  await moveDialog.getByRole('combobox',{name:/Assistant Business Analyst/}).selectOption(assistantBa.id);
+  await moveDialog.getByRole('combobox',{name:/Project manager/}).selectOption(manager.id);
+  await moveDialog.getByRole('button',{name:'Create delivery project',exact:true}).click();
+  await approvedCeoHome.getByText('Moved to work. The assigned team has been notified.',{exact:true}).waitFor();
+  const movedOpportunity = await prisma.clientOpportunity.findUniqueOrThrow({where:{id:combined.id},include:{product:true}});
+  const project = movedOpportunity.product;
+  check(project?.leadAnalystId===analyst.id && project.assistantAnalystId===assistantBa.id && project.projectManagerId===manager.id,'Conversion links one project to the client and all selected roles.');
+  const retried = await request(movePath,'POST',{leadAnalystId:analyst.id},ceoLogin.accessToken,companyId);
+  check(retried.status===201 && retried.data.productId===project.id && retried.data.created===false,'Retry returns the existing project without duplicating it.');
+  check(await prisma.notification.count({where:{organisationId:companyId,entityType:'Product',entityId:project.id}})===3,'Exactly the assigned lead BA, assistant BA and manager receive an in-app handoff.');
+  check(!(await request('/products','GET',undefined,staff.accessToken,companyId)).data.some(row=>row.id===project.id),'Unassigned staff cannot list the converted project.');
+  check((await request('/products/'+project.id+'/requirements','GET',undefined,staff.accessToken,companyId)).status===403,'Unassigned staff cannot read the converted project worksheet.');
+  check((await request('/products/'+project.id+'/requirements','POST',{title:'Executive requirement'},ceoLogin.accessToken,companyId)).status===403,'Executive cannot create an operational requirement on the converted project.');
+  const assistantLogin=(await request('/auth/login','POST',{email:assistantAccount.email,password:assistantAccount.password})).data;
+  check((await request('/products/'+project.id+'/requirements','POST',{title:'Assistant analysis requirement'},assistantLogin.accessToken,companyId)).status===201,'Assigned assistant BA can contribute to the project analysis.');
+  check((await request('/products/'+project.id+'/project-manager','PATCH',{projectManagerId:manager.id},assistantLogin.accessToken,companyId)).status===403,'Assistant BA cannot change the manager.');
+  const analystHome=await homeSignIn('analyst');
+  const openedWorkbook=analystHome.getByRole('dialog',{name:'One workbook, connected work',exact:true});
+  await openedWorkbook.waitFor({state:'visible',timeout:18000});
+  check(await openedWorkbook.getByText('New client opportunity top-form test',{exact:true}).isVisible(),'Lead BA sign-in opens the requirements workbook for the new project automatically.');
 
   console.log('Separate CEO and staff screens verified.');
   check((await request('/organisations','GET',undefined,staff.accessToken)).data.length===1,'The staff account belongs only to the approved company workspace.');

@@ -50,6 +50,9 @@ export class ProjectManagerController {
       await lockProductForMutation(tx, organisationId, productId);
       const project = await tx.product.findFirst({ where: { id: productId, organisationId, archivedAt: null } });
       if (!project) throw new NotFoundException('Project not found.');
+      if (project.leadAnalystId && actor.businessRole === 'BUSINESS_ANALYST' && project.leadAnalystId !== userId) {
+        throw new ForbiddenException('Only the lead Business Analyst or an executive can assign the project manager.');
+      }
       if (parsed.data.expectedProjectManagerId !== undefined && parsed.data.expectedProjectManagerId !== project.projectManagerId) {
         throw new ConflictException('The project manager changed since you opened this page. Return to the delivery summary, then reopen the project team.');
       }

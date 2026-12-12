@@ -10,7 +10,7 @@ import { notificationPage, NOTIFICATION_TARGET_TYPES, resolveNotificationTarget,
 
 export const inboxQuerySchema = z.object({ page: z.string().regex(/^[1-9]\d{0,5}$/).transform(Number).refine(value => value <= 100000).default('1') }).strict();
 // Only the source workflow may create an event that can trigger an important email.
-const reservedEventTypes = new Set<string>(IMPORTANT_NOTIFICATION_TYPES);
+const reservedEventTypes = new Set<string>([...IMPORTANT_NOTIFICATION_TYPES, 'PROJECT_ANALYSIS_ASSIGNED']);
 const createSchema = z.object({
   userId: z.string().trim().min(1).max(100),
   type: z.string().trim().min(1).max(60).refine(value => !reservedEventTypes.has(value.toUpperCase()), 'This notification type is reserved for workspace events.').default('GENERAL'),

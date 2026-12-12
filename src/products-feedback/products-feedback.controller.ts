@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards, BadRequestEx
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { OrganisationGuard, AuthenticatedRequest } from '../auth/organisation.guard';
+import { visibleProjectScope } from '../auth/project-scope';
 import { assertCanStartProject, assertCanWrite } from '../auth/roles';
 import { createFeedbackSchema, createProductSchema, feedbackRequirementSchema, updateFeedbackSchema, updateProductSchema } from './products-feedback.schemas';
 import { lockProductForMutation } from '../releases/release-completion';
@@ -37,16 +38,16 @@ export class ProductsFeedbackController {
   @Get('products')
   listProducts(@Req() req: AuthenticatedRequest) {
     return this.prisma.product.findMany({
-      where: { organisationId: req.organisationMembership!.organisationId, archivedAt: null },
+      where: { organisationId: req.organisationMembership!.organisationId, ...visibleProjectScope(req.organisationMembership!), archivedAt: null },
       orderBy: { createdAt: 'desc' },
-      select: { id: true, name: true, description: true, projectManagerId: true, createdAt: true, updatedAt: true },
+      select: { id: true, name: true, description: true, projectManagerId: true, leadAnalystId: true, assistantAnalystId: true, createdAt: true, updatedAt: true },
     });
   }
 
   @Get('products/archived')
   listArchivedProducts(@Req() req: AuthenticatedRequest) {
     return this.prisma.product.findMany({
-      where: { organisationId: req.organisationMembership!.organisationId, archivedAt: { not: null } },
+      where: { organisationId: req.organisationMembership!.organisationId, ...visibleProjectScope(req.organisationMembership!), archivedAt: { not: null } },
       orderBy: { archivedAt: 'desc' },
       select: { id: true, name: true, description: true, createdAt: true, updatedAt: true, archivedAt: true },
     });

@@ -3,14 +3,15 @@
 import { useEffect, useState } from 'react';
 import { api, json } from '@/lib/api';
 
-type Opportunity = { id: string; name: string; summary: string; createdAt: string };
+type Opportunity = { id: string; name: string; summary: string; createdAt: string; productId?: string | null };
 
-export default function ClientOpportunities({ name, path, organisationId, token, canWrite }: {
+export default function ClientOpportunities({ name, path, organisationId, token, canWrite, onChanged }: {
   name: string;
   path: string;
   organisationId: string;
   token: string;
   canWrite: boolean;
+  onChanged?: () => void;
 }) {
   const [rows, setRows] = useState<Opportunity[] | null>(null);
   const [editor, setEditor] = useState<Opportunity | 'new' | null>(null);
@@ -49,6 +50,7 @@ export default function ClientOpportunities({ name, path, organisationId, token,
         const saved = await api<Opportunity>(editing ? path + '/' + encodeURIComponent(editing.id) : path,
           json(editing ? 'PATCH' : 'POST', fields), organisationId, token);
         setRows(items => editing ? (items || []).map(item => item.id === saved.id ? saved : item) : [saved, ...(items || [])]);
+        onChanged?.();
         setEditor(null);
         setNotice(editing ? 'Opportunity updated.' : 'Opportunity added.');
       } catch (cause) {
@@ -66,7 +68,7 @@ export default function ClientOpportunities({ name, path, organisationId, token,
     {rows?.length === 0 && !editor && <p className="muted">No opportunities for this client yet.</p>}
     {!!rows?.length && <ul className="compact-list">{rows.map(row => <li className="compact-item" key={row.id}>
       <div><b>{row.name}</b>{row.summary && <p className="comment-body">{row.summary}</p>}</div>
-      {canWrite && <button type="button" className="text-button" disabled={!!editor} aria-label={'Edit opportunity ' + row.name} onClick={() => begin(row)}>Edit</button>}
+      {canWrite && !row.productId && <button type="button" className="text-button" disabled={!!editor} aria-label={'Edit opportunity ' + row.name} onClick={() => begin(row)}>Edit</button>}
     </li>)}</ul>}
   </section>;
 }
