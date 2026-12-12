@@ -19,12 +19,14 @@ export default function FeedbackPanel({ productId, organisationId, token, rows, 
   useEffect(() => { scopeRef.current = scope; return () => { scopeRef.current = ''; }; }, [scope]);
   const detail = rows.find(row => row.id === selectedId);
   const heading = useRef<HTMLHeadingElement>(null);
+  const intakeDialog = useRef<HTMLDialogElement>(null);
+  const [intakeError, setIntakeError] = useState('');
   useEffect(() => { setSelectedId(focusRecordId || ''); setQuery(''); }, [focusRecordId]);
   useEffect(() => { setChoice(detail?.requirementId || ''); setCreating(false); }, [detail?.id, detail?.requirementId]);
   useEffect(() => { if (detail) heading.current?.focus(); }, [detail?.id]);
   const visible = rows.filter(row => `${row.text} ${row.source} ${row.theme || ''}`.toLowerCase().includes(query.toLowerCase()));
 
-  async function save<T>(path: string, method: string, body: unknown): Promise<T | undefined> {
+  async function save<T>(path: string, method: string, body: unknown, reportError = setError): Promise<T | undefined> {
     if (busy || !canWrite) return;
     const currentScope = scope;
     setBusy(true); setError(''); setNotice('');
@@ -35,12 +37,12 @@ export default function FeedbackPanel({ productId, organisationId, token, rows, 
       try { await onChanged(); }
       catch { if (scopeRef.current === currentScope) setError('Your change was saved. Refresh the workspace to load the latest records.'); }
       if (scopeRef.current === currentScope) return result;
-    } catch (error) { if (scopeRef.current === currentScope) setError(error instanceof Error ? error.message : 'Could not save this request.'); }
+    } catch (error) { if (scopeRef.current === currentScope) reportError(error instanceof Error ? error.message : 'Could not save this request.'); }
     finally { if (scopeRef.current === currentScope) setBusy(false); }
   }
 
-  return <section className="feedback-workspace">
-    <div className="toolbar"><div><h2>Client requests and feedback</h2><p>Capture a client request or observation once. Then link it to a requirement or turn it into an action point.</p></div>{canWrite && <button className="primary" onClick={() => document.getElementById('feedback-form')?.scrollIntoView({ behavior: 'smooth' })}>Add intake item</button>}</div>
+  return <section className="feedback-workspace studio-arrival">
+    <div className="toolbar"><div><h2>Client requests and feedback</h2><p>Capture a client request or observation once. Then link it to a requirement or turn it into an action point.</p></div>{canWrite && <button className="primary" onClick={() => { setIntakeError(''); intakeDialog.current?.showModal(); }}>Add intake item</button>}</div>
     {error && <div className="alert error" role="alert">{error}</div>}{notice && <p role="status" className="alert success">{notice}</p>}
     {detail && <section className="panel feedback-detail" aria-label="Feedback details" data-feedback-id={detail.id}>
       <div className="workbook-heading"><h3 ref={heading} tabIndex={-1}>Request details</h3><button className="secondary" onClick={() => setSelectedId('')}>Close request</button></div>
@@ -74,14 +76,15 @@ export default function FeedbackPanel({ productId, organisationId, token, rows, 
       <td>{row.source}</td><td><span className="pill">{label(row.sentiment)}</span></td><td><span className={`pill ${['CRITICAL', 'HIGH'].includes(row.severity) ? 'red' : ''}`}>{label(row.severity)}</span></td>
       <td><select aria-label={`Status for feedback ${row.id}`} value={row.status} disabled={!canWrite || busy} onChange={event => save(`/feedback/${row.id}`, 'PATCH', { status: event.target.value })}>{['OPEN', 'IN_PROGRESS', 'DONE'].map(status => <option key={status} value={status}>{label(status)}</option>)}</select></td><td>{new Date(row.occurredAt).toLocaleDateString()}{canWrite && <button className="text-button" disabled={busy} onClick={() => onEdit(row)}>Edit details</button>}</td>
     </tr>)}{!visible.length && <tr><td colSpan={canWrite ? 7 : 6}><p className="empty-line">No feedback found.</p></td></tr>}</tbody></table></div>
-    {canWrite && <form id="feedback-form" className="panel form-panel" onSubmit={async event => { event.preventDefault(); const form = event.currentTarget, values = new FormData(form); const saved = await save<Feedback>(`/products/${productId}/feedback`, 'POST', { text: values.get('text'), source: values.get('source'), sentiment: values.get('sentiment'), severity: values.get('severity'), theme: values.get('theme') || undefined }); if (saved) { form.reset(); setSelectedId(saved.id); } }}>
-      <div className="panel-head"><div><h3>Add intake item</h3><p>Record what was requested or observed.</p></div></div>
+    {canWrite && <dialog className="studio-dialog" ref={intakeDialog} aria-labelledby="intake-form-title" onCancel={event => { if (busy) event.preventDefault(); }}><form id="feedback-form" className="stack" onSubmit={async event => { event.preventDefault(); const form = event.currentTarget, values = new FormData(form); setIntakeError(''); const saved = await save<Feedback>(`/products/${productId}/feedback`, 'POST', { text: values.get('text'), source: values.get('source'), sentiment: values.get('sentiment'), severity: values.get('severity'), theme: values.get('theme') || undefined }, setIntakeError); if (saved) { form.reset(); intakeDialog.current?.close(); setSelectedId(saved.id); } }}>
+      <div className="panel-head"><div><h2 id="intake-form-title">Add intake item</h2><p>Record what was requested or observed.</p></div></div>
       <div className="form-grid">
         <label className="span-2">Request or feedback<textarea name="text" minLength={3} maxLength={10000} required placeholder="What did the client or team say?" /></label>
         <label>Source<input name="source" defaultValue="Internal" maxLength={80} /></label>
       </div>
       <details><summary>Classification (optional)</summary><div className="form-grid"><label>Theme<input name="theme" maxLength={120} placeholder="e.g. Onboarding" /></label><label>Sentiment<select name="sentiment"><option value="NEUTRAL">Neutral</option><option value="POSITIVE">Positive</option><option value="NEGATIVE">Negative</option></select></label><label>Severity<select name="severity"><option value="MEDIUM">Medium</option><option value="LOW">Low</option><option value="HIGH">High</option><option value="CRITICAL">Critical</option></select></label></div></details>
-      <button className="primary" disabled={busy}>Save intake item</button>
-    </form>}
+      {intakeError && <p className="alert error" role="alert">{intakeError}</p>}
+      <div className="row-actions"><button className="secondary" type="button" disabled={busy} onClick={() => intakeDialog.current?.close()}>Cancel</button><button className="primary" disabled={busy}>{busy ? 'Saving…' : 'Save intake item'}</button></div>
+    </form></dialog>}
   </section>;
 }

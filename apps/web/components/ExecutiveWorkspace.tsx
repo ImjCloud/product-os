@@ -50,7 +50,7 @@ export default function ExecutiveWorkspace({ user, token, organisationId, member
   return <div className="executive-shell">
     <a className="skip-link" href="#executive-main">Skip to executive workspace</a>
     <header className="executive-header">
-      <div><div className="eyebrow">PRODUCT OS</div><h1>Executive dashboard</h1><p>Client relationships and delivery oversight</p></div>
+      <div><div className="eyebrow">Product OS</div><h1>Executive dashboard</h1><div className="studio-title">Portfolio at a glance.</div><p>See what’s moving and what’s next for your clients.</p></div>
       <div className="executive-account">
         <button type="button" className="secondary"
           onClick={() => setView({ kind: view.kind === 'updates' ? 'clients' : 'updates' })}>

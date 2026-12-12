@@ -175,6 +175,7 @@ try {
   await prisma.membership.update({ where: { organisationId_userId: { organisationId: organisation.id, userId: pm.user.id } }, data: { role: 'PRODUCT_MANAGER' } });
   await baPage.getByRole('button', { name: 'Add project requirements', exact: true }).click();
   await baPage.getByRole('heading', { name: 'Requirements and prioritised backlog', exact: true }).waitFor();
+  await baPage.getByRole('button', { name: 'Create requirement', exact: true }).click();
   await baPage.getByPlaceholder('What needs to be delivered?').fill('Confirm the delivery handoff');
   await baPage.getByRole('button', { name: 'Add to backlog', exact: true }).click();
   await baPage.getByRole('button', { name: 'Confirm the delivery handoff', exact: true }).waitFor();
@@ -376,19 +377,22 @@ try {
     await navigate(page, 'Home', 'Overview');
   }
   await navigate(page, 'Requirements', 'Requirements'); console.log('Browser check: Overview links verified.');
-  const pathButtons=await page.getByRole('navigation',{name:'Project workflow'}).getByRole('button').allTextContents();
+  const pathButtons=await page.getByRole('navigation',{name:'Project workflow'}).getByRole('button').evaluateAll(buttons=>buttons.map(button=>button.getAttribute('aria-label')));
   check(pathButtons.join('|')==='Intake|Requirements|Tasks|Sign-off','Project workflow keeps the four everyday destinations within reach.');
   await page.getByRole('button',{name:'Add standalone action point',exact:true}).click();
   const standaloneForm=page.locator('#create-action-item');
   await standaloneForm.getByLabel('Task title',{exact:true}).waitFor();
   check(await standaloneForm.locator('select[name=requirementId]').inputValue()===''&&await standaloneForm.locator('select[name=visibility]').inputValue()==='SHARED','Standalone action point needs no requirement and defaults to shared work.');
+  await page.keyboard.press('Escape');
   await navigate(page,'Requirements','Requirements');
+  await page.getByRole('button',{name:'Create requirement',exact:true}).click();
   const requirementForm = page.locator('form').filter({ has: page.getByRole('button', { name: 'Add to backlog', exact: true }) });
   check(await requirementForm.getByLabel('Acceptance criteria', { exact: true }).isVisible() && await requirementForm.getByLabel('Problem', { exact: true }).isVisible() && !await requirementForm.getByLabel('User story', { exact: true }).isVisible(), 'Problem and acceptance criteria are visible while extra context stays optional');
   check(!await requirementForm.getByLabel('Owner', { exact: true }).isVisible(), 'Requirement planning fields stay collapsed by default');
   await requirementForm.getByText('Planning details (optional)', { exact: true }).click();
   check(await requirementForm.getByLabel('Owner', { exact: true }).isVisible() && await requirementForm.locator('select[name=status]').inputValue() === 'DISCOVERY', 'Optional planning details retain their standard defaults');
   await requirementForm.getByText('Planning details (optional)', { exact: true }).click();
+  await page.keyboard.press('Escape');
   check(await page.getByRole('columnheader', { name: 'RICE', exact: true }).count() === 0, 'Default requirements view focuses on delivery rather than scoring');
   await page.getByRole('button', { name: 'Show prioritisation', exact: true }).click();
   check(await page.getByRole('columnheader', { name: 'RICE', exact: true }).isVisible(), 'RICE prioritisation remains available on demand');
@@ -534,7 +538,14 @@ try {
   // A request becomes a requirement and keeps its source and release navigation.
   const requestText = 'Customers cannot find the onboarding checklist after signing in';
   await navigate(page, 'Requirements', 'Intake');
-  const feedbackForm = page.locator('#feedback-form');
+  const intakeButton = page.getByRole('button', { name: 'Add intake item', exact: true });
+  await intakeButton.click();
+  const intakeDialog = page.getByRole('dialog', { name: 'Add intake item' });
+  await intakeDialog.waitFor();
+  await page.keyboard.press('Escape');
+  await intakeDialog.waitFor({ state: 'hidden' });
+  await intakeButton.click();
+  const feedbackForm = intakeDialog.locator('#feedback-form');
   await feedbackForm.getByLabel('Request or feedback', { exact: true }).fill(requestText);
   await feedbackForm.getByLabel('Source', { exact: true }).fill('Browser customer interview');
   const feedbackResponse = page.waitForResponse(response => response.url().endsWith(`/api/products/${product.id}/feedback`) && response.request().method() === 'POST');
@@ -542,7 +553,7 @@ try {
   const sourceFeedback = await (await feedbackResponse).json();
   const feedbackDetail = page.locator('.feedback-detail');
   await feedbackDetail.getByRole('heading', { name: 'Request details', exact: true }).waitFor();
-  check(await feedbackForm.getByLabel('Request or feedback', { exact: true }).inputValue() === '', 'Feedback creation resets the form and opens the saved request');
+  check(await page.locator('#feedback-form textarea[name=text]').inputValue() === '', 'Feedback creation resets the form and opens the saved request');
   await feedbackDetail.getByRole('button',{name:'Create action point from intake',exact:true}).click();
   const intakeTask=page.locator('#create-action-item');
   check(await intakeTask.getByLabel('Task title',{exact:true}).inputValue()===requestText,'Intake text is carried into a task without retyping.');

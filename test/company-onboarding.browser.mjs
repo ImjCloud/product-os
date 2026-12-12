@@ -288,7 +288,7 @@ try {
   await approvedCeoHome.getByRole('button',{name:'Refresh',exact:true}).click();
   const executiveTiles = approvedCeoHome.locator('.executive-overview-tiles');
   await executiveTiles.getByRole('button',{name:/Active projects 1/}).waitFor();
-  check((await executiveTiles.getByRole('button').allTextContents()).map(label=>label.replace(/\d/g,'')).join('|')==='Clients|Active projects|Released versions|Opportunities','Four overview tiles appear in the requested order.');
+  check((await executiveTiles.locator('.stat-top').allTextContents()).join('|')==='Clients|Active projects|Released versions|Opportunities','Four overview tiles appear in the requested order.');
   await executiveTiles.getByRole('button',{name:/^Active projects/}).click();
   const projectList=approvedCeoHome.getByRole('region',{name:'Active projects list'});
   check(await projectList.getByText('Tile test active project',{exact:true}).isVisible() && !await projectList.getByText('Tile test archived project',{exact:true}).isVisible(),'Active projects opens a list without archived rows.');

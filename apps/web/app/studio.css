@@ -1,0 +1,89 @@
+/* Studio palette, display type and interaction patterns shared by all roles. */
+:root {
+  --font-display: Georgia, "Times New Roman", serif;
+  --bg: #f5f3ed;
+  --surface: #fdfbf7;
+  --surface-2: #f0f0e7;
+  --surface-wash: var(--surface);
+  --brand-wash: linear-gradient(115deg, #182e24, #244c3a 68%, #345442);
+  --text: #203329;
+  --muted: #546357;
+  --line: #ddded2;
+  --nav: #182e24;
+  --nav-muted: #d6e0d4;
+  --accent: #244c3a;
+  --accent-hover: #32624a;
+  --accent-soft: #e3ecdf;
+  --focus: #81502e;
+  --shadow: 0 1px 2px #182e2408, 0 8px 22px #182e2408;
+  --studio-hero: repeating-radial-gradient(ellipse at 108% 170%, transparent 0 16px, #627e5520 17px 18px, transparent 19px 25px), linear-gradient(105deg, #e8edde, #e9e9d7);
+}
+.sidebar { background: var(--nav); border-color: #385044; }
+.brand-mark { background: #cde1c6; color: var(--accent); }
+.nav button[aria-current="page"] { background: #345442; box-shadow: inset 3px 0 #bedab3; color: #fff; }
+.auth-shell { background: var(--bg); }
+.auth-shell::before { background: radial-gradient(ellipse at 97% 110%, #52745b, transparent 67%), var(--brand-wash); }
+.auth-choice.personal { color: var(--accent); border-color: #afc0ab; background: #f4f1e7; }
+.auth-card, .company-owner-panels > .panel, .company-owner-requests > form { background: var(--surface); }
+.company-owner-panels .company-owner-invite { background: #edf2e8; border-color: #b5c7ae; }
+:is(.topbar, .executive-header, .company-owner-header) { background: var(--studio-hero); color: var(--text); border: 1px solid #d2dacb; box-shadow: none; }
+:is(.topbar, .executive-header, .company-owner-header) h1,
+:is(.auth-story, .auth-card, .company-setup, .executive-create-dialog, .modal, .workbook-dialog) :is(h1, h2) {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: -.04em;
+}
+:is(.topbar, .executive-header, .company-owner-header) h1 { color: var(--text); font-size: clamp(28px, 5vw, 52px); overflow-wrap: anywhere; }
+:is(.topbar, .executive-header, .company-owner-header) :is(p, .breadcrumb, .breadcrumb span, .eyebrow, .company-owner-brand span) { color: var(--muted); }
+.topbar::after { display: none; }
+:is(.topbar, .company-owner-header) :is(.secondary, .microsoft-button, .icon-button) { background: var(--surface); color: var(--accent); border-color: #aebead; }
+:is(.topbar, .company-owner-header) :is(.secondary, .microsoft-button, .icon-button):hover:not(:disabled) { background: #dce8d8; color: var(--accent); }
+.topbar .primary, .topbar .primary:hover:not(:disabled) { background: var(--accent); color: #fff; }
+.topbar :is(a, button):focus-visible { outline-color: var(--focus); }
+.executive-header { align-items: flex-start; min-height: 184px; }
+.executive-header .studio-title { color: var(--text); font: clamp(29px, 5vw, 52px)/1.05 var(--font-display); letter-spacing: -.045em; margin: 7px 0 10px; }
+.executive-header h1 { font: 750 11px/1.4 var(--font-sans); text-transform: uppercase; letter-spacing: .13em; color: var(--muted); }
+:is(.toolbar, .panel-head) h2, .role-welcome h2 { font: 400 clamp(22px, 4vw, 31px)/1.18 var(--font-display); letter-spacing: -.035em; }
+.role-welcome--analyst { --role-bg: #e8eee4; --role-line: #c7d4c4; --role-ink: #345442; }
+.executive-overview-tiles, .project-flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.executive-overview-tiles .stat-card, .project-flow-step {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: none;
+  border-radius: 13px;
+  text-align: left;
+  padding: clamp(9px, 2vw, 16px);
+  overflow-wrap: anywhere;
+}
+.executive-overview-tiles .stat-top { font-weight: 700; }
+.executive-overview-tiles .stat-top i, .project-flow-step .ui-icon { color: var(--accent); background: var(--accent-soft); border-radius: 7px; }
+.executive-overview-tiles .stat-card:nth-child(2) i { color: #496075; background: #e4e8ec; }
+.executive-overview-tiles .stat-card:nth-child(3) i { color: #77522a; background: #efe7d9; }
+.executive-overview-tiles .stat-card:nth-child(4) i { color: #8c4e39; background: #f1e4de; }
+.executive-overview-tiles .stat-card strong { color: var(--text); font-family: var(--font-display); font-weight: 400; }
+.executive-overview-tiles .stat-card small, .project-flow-step small { display: block; margin-top: 5px; color: var(--muted); font-weight: 400; }
+.executive-overview-tiles .stat-card[aria-pressed="true"], .project-flow-step[aria-current="step"] { outline: none; background: #edf2e8; border-color: #819980; box-shadow: inset 0 -2px #739575; }
+.executive-overview-tiles .stat-card:focus-visible, .project-flow-step:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.project-flow-step .ui-icon { width: 23px; height: 23px; padding: 4px; margin-right: 6px; }
+.executive-create-dialog, .studio-dialog, .modal, .workbook-dialog { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; color: var(--text); box-shadow: 0 24px 80px #182e244a; }
+.studio-dialog { width: min(32rem, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); overflow: auto; padding: clamp(16px, 4vw, 28px); }
+.studio-dialog h2 { font: 400 30px/1.1 var(--font-display); margin: 0; }
+:is(.executive-create-dialog, .studio-dialog, .workbook-dialog)::backdrop, .modal-backdrop { background: #162a2099; }
+:is(.executive-create-dialog, .studio-dialog) :is(p, details) { margin-block: 6px; }
+@media (max-width: 650px) {
+  .executive-overview-tiles, .project-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .executive-overview-tiles .stat-top i { display: none; }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  :is(.executive-create-dialog, .studio-dialog, .workbook-dialog)[open], .modal, .studio-arrival { animation: studio-arrive .22s ease-out both; }
+  :is(.executive-overview-tiles .stat-card, .project-flow-step) { transition: background .16s, transform .16s, box-shadow .16s; }
+  :is(.executive-overview-tiles .stat-card, .project-flow-step):hover { transform: translateY(-2px); }
+  @keyframes studio-arrive { from { opacity: .6; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+}
+@media print {
+  :is(.topbar, .executive-header, .company-owner-header) { background: white; }
+}
+.studio-dialog-wide { width: min(43rem, calc(100% - 2rem)); }
+.studio-dialog .panel-head h3 { font: 400 30px/1.1 var(--font-display); }
+.auth-landing .auth-story h1 { font-family: var(--font-display); font-weight: 400; }

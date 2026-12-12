@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import Icon, { type IconName } from './Icon';
 import { api } from '@/lib/api';
 import MoveOpportunityForm from './MoveOpportunityForm';
 import ExecutiveClientDirectory from './ExecutiveClientDirectory';
@@ -8,6 +9,7 @@ import ExecutiveCreateDialog from './ExecutiveCreateDialog';
 
 const tiles = ['Clients', 'Active projects', 'Released versions', 'Opportunities'] as const;
 type Tile = typeof tiles[number];
+const tileIcons: Record<Tile, IconName> = { Clients: 'users', 'Active projects': 'layers', 'Released versions': 'release', Opportunities: 'spark' };
 type Workspace = { id: string; name: string };
 type Delivery = {
   projects: { id: string; name: string; organisation: Workspace }[];
@@ -71,7 +73,7 @@ export default function ExecutiveClientsPanel({ token, company, canWrite, onOpen
   };
   const rows = (data?.clients || []).filter(item => [item.name, item.profile?.contactName, item.profile?.email, item.profile?.phone].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   return <section className="workspace-section">
-    <div className="toolbar"><div><div className="eyebrow">EXECUTIVE / CLIENT RELATIONSHIPS</div><h2>Overview</h2><p>Client relationships and delivery across your authorised workspaces.</p></div>
+    <div className="toolbar"><div><div className="eyebrow">EXECUTIVE / CLIENT RELATIONSHIPS</div><h2>Portfolio overview</h2><p>Select a tile to explore your authorised workspaces.</p></div>
       <div className="row-actions">
         {company && canWrite && <>
           <button className="primary" type="button" onClick={() => { setCreate('client'); setNotice(''); }}>Add client</button>
@@ -91,8 +93,8 @@ export default function ExecutiveClientsPanel({ token, company, canWrite, onOpen
     {!error && !data && <p className="panel" role="status">Loading clients…</p>}
     <div className="stats-grid executive-overview-tiles" aria-label="Executive overview">
       {tiles.map(label => <button key={label} type="button" className="stat-card" aria-pressed={tile === label}
-        aria-controls="executive-overview-list" onClick={() => setTile(label)}>
-        <span className="stat-top">{label}</span><strong>{counts[label] ?? '—'}</strong>
+        aria-label={label + ' ' + (counts[label] ?? '—')} aria-controls="executive-overview-list" onClick={() => setTile(label)}>
+        <span className="stat-top">{label}<i><Icon name={tileIcons[label]}/></i></span><strong>{counts[label] ?? '—'}</strong><small>{{ Clients: 'Client relationships', 'Active projects': 'In delivery', 'Released versions': 'Shipped to clients', Opportunities: 'In the pipeline' }[label]}</small>
       </button>)}
     </div>
     {company && canWrite && directory?.opportunities.some(row => row.id === movingId && !row.productId) &&
@@ -100,7 +102,7 @@ export default function ExecutiveClientsPanel({ token, company, canWrite, onOpen
         organisationId={company.id} token={token} onClose={() => setMovingId('')} onSaved={() => {
           setMovingId(''); setNotice('Moved to work. The assigned team has been notified.'); refresh();
         }}/>}
-    <div id="executive-overview-list">
+    <div id="executive-overview-list" className="studio-arrival" key={tile}>
     {tile === 'Clients' && <>
       {company && <ExecutiveClientDirectory key={directoryVersion} organisationId={company.id} organisationName={company.name}
         token={token} canWrite={canWrite} onChanged={refresh}/>}
