@@ -1,10 +1,23 @@
 import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { TokenService } from './token.service';
 @Injectable()
 export class AuthService {
   constructor(private prisma: PrismaService, private tokens: TokenService) {}
-  async register(input: { email: string; password: string; name?: string }) { const email = input.email.trim().toLowerCase(); if (input.password.length < 12) throw new BadRequestException('Password must contain at least 12 characters.'); if (await this.prisma.user.findUnique({ where: { email } })) throw new ConflictException('An account with this email already exists.'); const user = await this.prisma.user.create({ data: { email, name: input.name?.trim(), passwordHash: await this.tokens.hashPassword(input.password) }, select: { id: true, email: true, name: true } }); return { user, accessToken: this.tokens.signLocal(user), tokenType: 'Bearer', expiresIn: 3600 };
+  async register(input: { email: string; password: string; name?: string }) {
+    const email = input.email.trim().toLowerCase();
+    if (input.password.length < 12) throw new BadRequestException('Password must contain at least 12 characters.');
+    if (await this.prisma.user.findUnique({ where: { email } })) throw new ConflictException('An account with this email already exists.');
+    try {
+      const user = await this.prisma.user.create({ data: { email, name: input.name?.trim(), passwordHash: await this.tokens.hashPassword(input.password) }, select: { id: true, email: true, name: true } });
+      return { user, accessToken: this.tokens.signLocal(user), tokenType: 'Bearer', expiresIn: 3600 };
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('An account with this email already exists.');
+      }
+      throw error;
+    }
   }
   async login(input: { email: string; password: string }) { const user = await this.prisma.user.findUnique({ where: { email: input.email.trim().toLowerCase() } }); if (!user?.passwordHash || !(await this.tokens.verifyPassword(input.password, user.passwordHash))) throw new UnauthorizedException('Email or password is incorrect.'); return { user: { id: user.id, email: user.email, name: user.name }, accessToken: this.tokens.signLocal(user), tokenType: 'Bearer', expiresIn: 3600 }; }
   async loginMicrosoft(entraAccessToken: string) {

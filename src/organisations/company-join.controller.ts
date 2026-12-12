@@ -49,6 +49,14 @@ export class CompanyJoinController {
     return tx.$queryRaw`SELECT id FROM "Organisation" WHERE id = ${organisationId} FOR UPDATE`;
   }
 
+  private async requireWorkAccount(db: Prisma.TransactionClient, userId: string) {
+    const personal = await db.membership.findFirst({
+      where: { userId, organisation: { isPersonal: true } },
+      select: { id: true },
+    });
+    if (personal) throw new ForbiddenException('This email is already used for a personal workspace. Use a different work email to join the company.');
+  }
+
   // Public links reveal only the company name, and only while the token is valid.
   @Post('company-join/inspect')
   @Header('Cache-Control', 'no-store')
@@ -67,6 +75,9 @@ export class CompanyJoinController {
       const organisation = await this.link(tx, hashed), organisationId = organisation.id;
       const where = { organisationId_userId: { organisationId, userId } };
       if (await tx.membership.findUnique({ where, select: { id: true } })) return { organisation, status: 'APPROVED' };
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+      await this.requireWorkAccount(tx, userId);
+
       const existing = await tx.organisationJoinRequest.findUnique({ where, select: { status: true } });
       if (existing?.status === 'APPROVED') return { organisation, status: 'DECLINED' };
       if (existing) return { organisation, status: existing.status };
@@ -156,7 +167,14 @@ export class CompanyJoinController {
       if (await tx.membership.findUnique({ where, select: { id: true } })) throw new ConflictException('This person already has access. Change their job function in Team members.');
       const status = input.decision === 'APPROVE' ? 'APPROVED' : 'DECLINED';
       if (input.decision === 'APPROVE') {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+        await this.requireWorkAccount(tx, userId);
+
         await tx.membership.create({ data: { organisationId, userId, role: 'CONTRIBUTOR', businessRole: input.businessRole } });
+        await tx.notification.create({ data: {
+          organisationId, userId, type: 'COMPANY_JOIN_APPROVED', title: 'Company access approved',
+          body: 'Your company has approved your access and assigned your role.',
+        } });
       }
       await tx.organisationJoinRequest.update({ where, data: { status } });
       await tx.auditLog.create({ data: { organisationId, actorUserId, entityType: 'OrganisationJoinRequest', entityId: userId, action: 'COMPANY_JOIN_' + status,

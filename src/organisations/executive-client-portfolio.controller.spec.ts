@@ -31,7 +31,7 @@ describe('Cross-organisation executive clients', () => {
       where: { organisationId: { in: ['org-a'] }, role: { not: 'ROLE_ADMIN' }, businessRole: 'STAFF' },
     }));
     expect(result.clients[0].relationshipIndex).toBeGreaterThanOrEqual(6);
-    expect(db.membership.findMany).toHaveBeenCalledWith({ where: { userId: 'executive-a', role: { not: 'ROLE_ADMIN' }, businessRole: { in: ['CEO','CIO','EXECUTIVE'] } }, select: { organisationId: true } });
+    expect(db.membership.findMany).toHaveBeenCalledWith({ where: { userId: 'executive-a', companySetupOnly: false, role: { not: 'ROLE_ADMIN' }, businessRole: { in: ['CEO','CIO','EXECUTIVE'] } }, select: { organisationId: true } });
     expect(db.organisation.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['org-a'] } } }));
     expect(db.actionItem.groupBy).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
       organisationId: { in: ['org-a'] },

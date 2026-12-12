@@ -22,11 +22,12 @@ type View =
   | { kind: 'documents' | 'team'; organisationId: string; projectId: string; projectName: string; archived: boolean }
   | { kind: 'conversation'; organisationId: string; projectId: string; projectName: string };
 
-export default function ExecutiveWorkspace({ user, token, organisationId, memberships, onSignOut, onSwitch }: {
+export default function ExecutiveWorkspace({ user, token, organisationId, memberships, approvalNotice, onSignOut, onSwitch }: {
   user: User;
   token: string;
   organisationId: string;
   memberships: OrganisationMembership[];
+  approvalNotice?: import('react').ReactNode;
   onSignOut: () => void;
   onSwitch: (id: string) => void;
 }) {
@@ -64,6 +65,7 @@ export default function ExecutiveWorkspace({ user, token, organisationId, member
       </div>
     </header>
     <main id="executive-main" tabIndex={-1} className="executive-content">
+      {approvalNotice}
       {notice && <p className="alert success" role="status">{notice}</p>}
       {view.kind === 'clients'
         ? <ExecutiveClientsPanel token={token} onOpenClient={id => openClient('client', id)} onOpenProjects={id => openClient('delivery', id)} />

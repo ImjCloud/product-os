@@ -1,5 +1,5 @@
 import { visibleActionItemFilter } from '../action-items/action-item-access';
-import { BadRequestException, Body, Controller, Get, Post, Req, UseGuards, ConflictException, Param, Patch, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Header, Post, Req, UseGuards, ConflictException, Param, Patch, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { PrismaService } from '../database/prisma.service';
@@ -16,16 +16,25 @@ export class OrganisationsController {
   constructor(private readonly prisma: PrismaService) {}
 
   @Get()
+  @Header('Cache-Control', 'no-store')
   async list(@Req() req: AuthenticatedRequest) {
-    return this.prisma.membership.findMany({ where: { userId: req.user!.sub! }, include: { organisation: { select: { id: true, name: true, slug: true, createdAt: true, isPersonal: true } } }, orderBy: { createdAt: 'asc' } });
+    const userId = req.user!.sub!;
+    const memberships = await this.prisma.membership.findMany({ where: { userId }, include: { organisation: { select: { id: true, name: true, slug: true, createdAt: true, isPersonal: true } } }, orderBy: { createdAt: 'asc' } });
+    const notices = await this.prisma.notification.findMany({
+      where: { userId, organisationId: { in: memberships.map(item => item.organisationId) }, type: 'COMPANY_JOIN_APPROVED', readAt: null },
+      orderBy: { createdAt: 'asc' }, select: { id: true, organisationId: true },
+    });
+    const approvalByOrg = new Map(notices.map(notice => [notice.organisationId, notice.id]));
+    return memberships.map(item => ({ ...item, approvalNoticeId: approvalByOrg.get(item.organisationId) ?? null }));
   }
 
   @Get(':organisationId/portfolio-overview')
   async portfolioOverview(@Req() req: AuthenticatedRequest, @Param('organisationId') organisationId: string) {
     const userId = req.user?.sub;
     if (!userId) throw new BadRequestException('Authenticated identity is required.');
-    const membership = await this.prisma.membership.findUnique({ where: { organisationId_userId: { organisationId, userId } }, select: { organisationId: true, role: true } });
+    const membership = await this.prisma.membership.findUnique({ where: { organisationId_userId: { organisationId, userId } }, select: { organisationId: true, role: true, companySetupOnly: true } });
     if (!membership) throw new ForbiddenException('Organisation membership is required.');
+    if (membership.companySetupOnly) throw new ForbiddenException('Company setup owners cannot access project portfolios.');
     if (membership.role === 'ROLE_ADMIN') throw new ForbiddenException('Role administrators cannot access project portfolios.');
     const products = await this.prisma.product.findMany({ where: { organisationId, archivedAt: null }, select: { id: true, name: true, description: true, updatedAt: true }, orderBy: { updatedAt: 'desc' } });
     const ids = products.map(p => p.id);
@@ -148,8 +157,18 @@ export class OrganisationsController {
     if (await this.prisma.organisation.findUnique({ where: { slug }, select: { id: true } })) throw new ConflictException('This organisation URL is already in use.');
     if (slug.length < 2) throw new BadRequestException('Organisation name must produce a valid slug.');
     return this.prisma.$transaction(async tx => {
+      const userId = req.user!.sub!;
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+      if (company) {
+        const personal = await tx.membership.findFirst({ where: { userId, organisation: { isPersonal: true } }, select: { id: true } });
+        if (personal) throw new ForbiddenException('This email is already used for a personal workspace. Use a different work email to set up a company.');
+      } else {
+        const companyMembership = await tx.membership.findFirst({ where: { userId, organisation: { isPersonal: false } }, select: { id: true } });
+        const joinRequest = await tx.organisationJoinRequest.findFirst({ where: { userId, status: 'PENDING' }, select: { userId: true } });
+        if (companyMembership || joinRequest) throw new ForbiddenException('This email is already used for company access. Use a different email for a personal workspace.');
+      }
       const organisation = await tx.organisation.create({ data: { name: parsed.data.name, slug, isPersonal: !company }, select: { id: true, name: true, slug: true, createdAt: true, isPersonal: true } });
-      await tx.membership.create({ data: { organisationId: organisation.id, userId: req.user!.sub!, role: 'OWNER' } });
+      await tx.membership.create({ data: { organisationId: organisation.id, userId: req.user!.sub!, role: 'OWNER', companySetupOnly: company } });
       await tx.auditLog.create({ data: { organisationId: organisation.id, actorUserId: req.user!.sub!, entityType: 'Organisation', entityId: organisation.id, action: 'CREATED', after: organisation as unknown as Prisma.InputJsonValue } });
       return { organisation, role: 'OWNER' };
     });

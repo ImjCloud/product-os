@@ -17,6 +17,7 @@ type Props = {
   organisationId: string;
   organisationName: string;
   isPersonal?: boolean;
+  setupOnly?: boolean;
   role: string;
   userId: string;
   token: string;
@@ -39,7 +40,7 @@ const roleName = (role: string) => ({
 } as Record<string, string>)[role] || role;
 
 export default function OrganisationPanel({
-  organisationId, organisationName, isPersonal, role, userId, token, members,
+  organisationId, organisationName, isPersonal, setupOnly, role, userId, token, members,
   onMembersChanged, onRenamed, onLeft,
 }: Props) {
   const [editing, setEditing] = useState(false);
@@ -90,18 +91,18 @@ export default function OrganisationPanel({
   }
 
   return <div className="workspace-intelligence">
-    <div className="toolbar">
+    {!setupOnly&&<div className="toolbar">
       <div>
         <div className="eyebrow">ORGANISATION / PEOPLE & ACCESS</div>
         <h2>Organisation & team</h2>
         <p>{roleAdmin ? 'Assign staff job functions and executive access.' : 'Manage the organisation once. Keep projects, people and permissions together.'}</p>
       </div>
-    </div>
+    </div>}
     {error && <div className="alert error" role="alert">{error}<button type="button" className="text-button" onClick={() => setError('')}>Dismiss</button></div>}
     {notice && <p className="alert success" role="status">{notice}</p>}
 
     {!roleAdmin && <section className="panel form-panel">
-      <div className="panel-head"><div><h3>Organisation details</h3><p>The organisation contains your projects, products and members.</p></div></div>
+      <div className="panel-head"><div><h3>Organisation details</h3><p>{setupOnly ? 'This is the name teammates will see when they join.' : 'The organisation contains your projects, products and members.'}</p></div></div>
       <p><strong>{organisationName}</strong> <span className="muted small-text">· {roleName(role)}</span></p>
       {owner && (editing ? <form className="stack" onSubmit={event => {
         event.preventDefault();
@@ -112,14 +113,16 @@ export default function OrganisationPanel({
       </form> : <div><button type="button" className="secondary" onClick={() => setEditing(true)}>Edit organisation name</button></div>)}
     </section>}
 
+    {setupOnly && manager && !isPersonal && <CompanyJoinPanel organisationId={organisationId} token={token} onApproved={reloadMembers} />}
+
     <section className="panel table-panel">
-      <div className="panel-head"><div><h3>{roleAdmin ? 'Assign job functions' : `Team members (${members.length})`}</h3><p>{roleAdmin ? 'Assign responsibilities without changing project access.' : 'Access applies to every project within this organisation.'}</p></div></div>
+      <div className="panel-head"><div><h3>{roleAdmin ? 'Assign job functions' : `Team members (${members.length})`}</h3><p>{roleAdmin ? 'Assign responsibilities without changing project access.' : 'Manage roles and access for people in this organisation.'}</p></div></div>
       <div className="table-scroll"><table><thead><tr><th>Person</th><th>Job function</th>{!roleAdmin&&<><th>Access</th><th>Manage</th></>}</tr></thead><tbody>
         {members.map(member => {
           const canManageMember = manager && member.role !== 'OWNER' && !(['ADMIN','ROLE_ADMIN'].includes(member.role) && !owner) && member.userId !== userId;
           return <tr key={member.id}>
             <td className="primary-cell">{member.user?.name || 'Team member'}<small>{member.user?.email || 'Email unavailable'}{member.userId === userId ? ' · You' : ''}</small></td>
-            <td>{(manager || roleAdmin) && (member.role !== 'OWNER' || owner) && (!roleAdmin || (member.userId !== userId && !['ADMIN','ROLE_ADMIN'].includes(member.role))) ? <select aria-label={'Job function for ' + (member.user?.email || 'team member')} value={member.businessRole || ''} disabled={!!busy} onChange={event => void request(root + '/members/' + encodeURIComponent(member.userId) + '/business-role', 'PATCH', { businessRole: event.target.value || null }, 'Job function updated.', reloadMembers)}><option value="">Not assigned</option>{jobFunctions.map(value => <option value={value} key={value}>{jobLabel(value)}</option>)}</select> : member.businessRole ? jobLabel(member.businessRole) : <span className="muted">Not assigned</span>}</td>
+            <td>{(manager || roleAdmin) && (member.role !== 'OWNER' || (owner && !setupOnly)) && (!roleAdmin || (member.userId !== userId && !['ADMIN','ROLE_ADMIN'].includes(member.role))) ? <select aria-label={'Job function for ' + (member.user?.email || 'team member')} value={member.businessRole || ''} disabled={!!busy} onChange={event => void request(root + '/members/' + encodeURIComponent(member.userId) + '/business-role', 'PATCH', { businessRole: event.target.value || null }, 'Job function updated.', reloadMembers)}><option value="">Not assigned</option>{jobFunctions.map(value => <option value={value} key={value}>{jobLabel(value)}</option>)}</select> : member.businessRole ? jobLabel(member.businessRole) : <span className="muted">Not assigned</span>}</td>
             {!roleAdmin&&<><td>{canManageMember ? <select id={'role-' + member.id} aria-label={'Role for ' + (member.user?.email || 'team member')} value={member.role} disabled={!!busy} onChange={event => {
                 const next = event.target.value;
                 if (['ADMIN','ROLE_ADMIN'].includes(next) && !window.confirm('Grant organisation administration to this member?')) return;
@@ -138,13 +141,13 @@ export default function OrganisationPanel({
         {!members.length && <tr><td colSpan={roleAdmin?2:4}><p role="status">No members to display.</p></td></tr>}
       </tbody></table></div>
       {!roleAdmin&&<details><summary>What can each role do?</summary>
-        <p className="muted small-text">Job function (CEO, CIO, Business analyst, Project manager or Staff) identifies responsibilities. Access level still governs existing permissions; these are separate assignments. Owner: organisation settings and all access. Admin: members and shared work, but not owners or other admins. Product manager and contributor: edit shared product work. Viewer: read shared work, follow conversations and manage personal work. Private work remains restricted to authorised people.</p>
+        <p className="muted small-text">Job function (CEO, CIO, Business analyst, Project manager or Staff) identifies responsibilities. Access level still governs existing permissions; these are separate assignments. {setupOnly ? 'Owner: organisation setup and team management.' : 'Owner: organisation settings and all access.'} Admin: members and shared work, but not owners or other admins. Product manager and contributor: edit shared product work. Viewer: read shared work, follow conversations and manage personal work. Private work remains restricted to authorised people.</p>
       </details>}
     </section>
 
-    {manager && !isPersonal && <CompanyJoinPanel organisationId={organisationId} token={token} onApproved={reloadMembers} />}
+    {!setupOnly && manager && !isPersonal && <CompanyJoinPanel organisationId={organisationId} token={token} onApproved={reloadMembers} />}
 
-    {manager && !isPersonal && <form className="panel form-panel" onSubmit={event => {
+    {!setupOnly && manager && !isPersonal && <form className="panel form-panel" onSubmit={event => {
       event.preventDefault();
       void request(root + '/members', 'POST', { email: email.trim().toLowerCase(), role: inviteRole }, 'Member added.', async () => { await reloadMembers(); if (active.current) setEmail(''); });
     }}>

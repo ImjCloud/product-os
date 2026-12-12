@@ -29,9 +29,9 @@ const credentials = who => ({ email: `${who}-${tag}@example.test`, password: pas
 let browser;
 let tests = 0;
 const check = (condition, label) => { assert.ok(condition, label); tests++; };
-async function request(path, method = 'GET', body, accessToken) {
+async function request(path, method = 'GET', body, accessToken, organisationId) {
   const response = await fetch('http://localhost:3000/api' + path, { method, headers: {
-    ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Content-Type': 'application/json',
+    ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), ...(organisationId ? { 'X-Organisation-Id': organisationId } : {}), 'Content-Type': 'application/json',
   }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: response.status, data: await response.json() };
 }
@@ -49,6 +49,16 @@ async function signIn(page, who) {
   await page.getByRole('button', { name:'Sign in', exact:true }).click();
 }
 
+async function homeSignIn(who, path='/') {
+  const cred = credentials(who);
+  const page = await open(path);
+  await page.getByRole('button',{name:'Sign in',exact:true}).click();
+  await page.getByLabel('Email address',{exact:true}).fill(cred.email);
+  await page.getByLabel('Password',{exact:true}).fill(cred.password);
+  await page.getByRole('button',{name:'Sign in',exact:true}).click();
+  return page;
+}
+
 try {
   const options = { args:['--no-sandbox','--disable-dev-shm-usage'] };
   if (process.env.CHROMIUM_PACKAGE_PATH) {
@@ -64,25 +74,48 @@ try {
   }
   const owner = (await request('/auth/register','POST',credentials('owner'))).data;
   const staff = (await request('/auth/register','POST',credentials('staff'))).data;
+  const personalUser = (await request('/auth/register','POST',credentials('personal'))).data;
   process.env.COMPANY_SETUP_OWNER_IDS = owner.user.id;
   const blocked = await request('/organisations','POST',{kind:'company',name:'Unapproved ' + tag},staff.accessToken);
   check(blocked.status===403,'Ordinary account does not provision a company.');
-  const personal = (await request('/organisations','POST',{kind:'personal',name:'Personal '+tag},staff.accessToken)).data.organisation;
+  const personal = (await request('/organisations','POST',{kind:'personal',name:'Personal '+tag},personalUser.accessToken)).data.organisation;
   check(personal.isPersonal===true,'Personal account can create a private workspace.');
-  check((await request(`/organisations/${personal.id}/join-link`,'POST',undefined,staff.accessToken)).status===403,'Private personal workspace cannot distribute a company link.');
+  check((await request(`/organisations/${personal.id}/join-link`,'POST',undefined,personalUser.accessToken)).status===403,'Private personal workspace cannot distribute a company link.');
 
   const ownerPage = await open('/company-setup');
   await signIn(ownerPage,'owner');
   await ownerPage.getByLabel('Company name').fill('Acme Pilot '+tag);
   await ownerPage.getByRole('button',{name:'Create company workspace'}).click();
   await ownerPage.getByRole('heading',{name:'Organisation & team',exact:true,level:1}).waitFor();
+  check(await ownerPage.locator('#workspace-navigation').count()===0,'Company setup owner has no product navigation.');
+  check(await ownerPage.getByLabel('Workspace',{exact:true}).count()===0,'Company setup owner has no workspace switcher.');
+  await ownerPage.getByRole('heading',{name:'Team members (1)',exact:true}).waitFor();
+  await ownerPage.getByRole('button',{name:'Edit organisation name'}).click();
+  await ownerPage.getByLabel('Organisation name',{exact:true}).fill('Acme Pilot '+tag+' Updated');
+  await ownerPage.getByRole('button',{name:'Save name'}).click();
+  await ownerPage.getByText('Organisation name updated.',{exact:true}).waitFor();
+  await ownerPage.reload();
+  await ownerPage.getByRole('heading',{name:'Organisation & team',exact:true,level:1}).waitFor();
+  check(await ownerPage.getByText('Acme Pilot '+tag+' Updated',{exact:true}).isVisible(),'Rename persists and setup screen opens again on reload.');
   await ownerPage.getByRole('button',{name:'Generate join link'}).click();
   const linkInput = ownerPage.getByLabel('Company join link',{exact:true});
   await linkInput.waitFor();
   const link = new URL(await linkInput.inputValue());
   check(link.origin===base&&link.pathname.startsWith('/join/'),'Company owner receives a company-specific join link.');
   const companyId = new URL(ownerPage.url()).searchParams.get('workspace');
+  check((await request('/products','GET',undefined,owner.accessToken,companyId)).status===403,'Company owner has no product access.');
+  check((await request('/organisations/'+companyId+'/portfolio-overview','GET',undefined,owner.accessToken)).status===403,'Company owner has no portfolio access.');
+  check((await request('/organisations/'+companyId+'/members','GET',undefined,owner.accessToken,companyId)).status===200,'Company owner retains team access.');
+  check((await request('/organisations/'+companyId+'/members/'+owner.user.id+'/business-role','PATCH',{businessRole:'CEO'},owner.accessToken,companyId)).status===403,'Company owner cannot assign themselves an executive job.');
   const joinToken = link.pathname.split('/').at(-1);
+  const personalJoin = await request('/company-join/request','POST',{token:joinToken},personalUser.accessToken);
+  check(personalJoin.status===403&&personalJoin.data.message.includes('different work email'),'A personal workspace email cannot start a company join.');
+  const personalJoinPage = await open(link.pathname);
+  await signIn(personalJoinPage,'personal');
+  await personalJoinPage.getByRole('button',{name:'Request to join'}).click();
+  await personalJoinPage.getByRole('alert').getByText(/Use a different work email/).waitFor();
+  check(await prisma.organisationJoinRequest.count({where:{organisationId:companyId,userId:personalUser.user.id}})===0,'No pending request is created for a personal workspace account.');
+
   const stored = await prisma.organisation.findUniqueOrThrow({where:{id:companyId},select:{joinTokenHash:true}});
   check(stored.joinTokenHash.length===64&&stored.joinTokenHash!==joinToken,'Join credential is stored only as a digest.');
 
@@ -92,7 +125,7 @@ try {
     const check = () => { if(document.querySelector('#workspace-navigation')) sessionStorage.setItem('company-walkthrough-generic-shell', 'shown'); };
     new MutationObserver(check).observe(document, { childList: true, subtree: true });
   });
-  await ceoPage.getByRole('heading',{name:'Acme Pilot '+tag}).waitFor();
+  await ceoPage.getByRole('heading',{name:'Acme Pilot '+tag+' Updated'}).waitFor();
   await ceoPage.getByRole('button',{name:'I need an account'}).click();
   const exec = credentials('executive');
   await ceoPage.getByLabel('Full name').fill(exec.name);
@@ -112,6 +145,17 @@ try {
   await staffPage.getByRole('button',{name:'Request to join'}).click();
   await staffPage.getByRole('heading',{name:'Waiting for your role'}).waitFor();
   await request('/company-join/request','POST',{token:joinToken},staff.accessToken);
+  const pendingStaffHome = await homeSignIn('staff');
+  await pendingStaffHome.getByRole('heading',{name:'Waiting for your role',exact:true}).waitFor();
+  check(await pendingStaffHome.getByRole('heading',{name:'Acme Pilot '+tag+' Updated',exact:true}).isVisible(), 'Normal sign-in identifies the company while the work account is pending.');
+  check(await pendingStaffHome.locator('#workspace-navigation').count()===0, 'Pending normal sign-in opens no operational navigation.');
+  const stillPersonal = await homeSignIn('personal');
+  await stillPersonal.locator('#workspace-navigation').waitFor();
+  check((await stillPersonal.getByLabel('Workspace',{exact:true}).inputValue())===personal.id, 'Normal sign-in still opens the personal workspace for the rejected personal email.');
+  check((await request('/organisations','POST',{kind:'personal',name:'Blocked '+tag},staff.accessToken)).status===403,'A pending company email cannot create a personal workspace.');
+  const duplicate = await request('/auth/register','POST',{...credentials('staff'),email:credentials('staff').email.toUpperCase()});
+  check(duplicate.status===409,'A join account cannot be registered again under different email capitalisation.');
+
   check(await prisma.notification.count({where:{organisationId:companyId,userId:owner.user.id,type:'COMPANY_JOIN_REQUEST'}})===2,'The owner gets one in-app alert per distinct request.');
 
   console.log('Both join requests are pending and the owner has exactly two in-app notices.');
@@ -132,8 +176,22 @@ try {
   check(await ceoPage.locator('#workspace-navigation').count()===0,'An approved CEO opens the dedicated executive screen directly.');
   check(await ceoPage.evaluate(() => !sessionStorage.getItem('company-walkthrough-generic-shell')), 'No generic workspace flashed before the executive page.');
   await staffPage.getByRole('heading',{name:'My Work',exact:true,level:1}).waitFor();
+  const approvedStaffHome = await homeSignIn('staff');
+  await approvedStaffHome.getByRole('heading',{name:'My Work',exact:true,level:1}).waitFor();
+  await approvedStaffHome.getByText('Company access approved',{exact:true}).waitFor();
+  check(await approvedStaffHome.getByText(/assigned you the Staff role/).isVisible(),'Normal sign-in opens staff work and displays the assigned-role notice.');
+  await approvedStaffHome.getByRole('button',{name:'Dismiss approval notice'}).click();
+  await approvedStaffHome.getByText('Company access approved',{exact:true}).waitFor({state:'detached'});
+  await approvedStaffHome.reload();
+  await approvedStaffHome.getByRole('heading',{name:'My Work',exact:true,level:1}).waitFor();
+  check(await approvedStaffHome.getByText('Company access approved',{exact:true}).count()===0,'The dismissed approval notice stays read.');
+  const approvedCeoHome = await homeSignIn('executive');
+  await approvedCeoHome.getByRole('heading',{name:'Executive dashboard',exact:true,level:1}).waitFor();
+  check(await approvedCeoHome.getByText(/assigned you the CEO role/).isVisible(),'Normal sign-in opens the executive dashboard with its private role notice.');
+  check(await prisma.notification.count({where:{organisationId:companyId,type:'COMPANY_JOIN_APPROVED'}})===2,'Each approved teammate receives one in-app notification.');
   console.log('Separate CEO and staff screens verified.');
-  check((await request('/organisations','GET',undefined,staff.accessToken)).data.length===2,'Existing staff account joins without losing its personal workspace.');
+  check((await request('/organisations','GET',undefined,staff.accessToken)).data.length===1,'The staff account belongs only to the approved company workspace.');
+  check((await request('/organisations','POST',{kind:'personal',name:'Approved blocked '+tag},staff.accessToken)).status===403,'An approved company email cannot create a personal workspace.');
   check(await prisma.auditLog.count({where:{organisationId:companyId,action:'COMPANY_JOIN_APPROVED'}})===2,'Approvals were recorded in the company audit trail.');
 
   await ownerPage.getByRole('button',{name:'Replace join link'}).click();
@@ -141,7 +199,7 @@ try {
   check((await request('/company-join/inspect','POST',{token:joinToken})).status===404,'The replaced link no longer accepts new requests.');
   const newLink = new URL(await linkInput.inputValue());
   const newToken = newLink.pathname.split('/').at(-1);
-  check((await request('/company-join/inspect','POST',{token:newToken})).data.name==='Acme Pilot '+tag,'The replacement link identifies only the company name.');
+  check((await request('/company-join/inspect','POST',{token:newToken})).data.name==='Acme Pilot '+tag+' Updated','The replacement link identifies only the company name.');
   await ownerPage.getByRole('button',{name:'Revoke link'}).click();
   await ownerPage.getByText('Join link revoked.',{exact:false}).waitFor();
   check((await request('/company-join/inspect','POST',{token:newToken})).status===404,'The revoked link is inactive.');
