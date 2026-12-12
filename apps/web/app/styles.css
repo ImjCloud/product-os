@@ -5014,3 +5014,62 @@ textarea {
 .executive-content { min-width: 0; }
 .executive-team { display: flex; flex-wrap: wrap; gap: 8px 28px; }
 .executive-team dd { margin: 0; font-size: 1.25rem; font-weight: 700; }
+
+
+/* Workspace choices come before any sign-up form. */
+.auth-shell.auth-landing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+.auth-shell.auth-landing::before { inset: 0; height: auto; }
+.auth-landing .auth-story { width: 100%; max-width: 760px; margin: 0 auto; }
+.auth-landing h1 {
+  margin: 16px 0;
+  color: #fff;
+  font-size: clamp(36px, 6vw, 68px);
+  letter-spacing: -.045em;
+  line-height: 1.06;
+}
+.auth-landing .auth-highlights { display: none; }
+.auth-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 30px;
+}
+.auth-choice {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-content: start;
+  gap: 8px 12px;
+  text-align: left;
+  padding: 20px;
+  border: 1px solid #8acabb80;
+  border-radius: 16px;
+  color: #153c3b;
+  background: #e5f6f0;
+  text-decoration: none;
+  font: inherit;
+  cursor: pointer;
+  transition: transform .18s ease, box-shadow .18s ease;
+}
+.auth-choice.personal { color: #20385c; background: #edf2ff; border-color: #a2b3df; }
+.auth-choice > strong, .auth-choice > span { grid-column: 1 / -1; }
+.auth-choice > strong { font-size: 16px; }
+.auth-choice > span { font-size: 13px; line-height: 1.45; }
+.auth-choice > .auth-choice-arrow { grid-column: 2; grid-row: 1; }
+.auth-choice:hover, .auth-choice:focus-visible { transform: translateY(-3px); box-shadow: 0 8px 22px #08172560; }
+.auth-choice:focus-visible { outline: 2px solid white; outline-offset: 4px; }
+.auth-landing .auth-landing-sign-in { margin-top: 20px; }
+.auth-landing .auth-landing-sign-in .link { color: #c9ffef; }
+.auth-back { margin-bottom: 16px; }
+
+@media (max-width: 540px) {
+  .auth-choices { grid-template-columns: minmax(0, 1fr); }
+  .auth-choice { padding: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-choice { transition: none; }
+  .auth-choice:hover, .auth-choice:focus-visible { transform: none; }
+}

@@ -84,6 +84,7 @@ async function settleFrames(page) {
 async function login(page, email, password, startTab = 'Overview') {
   await page.bringToFront();
   await page.goto('http://localhost:3002', { waitUntil: 'domcontentloaded' });
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByLabel('Email address').fill(email);
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -121,6 +122,17 @@ try {
   browser = await chromium.launch(launch);
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } }); context.setDefaultTimeout(15000);
   const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
+  await page.goto('http://localhost:3002', { waitUntil: 'domcontentloaded' });
+  await page.getByRole('heading', { name: 'Good work starts with a clear plan.', exact: true }).waitFor();
+  check(await page.getByLabel('Email address').count() === 0, 'Landing does not show the signup form before a choice');
+  await page.getByRole('link', { name: 'Set up a company workspace', exact: true }).click();
+  await page.getByRole('heading', { name: 'Set up your organisation', exact: true }).waitFor();
+  check(new URL(page.url()).pathname === '/company-setup', 'Company choice opens the existing approved setup route');
+  await page.goBack();
+  await page.getByRole('button', { name: 'Create a personal workspace', exact: true }).click();
+  await page.getByRole('heading', { name: 'Create your workspace account', exact: true }).waitFor();
+  check(await page.getByLabel('Full name').isVisible(), 'Personal choice reveals the registration form');
+  await page.getByRole('button', { name: /Back to workspace choices/ }).click();
   await login(page, owner.user.email, password); console.log('Browser check: signed in.');
   // Role administrator sees only role assignments, never project, CRM or executive data.
   const roleAdministrator = await api('/auth/register', 'POST', {
@@ -129,6 +141,7 @@ try {
   await prisma.membership.create({ data: { organisationId: organisation.id, userId: roleAdministrator.user.id, role: 'ROLE_ADMIN' } });
   const rolePage = await context.newPage(); rolePage.on('pageerror', error => errors.push(error.message));
   await rolePage.goto('http://localhost:3002', { waitUntil: 'domcontentloaded' });
+  await rolePage.getByRole('button', { name: 'Sign in', exact: true }).click();
   await rolePage.getByLabel('Email address').fill(roleAdministrator.user.email);
   await rolePage.getByLabel('Password', { exact: true }).fill(password);
   await rolePage.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -713,6 +726,7 @@ try {
   const executiveContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   const executivePage = await executiveContext.newPage(); executivePage.on('pageerror', error => errors.push(error.message));
   await executivePage.goto('http://localhost:3002', { waitUntil: 'domcontentloaded' });
+  await executivePage.getByRole('button', { name: 'Sign in', exact: true }).click();
   await executivePage.getByLabel('Email address').fill(viewer.user.email);
   await executivePage.getByLabel('Password', { exact: true }).fill(password);
   await executivePage.getByRole('button', { name: 'Sign in', exact: true }).click();

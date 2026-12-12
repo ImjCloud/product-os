@@ -52,6 +52,7 @@ async function selectProduct(page, id) {
 }
 async function signIn(page, email, url = 'http://localhost:3002/') {
   await page.bringToFront(); await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByLabel('Email address', { exact: true }).fill(email); await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.locator('#workspace-navigation').waitFor({ state: 'attached' });
