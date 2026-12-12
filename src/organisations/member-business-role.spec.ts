@@ -66,7 +66,7 @@ describe('Organisation job function administration', () => {
     const result = await controller.projectManagers(member, organisationId);
     expect(result).toHaveLength(1);
     expect(db.membership.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { organisationId, businessRole: 'PROJECT_MANAGER' },
+      where: { organisationId, businessRole: 'PROJECT_MANAGER', role: { in: ['OWNER', 'ADMIN', 'PRODUCT_MANAGER', 'CONTRIBUTOR'] } },
       select: { userId: true, user: { select: { id: true, name: true, email: true } } },
     }));
     await expect(controller.projectManagers(member, 'another-org')).rejects.toThrow(ForbiddenException);

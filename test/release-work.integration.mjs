@@ -376,6 +376,32 @@ try {
     () => request(`/action-items/${racingTask.id}`, { method: 'PATCH', body: { releaseId: null } }));
   check(markedReady.status === 200 && attemptedUnlink.status === 400 && (await prisma.actionItem.findUniqueOrThrow({ where: { id: racingTask.id } })).releaseId === racingRelease.id, 'A task unlink queued behind Ready rechecks the newly closed release scope');
 
+  // Managed releases reuse the existing decision log as sign-off.
+  const managedProduct = await createProduct('Release with accountable manager');
+  await prisma.product.update({ where: { id: managedProduct.id }, data: { projectManagerId: contributor.id } });
+  const managedRelease = await createRelease(managedProduct.id, 'Managed draft');
+  const managedPath = `/releases/${managedRelease.id}`;
+  await completeChecks(managedRelease);
+  check((await request(managedPath, { method: 'PATCH', body: { status: 'READY' } })).status === 403, 'Another workspace writer cannot advance a managed release');
+  check((await request(managedPath + '/decisions', { method: 'POST', body: { decision: 'GO', note: 'No delegated sign-off.' } })).status === 403, 'Another workspace writer cannot sign off a managed release');
+  const manager = { token: tokens.Contributor };
+  check((await request(managedPath, { ...manager, method: 'PATCH', body: { status: 'READY' } })).status === 400, 'Checklist alone does not approve a managed release');
+  check((await ok(managedPath + '/readiness')).managerSignoffRequired, 'Readiness identifies a missing manager sign-off');
+  await ok(managedPath + '/decisions', { ...manager, method: 'POST', body: { decision: 'GO', note: 'Accepted for release.' } });
+  check((await ok(managedPath + '/readiness')).canMarkReady, 'A complete managed release becomes ready after sign-off');
+  await ok(managedPath, { ...manager, method: 'PATCH', body: { status: 'READY' } });
+  await ok(managedPath + '/decisions', { ...manager, method: 'POST', body: { decision: 'NO_GO', note: 'A release blocker was raised.' } });
+  check((await request(managedPath + '/deployments', { ...manager, method: 'POST', body: { environment: 'TEST' } })).status === 400, 'A later No Go prevents deployment planning');
+  check((await request(managedPath, { ...manager, method: 'PATCH', body: { status: 'RELEASED' } })).status === 400, 'A later No Go prevents publishing despite Ready status');
+  await ok(managedPath + '/decisions', { ...manager, method: 'POST', body: { decision: 'GO', note: 'The blocker has been resolved.' } });
+  check((await ok(managedPath, { ...manager, method: 'PATCH', body: { status: 'RELEASED' } })).status === 'RELEASED', 'The project manager can publish after a new Go');
+
+  const managedTask = await createTask(managedProduct.id, 'Managed workbook activity', {}, manager);
+  const managedRow = await prisma.actionItem.findUniqueOrThrow({ where: { id: managedTask.id } });
+  const attemptedClosure = await writeWorkbook({ 'Action Points': [workbookRow(managedRow, { Status: 'DONE' })] });
+  const managedPreview = await ok(`/products/${managedProduct.id}/workbook/preview`, { ...manager, method: 'POST', body: upload(attemptedClosure) });
+  check(managedPreview.issues.some(issue => /completion for manager review/.test(issue.message)), 'Workbook preview enforces managed task review');
+
   console.log(`PASS: ${checks} connected release work API/PostgreSQL integration checks.`);
 } finally {
   try {

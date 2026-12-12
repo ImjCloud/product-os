@@ -20,7 +20,7 @@
     "web:build": "npm --prefix apps/web run build",
     "web:start": "npm --prefix apps/web run start",
     "verify:source": "node ./scripts/verify-source.mjs",
-    "test:integration": "node test/workbook.integration.mjs && node test/action-visibility.integration.mjs && node test/completion-release.integration.mjs && node test/release-work.integration.mjs && node test/feedback-linking.integration.mjs && node test/my-work.integration.mjs && node test/record-links.integration.mjs && node test/conversations.integration.mjs && node test/notification-integrity.integration.mjs && node test/notification-delivery.integration.mjs",
+    "test:integration": "node test/workbook.integration.mjs && node test/action-visibility.integration.mjs && node test/completion-release.integration.mjs && node test/release-work.integration.mjs && node test/feedback-linking.integration.mjs && node test/my-work.integration.mjs && node test/record-links.integration.mjs && node test/conversations.integration.mjs && node test/notification-integrity.integration.mjs && node test/notification-delivery.integration.mjs && node test/project-document-versions.integration.mjs",
     "test:browser": "node test/workbook-browser.mjs",
     "test:communications-browser": "node test/communications-browser.mjs",
     "test:upgrade": "node test/team-communications-upgrade.integration.mjs"

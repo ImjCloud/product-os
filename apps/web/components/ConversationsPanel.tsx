@@ -20,7 +20,7 @@ type Draft = { body: string; mentionedUserIds: string[] };
 type Props = {
   productId: string; organisationId: string; token: string; userId: string; canWrite: boolean; members: Member[];
   recordOptions?: ConversationRecordOption[]; focusRecordId?: string; revision?: number;
-  onChanged?: () => Promise<void> | void; onOpenTarget: (entityType: string, entityId: string, productId?: string) => void;
+  onChanged?: () => Promise<void> | void; onOpenTarget?: (entityType: string, entityId: string, productId?: string) => void;
 };
 const emptyDraft = (): Draft => ({ body: '', mentionedUserIds: [] });
 const messageDate = (value: string) => new Date(value).toLocaleString();
@@ -292,7 +292,7 @@ export default function ConversationsPanel({ productId, organisationId, token, u
       <label>First message<textarea value={newDraft.body} onChange={event => setNewDraft(current => ({ ...current, body: event.target.value }))} maxLength={5000} required disabled={!!busy} rows={4} /></label>
       {recordOptions.length > 0 && <label>Linked record (optional)<select value={contextKey} onChange={event => setContextKey(event.target.value)} disabled={!!busy}><option value="">General team discussion</option>{recordOptions.map(option => <option key={`${option.entityType}:${option.entityId}`} value={`${option.entityType}:${option.entityId}`}>{option.title}</option>)}</select></label>}
       <Mentions members={members} currentUserId={userId} selected={newDraft.mentionedUserIds} onChange={mentionedUserIds => setNewDraft(current => ({ ...current, mentionedUserIds }))} disabled={!!busy} />
-      <p className="muted small-text">Visible to workspace members. Keep private notes in Personal Tracking.</p>
+      <p className="muted small-text">Visible to workspace members. Keep private notes out of shared conversations.</p>
       <div><button className="primary" disabled={!!busy || !title.trim() || !newDraft.body.trim()}>{busy === 'create' ? 'Starting…' : 'Start conversation'}</button></div>
     </form>}
     <div className="conversation-layout">
@@ -314,7 +314,7 @@ export default function ConversationsPanel({ productId, organisationId, token, u
         {detailError && <div className="alert error" role="alert">{detailError}<button type="button" className="secondary" onClick={() => setDetailRetry(value => value + 1)}>Try opening again</button></div>}
         {detail && <>
           <div className="panel-head"><div><h3 ref={heading} tabIndex={-1} id={`conversation-record-${detail.conversation.id}`}>{detail.conversation.title}</h3><p>{detail.conversation.resolvedAt ? 'Resolved' : 'Open'} · Started by {personName(detail.conversation.createdBy)}</p></div>{canWrite && detail.conversation.canManage && <button type="button" className="secondary" disabled={!!busy} onClick={() => resolveConversation(!detail.conversation.resolvedAt)}>{detail.conversation.resolvedAt ? 'Reopen conversation' : 'Resolve conversation'}</button>}</div>
-          <div className="conversation-controls"><label className="check-row"><input type="checkbox" checked={detail.conversation.following} disabled={!!busy} onChange={event => follow(event.target.checked)} /><span>Notify me about replies</span></label>{detail.conversation.context && <button type="button" className="text-button" onClick={() => onOpenTarget(detail.conversation.context!.entityType, detail.conversation.context!.entityId, detail.conversation.context!.productId)}>Open linked record: {detail.conversation.context.title} →</button>}{detail.conversation.contextUnavailable && <span className="small-text muted">The linked record is no longer available.</span>}</div>
+          <div className="conversation-controls"><label className="check-row"><input type="checkbox" checked={detail.conversation.following} disabled={!!busy} onChange={event => follow(event.target.checked)} /><span>Notify me about replies</span></label>{detail.conversation.context && onOpenTarget && <button type="button" className="text-button" onClick={() => onOpenTarget(detail.conversation.context!.entityType, detail.conversation.context!.entityId, detail.conversation.context!.productId)}>Open linked record: {detail.conversation.context.title} →</button>}{detail.conversation.context && !onOpenTarget && <span className="small-text muted">Linked record: {detail.conversation.context.title}</span>}{detail.conversation.contextUnavailable && <span className="small-text muted">The linked record is no longer available.</span>}</div>
           {updateError && <p className="alert" role="status">{updateError}<button type="button" className="text-button" onClick={refresh}>Refresh now</button></p>}
           <div className="conversation-messages" ref={scroller} aria-label="Message history" tabIndex={0} onScroll={event => { const element = event.currentTarget; const next = element.scrollHeight - element.scrollTop - element.clientHeight < 80; nearBottomRef.current = next; setNearBottom(next); }}>
             {detail.pagination.olderCursor && <button type="button" className="secondary conversation-older" disabled={!!busy} onClick={olderMessages}>{busy === 'history' ? 'Loading older messages…' : 'Load older messages'}</button>}

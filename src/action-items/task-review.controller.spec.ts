@@ -30,6 +30,7 @@ describe('Manager-reviewed task closure', () => {
         create: jest.fn().mockResolvedValue({ ...pending, status: 'PENDING' }),
         update: jest.fn().mockResolvedValue({ ...pending, status: 'APPROVED' }),
       },
+      actionItemComment: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 'comment-a' }) },
       auditLog: { create: jest.fn().mockResolvedValue({ id: 'audit-a' }) },
       notification: { create: jest.fn().mockResolvedValue({ id: 'notification-a' }) },
     };
@@ -54,6 +55,25 @@ describe('Manager-reviewed task closure', () => {
     expect(tx.notification.create).toHaveBeenCalledWith({ data: expect.objectContaining({ userId: 'pm-a', entityType: 'ActionItem', entityId: taskId }) });
   });
 
+  it('blocks an assigned task, records the reason and notifies only its project manager', async () => {
+    tx.approvalRequest.findFirst.mockResolvedValueOnce(null);
+    await expect(controller.escalate(staff, taskId, { note: 'Awaiting the signed design.' })).resolves.toEqual({ escalated: true });
+    expect(tx.actionItem.update).toHaveBeenCalledWith({ where: { id: taskId }, data: { status: 'BLOCKED' } });
+    expect(tx.actionItemComment.create).toHaveBeenCalledWith({ data: expect.objectContaining({ kind: 'BLOCKER', body: 'Awaiting the signed design.' }) });
+    expect(tx.notification.create).toHaveBeenCalledWith({ data: expect.objectContaining({ userId: 'pm-a', entityId: taskId, type: 'TASK_BLOCKER_ESCALATED' }) });
+  });
+
+  it('does not escalate an active review or notify again for the same open blocker', async () => {
+    const note = 'Awaiting the signed design.';
+    await expect(controller.escalate(staff, taskId, { note })).rejects.toThrow(BadRequestException);
+    task.status = 'BLOCKED';
+    tx.approvalRequest.findFirst.mockResolvedValue(null);
+    tx.actionItemComment.findFirst.mockResolvedValue({ id: 'comment-a', body: note });
+    await expect(controller.escalate(staff, taskId, { note })).resolves.toEqual({ escalated: false });
+    await expect(controller.submit(staff, taskId, {})).rejects.toThrow(BadRequestException);
+    expect(tx.notification.create).not.toHaveBeenCalled();
+  });
+
   it('never creates duplicate pending submissions', async () => {
     await expect(controller.submit(staff, taskId, {})).resolves.toMatchObject({ submitted: false, status: 'PENDING' });
     expect(tx.approvalRequest.create).not.toHaveBeenCalled();
@@ -71,6 +91,7 @@ describe('Manager-reviewed task closure', () => {
   it('returns work for rework without marking it done', async () => {
     await controller.decide(manager, taskId, { decision: 'RETURNED', note: 'Fix acceptance criteria.' });
     expect(tx.actionItem.update).not.toHaveBeenCalled();
+    expect(tx.actionItemComment.create).toHaveBeenCalledWith({ data: expect.objectContaining({ kind: 'REVIEW_FEEDBACK', body: 'Fix acceptance criteria.' }) });
     expect(tx.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'TASK_RETURNED' }) });
   });
 

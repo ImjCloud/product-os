@@ -8,6 +8,7 @@ import { lockProductForMutation, isCompletionTransition, createReleasesForComple
 
 const TASK_REVIEW = 'TASK_COMPLETION';
 const submitSchema = z.object({ note: z.string().trim().max(2000).default('') }).strict();
+const blockerSchema = z.object({ note: z.string().trim().min(3).max(2000) }).strict();
 const decisionSchema = z.object({ decision: z.enum(['APPROVED', 'RETURNED']), note: z.string().trim().min(3).max(3000) }).strict();
 
 @Controller()
@@ -41,6 +42,64 @@ export class TaskReviewController {
     })), pending };
   }
 
+  @Post('action-items/:taskId/escalate-blocker')
+  async escalate(@Req() req: AuthenticatedRequest, @Param('taskId') taskId: string, @Body() body: unknown) {
+    assertCanWrite(req);
+    const parsed = blockerSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException('Describe the blocker in 3–2000 characters.');
+    const { organisationId, userId } = req.organisationMembership!;
+    const located = await this.prisma.actionItem.findFirst({
+      where: { id: taskId, organisationId, assigneeId: userId, visibility: 'SHARED' },
+      select: { productId: true },
+    });
+    if (!located) throw new NotFoundException('Assigned shared task not found.');
+    const { productId } = located;
+    return this.prisma.$transaction(async tx => {
+      await lockProductForMutation(tx, organisationId, productId);
+      const task = await tx.actionItem.findFirst({
+        where: { id: taskId, organisationId, productId, assigneeId: userId, visibility: 'SHARED' },
+        select: { status: true, title: true },
+      });
+      if (!task) throw new NotFoundException('Assigned shared task not found.');
+      if (task.status === 'DONE') throw new BadRequestException('This task is already complete.');
+      const project = await tx.product.findFirst({
+        where: { id: productId, organisationId, archivedAt: null }, select: { projectManagerId: true },
+      });
+      if (!project?.projectManagerId || project.projectManagerId === userId) {
+        throw new BadRequestException('There is no separate project manager to escalate to.');
+      }
+      const recipient = await tx.membership.findUnique({
+        where: { organisationId_userId: { organisationId, userId: project.projectManagerId } },
+        select: { businessRole: true },
+      });
+      if (recipient?.businessRole !== 'PROJECT_MANAGER') throw new BadRequestException('The project manager needs to be reassigned.');
+      const pending = await tx.approvalRequest.findFirst({
+        where: { organisationId, productId, targetType: TASK_REVIEW, targetId: taskId, status: 'PENDING' },
+        select: { id: true },
+      });
+      if (pending) throw new BadRequestException('Ask the manager to return the pending review before escalating.');
+      // A retry of the same open blocker should not send another notification.
+      const last = task.status === 'BLOCKED' ? await tx.actionItemComment.findFirst({
+        where: { organisationId, actionItemId: taskId, authorId: userId, kind: 'BLOCKER' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true, body: true },
+      }) : null;
+      if (last?.body === parsed.data.note) return { escalated: false };
+      await tx.actionItem.update({ where: { id: taskId }, data: { status: 'BLOCKED' } });
+      const comment = await tx.actionItemComment.create({
+        data: { organisationId, actionItemId: taskId, authorId: userId, kind: 'BLOCKER', body: parsed.data.note },
+      });
+      await tx.auditLog.create({ data: {
+        organisationId, actorUserId: userId, entityType: 'ActionItem', entityId: taskId,
+        action: 'BLOCKER_ESCALATED', after: { commentId: comment.id, status: 'BLOCKED' },
+      } });
+      await tx.notification.create({ data: {
+        organisationId, userId: project.projectManagerId, type: 'TASK_BLOCKER_ESCALATED',
+        title: 'A task blocker needs attention', body: task.title, entityType: 'ActionItem', entityId: taskId,
+      } });
+      return { escalated: true };
+    });
+  }
+
   @Post('action-items/:taskId/submit-review')
   async submit(@Req() req: AuthenticatedRequest, @Param('taskId') taskId: string, @Body() body: unknown) {
     assertCanWrite(req);
@@ -61,6 +120,7 @@ export class TaskReviewController {
       if (task.status === 'DONE') throw new BadRequestException('Task has already been completed.');
       const pending = await tx.approvalRequest.findFirst({ where: { organisationId, productId: located.productId, targetType: TASK_REVIEW, targetId: taskId, status: 'PENDING' } });
       if (pending) return { submitted: false, reviewId: pending.id, status: pending.status };
+      if (task.status === 'BLOCKED') throw new BadRequestException('Resolve the blocker and move the task back to In progress before submitting.');
       const row = await tx.approvalRequest.create({ data: {
         organisationId, productId: located.productId, targetType: TASK_REVIEW, targetId: taskId,
         title: task.title, rationale: parsed.data.note || 'Task completion submitted for review.',
@@ -110,6 +170,9 @@ export class TaskReviewController {
         await tx.actionItem.update({ where: { id: taskId }, data: { status: 'IN_PROGRESS' } });
       }
       await tx.auditLog.create({ data: { organisationId, actorUserId: userId, entityType: 'ApprovalRequest', entityId: pending.id, action: approved ? 'TASK_APPROVED' : 'TASK_RETURNED', before: pending as unknown as Prisma.InputJsonValue, after: review as unknown as Prisma.InputJsonValue } });
+      if (!approved) await tx.actionItemComment.create({ data: {
+        organisationId, actionItemId: taskId, authorId: userId, kind: 'REVIEW_FEEDBACK', body: parsed.data.note,
+      } });
       if (pending.requesterUserId) await tx.notification.create({ data: {
         organisationId, userId: pending.requesterUserId,
         type: approved ? 'TASK_REVIEW_APPROVED' : 'TASK_REVIEW_RETURNED',

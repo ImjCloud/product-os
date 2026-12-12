@@ -26,6 +26,8 @@ const TRACKED_FIELDS: Record<string, string> = {
   feedbackId: 'Linked feedback',
   requirementId: 'Linked requirement',
   releaseId: 'Linked release',
+  initiativeId: 'Linked initiative',
+  dependsOnTaskId: 'Task dependency',
 };
 
 function asRecord(value: unknown): Record<string, unknown> {

@@ -5,10 +5,11 @@ import { Prisma } from '@prisma/client';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
 import { PrismaService } from '../database/prisma.service';
 import { UploadExceptionFilter } from '../shared/upload-exception.filter';
+import { lockProductForMutation } from '../releases/release-completion';
 
 const MAX_FILE_SIZE = 4 * 1024 * 1024;
 const TYPES = ['NDA', 'SDD', 'PDD', 'AGREEMENT', 'REQUIREMENTS', 'OTHER'] as const;
-const EXECUTIVE_ROLES = new Set(['CEO', 'CIO', 'EXECUTIVE', 'BUSINESS_ANALYST']);
+const VERSION_AUTHOR_ROLES = new Set(['CEO', 'CIO', 'EXECUTIVE', 'BUSINESS_ANALYST']);
 const fileTypes: Record<string, { mime: string; magic: (b: Buffer) => boolean }> = {
   pdf: { mime: 'application/pdf', magic: b => b.subarray(0, 5).toString() === '%PDF-' },
   docx: { mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', magic: b => b.subarray(0, 4).toString('hex') === '504b0304' },
@@ -18,78 +19,164 @@ const fileTypes: Record<string, { mime: string; magic: (b: Buffer) => boolean }>
   jpeg: { mime: 'image/jpeg', magic: b => b.subarray(0, 3).toString('hex') === 'ffd8ff' },
 };
 
+type DocumentFile = { buffer?: Buffer; originalname?: string; size?: number };
+const documentMetadata = {
+  id: true, title: true, documentType: true, fileName: true, fileSize: true, createdAt: true, uploadedById: true, version: true,
+} satisfies Prisma.ProjectDocumentSelect;
+type DocumentMetadata = Prisma.ProjectDocumentGetPayload<{ select: typeof documentMetadata }>;
+const uploadFile = FileInterceptor('file', { limits: { fileSize: MAX_FILE_SIZE, files: 1 } });
+
+function fileData(file: DocumentFile | undefined) {
+  if (!file?.buffer?.length || !file.size || file.size > MAX_FILE_SIZE || file.buffer.length > MAX_FILE_SIZE) {
+    throw new BadRequestException('Choose one document up to 4 MB.');
+  }
+  const fileName = String(file.originalname || '').replace(/[\x00-\x1f\x7f\/\\]/g, '_').slice(0, 180);
+  const ext = fileName.toLowerCase().split('.').pop() || '';
+  const kind = fileTypes[ext];
+  if (!kind || !kind.magic(file.buffer)) throw new BadRequestException('Supported files: PDF, DOCX, XLSX, PNG and JPEG. Check that the file is valid.');
+  return {
+    fileName, mimeType: kind.mime, fileSize: file.buffer.length,
+    fileHash: createHash('sha256').update(file.buffer).digest('hex'), fileContent: new Uint8Array(file.buffer),
+  };
+}
+
 @Controller('products/:productId/documents')
 @UseGuards(OrganisationGuard)
 @UseFilters(UploadExceptionFilter)
 export class ProjectDocumentsController {
   constructor(private readonly prisma: PrismaService) {}
 
-  private async authorise(req: AuthenticatedRequest, productId: string) {
+  private async authorise(req: AuthenticatedRequest, productId: string, db: Prisma.TransactionClient = this.prisma) {
     const { organisationId, userId } = req.organisationMembership!;
     const [membership, product] = await Promise.all([
-      this.prisma.membership.findUnique({
+      db.membership.findUnique({
         where: { organisationId_userId: { organisationId, userId } },
         select: { businessRole: true },
       }),
-      this.prisma.product.findFirst({
+      db.product.findFirst({
         where: { id: productId, organisationId },
         select: { id: true, archivedAt: true, projectManagerId: true },
       }),
     ]);
     if (!product) throw new NotFoundException('Project not found.');
-    const allowed = membership?.businessRole && (EXECUTIVE_ROLES.has(membership.businessRole) ||
-      (membership.businessRole === 'PROJECT_MANAGER' && product.projectManagerId === userId));
+    const canVersion = VERSION_AUTHOR_ROLES.has(membership?.businessRole ?? '');
+    const allowed = canVersion || (membership?.businessRole === 'PROJECT_MANAGER' && product.projectManagerId === userId);
     if (!allowed) throw new ForbiddenException('Project document access is restricted to Business Analysts, executives and the assigned project manager.');
-    return { organisationId, userId, archived: !!product.archivedAt };
+    return { organisationId, userId, archived: !!product.archivedAt, canVersion };
+  }
+
+  private async withUploaders<T extends DocumentMetadata>(rows: T[]) {
+    if (!rows.length) return [];
+    const ids = [...new Set(rows.map(row => row.uploadedById))];
+    const users = await this.prisma.user.findMany({
+      where: { id: { in: ids } }, select: { id: true, name: true, email: true },
+    });
+    const names = new Map(users.map(user => [user.id, user.name || user.email]));
+    return rows.map(row => ({ ...row, uploadedByName: names.get(row.uploadedById) ?? null }));
   }
 
   @Get()
   async list(@Req() req: AuthenticatedRequest, @Param('productId') productId: string) {
-    const { organisationId } = await this.authorise(req, productId);
-    return this.prisma.projectDocument.findMany({
-      where: { organisationId, productId },
-      select: { id: true, title: true, documentType: true, fileName: true, fileSize: true, createdAt: true, uploadedById: true },
-      orderBy: { createdAt: 'desc' },
+    const { organisationId, archived, canVersion } = await this.authorise(req, productId);
+    const roots = await this.prisma.projectDocument.findMany({
+      where: { organisationId, productId, rootId: null },
+      select: { ...documentMetadata, versions: {
+        where: { organisationId, productId },
+        orderBy: { version: 'desc' }, take: 1, select: documentMetadata,
+      } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 100,
     });
+    return this.withUploaders(roots.map(({ versions, ...root }) => {
+      const current = versions[0] ?? root;
+      return { ...current, id: root.id, versionId: current.id, canUploadVersion: canVersion && !archived };
+    }));
+  }
+
+  @Get(':documentId/versions')
+  async history(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Param('documentId') documentId: string) {
+    const { organisationId } = await this.authorise(req, productId);
+    const rows = await this.prisma.projectDocument.findMany({
+      where: { organisationId, productId, OR: [{ id: documentId, rootId: null }, { rootId: documentId }] },
+      select: documentMetadata, orderBy: { version: 'desc' },
+    });
+    if (!rows.length) throw new NotFoundException('Project document not found.');
+    return this.withUploaders(rows);
   }
 
   @Post('upload')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_FILE_SIZE, files: 1 } }))
+  @UseInterceptors(uploadFile)
   async upload(
     @Req() req: AuthenticatedRequest,
     @Param('productId') productId: string,
-    @UploadedFile() file: { buffer?: Buffer; originalname?: string; size?: number } | undefined,
+    @UploadedFile() file: DocumentFile | undefined,
     @Body('title') title: string,
     @Body('documentType') documentType: string,
   ) {
-    const { organisationId, userId, archived } = await this.authorise(req, productId);
-    if (archived) throw new BadRequestException('Restore this project before uploading documents.');
     const label = typeof title === 'string' ? title.trim() : '';
     if (!label || label.length > 180) throw new BadRequestException('Document title must contain 1 to 180 characters.');
     if (!(TYPES as readonly string[]).includes(documentType)) throw new BadRequestException('Choose a supported document category.');
-    if (!file?.buffer || !file.size || file.size > MAX_FILE_SIZE) throw new BadRequestException('Choose one document up to 4 MB.');
-    const originalName = String(file.originalname || '');
-    const fileName = originalName.replace(/[\x00-\x1f\x7f\/\\]/g, '_').slice(0, 180);
-    const ext = fileName.toLowerCase().split('.').pop() || '';
-    const kind = fileTypes[ext];
-    if (!kind || !kind.magic(file.buffer)) throw new BadRequestException('Supported files: PDF, DOCX, XLSX, PNG and JPEG. Check that the file is valid.');
-    const fileHash = createHash('sha256').update(file.buffer).digest('hex');
-    const existing = await this.prisma.projectDocument.findFirst({ where: { organisationId, productId, fileHash }, select: { id: true } });
-    if (existing) throw new ConflictException('This exact file is already saved to this project.');
-    return this.prisma.$transaction(async tx => {
-      const created = await tx.projectDocument.create({
-        data: { organisationId, productId, uploadedById: userId, title: label, documentType,
-          fileName, mimeType: kind.mime, fileSize: file.buffer!.length,
-          fileHash, fileContent: new Uint8Array(file.buffer!) },
-        select: { id: true, title: true, documentType: true, fileName: true, fileSize: true, createdAt: true, uploadedById: true },
+    return this.store(req, productId, fileData(file), { title: label, documentType });
+  }
+
+  @Post(':documentId/versions')
+  @UseInterceptors(uploadFile)
+  async uploadVersion(
+    @Req() req: AuthenticatedRequest,
+    @Param('productId') productId: string,
+    @Param('documentId') documentId: string,
+    @UploadedFile() file: DocumentFile | undefined,
+  ) {
+    return this.store(req, productId, fileData(file), { rootId: documentId });
+  }
+
+  private async store(req: AuthenticatedRequest, productId: string, file: ReturnType<typeof fileData>,
+    entry: { title: string; documentType: string } | { rootId: string },
+  ) {
+    const { organisationId } = req.organisationMembership!;
+    try {
+      return await this.prisma.$transaction(async tx => {
+        await lockProductForMutation(tx, organisationId, productId);
+        const { userId, archived, canVersion } = await this.authorise(req, productId, tx);
+        if (archived) throw new BadRequestException('Restore this project before uploading documents.');
+        const scope = { organisationId, productId };
+        let title: string, documentType: string, version = 1, rootId: string | undefined;
+        if ('rootId' in entry) {
+          if (!canVersion) throw new ForbiddenException('Only Business Analysts and executives can upload a new version.');
+          rootId = entry.rootId;
+          const root = await tx.projectDocument.findFirst({
+            where: { ...scope, id: rootId, rootId: null },
+            select: { title: true, documentType: true, versions: {
+              where: scope, orderBy: { version: 'desc' }, take: 1, select: { version: true },
+            } },
+          });
+          if (!root) throw new NotFoundException('Project document not found.');
+          ({ title, documentType } = root);
+          version = (root.versions[0]?.version ?? 1) + 1;
+        } else {
+          ({ title, documentType } = entry);
+        }
+        const duplicate = await tx.projectDocument.findFirst({
+          where: { ...scope, fileHash: file.fileHash }, select: { id: true },
+        });
+        if (duplicate) throw new ConflictException('This exact file is already saved to this project.');
+        const created = await tx.projectDocument.create({
+          data: { ...scope, ...file, uploadedById: userId, title, documentType, rootId, version },
+          select: documentMetadata,
+        });
+        await tx.auditLog.create({ data: {
+          organisationId, actorUserId: userId, entityType: 'ProjectDocument', entityId: rootId ?? created.id,
+          action: rootId ? 'VERSION_UPLOADED' : 'UPLOADED',
+          after: { projectId: productId, title, fileName: created.fileName, category: documentType, version, versionId: created.id },
+        } });
+        return created;
       });
-      await tx.auditLog.create({ data: {
-        organisationId, actorUserId: userId, entityType: 'ProjectDocument', entityId: created.id,
-        action: 'UPLOADED', after: { projectId: productId, title: created.title, fileName: created.fileName, category: documentType } as Prisma.InputJsonValue,
-      } });
-      return created;
-    });
+    } catch (cause) {
+      if (cause instanceof Prisma.PrismaClientKnownRequestError && cause.code === 'P2002') {
+        throw new ConflictException('This file or version is already saved to this project.');
+      }
+      throw cause;
+    }
   }
 
   @Get(':documentId/download')

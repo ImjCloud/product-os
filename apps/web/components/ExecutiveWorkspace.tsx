@@ -1,0 +1,90 @@
+'use client';
+
+import { useState } from 'react';
+import type { OrganisationMembership, User } from '@/lib/types';
+import { api, json } from '@/lib/api';
+import ExecutiveClientsPanel from './ExecutiveClientsPanel';
+import ExecutiveOverviewPanel from './ExecutiveOverviewPanel';
+import ClientProfilePanel from './ClientProfilePanel';
+import ProjectDocumentsPanel from './ProjectDocumentsPanel';
+import MicrosoftButton from './MicrosoftButton';
+import ExecutiveProjectConversations from './ExecutiveProjectConversations';
+import ExecutiveProjectTeam from './ExecutiveProjectTeam';
+
+const functions = new Set(['CEO', 'CIO', 'EXECUTIVE']);
+export function hasExecutiveWorkspace(membership?: OrganisationMembership) {
+  return !!membership && membership.role !== 'ROLE_ADMIN' && functions.has(membership.businessRole ?? '');
+}
+
+type View =
+  | { kind: 'clients' }
+  | { kind: 'client' | 'delivery'; organisationId: string }
+  | { kind: 'documents' | 'team'; organisationId: string; projectId: string; projectName: string; archived: boolean }
+  | { kind: 'conversation'; organisationId: string; projectId: string; projectName: string };
+
+export default function ExecutiveWorkspace({ user, token, organisationId, memberships, onSignOut, onSwitch }: {
+  user: User;
+  token: string;
+  organisationId: string;
+  memberships: OrganisationMembership[];
+  onSignOut: () => void;
+  onSwitch: (id: string) => void;
+}) {
+  const [view, setView] = useState<View>({ kind: 'clients' });
+  const [notice, setNotice] = useState('');
+  const otherWorkspaces = memberships.filter(membership => !hasExecutiveWorkspace(membership));
+  const client = view.kind === 'clients' ? null : memberships.find(membership =>
+    membership.organisation.id === view.organisationId && hasExecutiveWorkspace(membership),
+  )?.organisation;
+  const clientRole = memberships.find(membership => membership.organisation.id === client?.id)?.role;
+  const canWrite = ['OWNER', 'ADMIN', 'PRODUCT_MANAGER', 'CONTRIBUTOR'].includes(clientRole ?? '');
+  function openClient(kind: 'client' | 'delivery', id: string) {
+    if (!memberships.some(membership => membership.organisation.id === id && hasExecutiveWorkspace(membership))) return;
+    setView({ kind, organisationId: id });
+  }
+
+  return <div className="executive-shell">
+    <a className="skip-link" href="#executive-main">Skip to executive workspace</a>
+    <header className="executive-header">
+      <div><div className="eyebrow">PRODUCT OS</div><h1>Executive dashboard</h1><p>Client relationships and delivery oversight</p></div>
+      <div className="executive-account">
+        <span>{user.name || user.email}</span>
+        <details>
+          <summary>Account</summary>
+          <div className="executive-account-menu">
+            <MicrosoftButton label="Link Microsoft account" onToken={async entraAccessToken => {
+              await api('/auth/link/microsoft', json('POST', { entraAccessToken }), organisationId, token);
+              setNotice('Microsoft account linked.');
+            }}/>
+            {otherWorkspaces.map(membership => <button type="button" className="secondary" key={membership.organisation.id}
+              onClick={() => onSwitch(membership.organisation.id)}>Switch to {membership.organisation.name} workspace</button>)}
+            <button type="button" className="secondary" onClick={onSignOut}>Sign out</button>
+          </div>
+        </details>
+      </div>
+    </header>
+    <main id="executive-main" tabIndex={-1} className="executive-content">
+      {notice && <p className="alert success" role="status">{notice}</p>}
+      {view.kind === 'clients'
+        ? <ExecutiveClientsPanel token={token} onOpenClient={id => openClient('client', id)} onOpenProjects={id => openClient('delivery', id)} />
+        : <>
+          <nav aria-label="Executive navigation" className="executive-navigation">
+            <button type="button" className="secondary" onClick={() => setView({ kind: 'clients' })}>All clients</button>
+            {client && <span>{client.name}</span>}
+            {client && view.kind !== 'client' && <button type="button" className="text-button" onClick={() => openClient('client', client.id)}>Client record</button>}
+            {client && view.kind !== 'delivery' && <button type="button" className="text-button" onClick={() => openClient('delivery', client.id)}>Delivery summary</button>}
+          </nav>
+          {!client ? <p className="panel" role="status">This client is no longer available to your executive account.</p>
+            : view.kind === 'client' ? <ClientProfilePanel key={client.id} organisationId={client.id} organisationName={client.name} token={token} showContactActions/>
+            : view.kind === 'delivery' ? <ExecutiveOverviewPanel key={client.id} organisationId={client.id} token={token}
+              onOpenTeam={(projectId, projectName, archived) => setView({ kind: 'team', organisationId: client.id, projectId, projectName, archived })}
+              onOpenDocuments={(projectId, projectName, archived) => setView({ kind: 'documents', organisationId: client.id, projectId, projectName, archived })}
+              onOpenConversation={(projectId, projectName) => setView({ kind: 'conversation', organisationId: client.id, projectId, projectName })}/>
+            : view.kind === 'team' ? <ExecutiveProjectTeam key={view.projectId} organisationId={client.id} token={token} projectId={view.projectId} projectName={view.projectName} archived={view.archived}/>
+            : view.kind === 'conversation' ? <><p className="muted">{view.projectName} · Internal project discussion</p><ExecutiveProjectConversations
+              key={view.projectId} productId={view.projectId} organisationId={client.id} token={token} userId={user.id} canWrite={canWrite}/></>
+            : view.kind === 'documents' && <><p className="muted">{view.projectName}{view.archived ? " · Archived" : ""}</p><ProjectDocumentsPanel key={view.projectId} productId={view.projectId} organisationId={client.id} token={token} readOnly={view.archived}/></>}
+        </>}
+    </main>
+  </div>;
+}

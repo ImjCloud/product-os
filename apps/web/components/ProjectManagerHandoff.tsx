@@ -8,8 +8,8 @@ type Assignment = { projectId: string; projectManagerId: string | null; manager:
 type Candidate = { userId: string; user: Manager };
 
 export default function ProjectManagerHandoff({
-  projectId, organisationId, token, canAssign, onAssigned,
-}: { projectId: string; organisationId: string; token: string; canAssign: boolean; onAssigned?: (managerId: string | null) => void }) {
+  projectId, organisationId, token, canAssign, onAssigned, confirmChange = false,
+}: { projectId: string; organisationId: string; token: string; canAssign: boolean; confirmChange?: boolean; onAssigned?: (managerId: string | null) => void }) {
   const [assignment, setAssignment] = useState<Assignment | null>(null);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [selection, setSelection] = useState('');
@@ -37,10 +37,12 @@ export default function ProjectManagerHandoff({
 
   async function assign() {
     if (!canAssign || !selection || saving || selection === assignment?.projectManagerId) return;
+    const candidate = candidates.find(item => item.userId === selection);
+    if (confirmChange && (!candidate || !window.confirm(`Assign ${candidate.user.name || candidate.user.email} as project manager? Any pending task reviews will move to them. Staff task assignments will stay unchanged.`))) return;
     setSaving(true); setError(''); setNotice('');
     try {
       const next = await api<Assignment>(
-        `/products/${projectId}/project-manager`, json('PATCH', { projectManagerId: selection }), organisationId, token,
+        `/products/${projectId}/project-manager`, json('PATCH', { projectManagerId: selection, ...(confirmChange ? { expectedProjectManagerId: assignment?.projectManagerId ?? null } : {}) }), organisationId, token,
       );
       setAssignment(next); onAssigned?.(next.projectManagerId); setNotice('Project manager assigned and notified.');
     } catch (cause) {
@@ -48,7 +50,7 @@ export default function ProjectManagerHandoff({
     } finally { setSaving(false); }
   }
 
-  return <section className="panel">
+  return <section className="panel" id="project-ownership" tabIndex={-1}>
     <div className="panel-head"><div><h3>Project ownership</h3><p>The designated project manager coordinates this project's delivery.</p></div></div>
     {error && <p className="alert error" role="alert">{error}</p>}
     {notice && <p className="alert success" role="status">{notice}</p>}
@@ -61,9 +63,9 @@ export default function ProjectManagerHandoff({
             {candidates.map(candidate => <option value={candidate.userId} key={candidate.userId}>{candidate.user.name || candidate.user.email}</option>)}
           </select>
         </label>
-        <button className="secondary" type="button" disabled={saving || !selection || selection === assignment?.projectManagerId} onClick={assign}>Assign</button>
+        <button className="secondary" type="button" disabled={saving || !selection || selection === assignment?.projectManagerId} onClick={assign}>{confirmChange ? (assignment?.projectManagerId ? 'Change project manager' : 'Assign project manager') : 'Assign'}</button>
       </div>}
-      {canAssign && !candidates.length && <p className="muted small-text">Ask the organisation administrator to designate a project manager first.</p>}
+      {canAssign && !candidates.length && !error && <p className="muted small-text">No eligible project managers yet. Ask your role administrator to check the person’s Project Manager job function. If they have read-only access, ask an organisation owner or admin to grant edit access.</p>}
     </>}
   </section>;
 }

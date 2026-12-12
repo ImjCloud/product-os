@@ -81,17 +81,17 @@ async function withDeadline(promise, label) {
 async function settleFrames(page) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
-async function login(page, email, password) {
+async function login(page, email, password, startTab = 'Overview') {
   await page.bringToFront();
   await page.goto('http://localhost:3002', { waitUntil: 'domcontentloaded' });
   await page.getByLabel('Email address').fill(email);
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
+  await page.getByRole('heading', { name: startTab, exact: true, level: 1 }).waitFor();
   // New products sort first. Choose the original fixture explicitly, including in the mobile drawer.
   await page.getByLabel('Active project or product', { exact: true }).locator('option').filter({ hasText: /^Workbook browser product$/ }).waitFor({ state: 'attached' });
   await selectProduct(page, { label: 'Workbook browser product' });
-  await page.getByRole('heading', { name: 'Workbook browser product', exact: true }).waitFor();
+  if (startTab === 'Overview') await page.getByRole('heading', { name: 'Workbook browser product', exact: true }).waitFor();
 }
 try {
   start(['dist/main.js'], root, { JWT_SECRET: randomBytes(48).toString('hex'), CORS_ORIGINS: 'http://localhost:3002', PORT: '3000', NODE_ENV: 'test' });
@@ -150,31 +150,93 @@ try {
   const staff = await api('/auth/register', 'POST', { email: `browser-staff-${suffix}@example.test`, name: 'Browser Team Member', password });
   await prisma.membership.update({ where: { organisationId_userId: { organisationId: organisation.id, userId: owner.user.id } }, data: { businessRole: 'BUSINESS_ANALYST' } });
   await prisma.membership.createMany({ data: [
-    { organisationId: organisation.id, userId: pm.user.id, role: 'PRODUCT_MANAGER', businessRole: 'PROJECT_MANAGER' },
+    { organisationId: organisation.id, userId: pm.user.id, role: 'VIEWER', businessRole: 'PROJECT_MANAGER' },
     { organisationId: organisation.id, userId: staff.user.id, role: 'CONTRIBUTOR', businessRole: 'STAFF' },
   ] });
   const managedProject = await api('/products', 'POST', { name: 'Managed browser delivery' }, owner.accessToken, organisation.id);
-  await api(`/products/${managedProject.id}/project-manager`, 'PATCH', { projectManagerId: pm.user.id }, owner.accessToken, organisation.id);
+  const baPage = await context.newPage(); baPage.on('pageerror', error => errors.push(error.message));
+  await login(baPage, owner.user.email, password);
+  await selectProduct(baPage, { label: managedProject.name });
+  await baPage.getByText(/No eligible project managers yet.*read-only access/).waitFor();
+  check(await baPage.getByRole('button', { name: 'Assign', exact: true }).isDisabled(), 'A read-only manager is not offered, and the empty list explains how to get help');
+  await prisma.membership.update({ where: { organisationId_userId: { organisationId: organisation.id, userId: pm.user.id } }, data: { role: 'PRODUCT_MANAGER' } });
+  await baPage.getByRole('button', { name: 'Add project requirements', exact: true }).click();
+  await baPage.getByRole('heading', { name: 'Requirements and prioritised backlog', exact: true }).waitFor();
+  await baPage.getByPlaceholder('What needs to be delivered?').fill('Confirm the delivery handoff');
+  await baPage.getByRole('button', { name: 'Add to backlog', exact: true }).click();
+  await baPage.getByRole('button', { name: 'Confirm the delivery handoff', exact: true }).waitFor();
+  await navigate(baPage, 'Home', 'Overview');
+  await baPage.getByRole('button', { name: 'Go to project ownership', exact: true }).click();
+  const handoff = baPage.getByLabel('Assign project manager', { exact: true });
+  check(await handoff.evaluate(input => input === document.activeElement), 'The BA next step focuses project ownership');
+  await handoff.selectOption(pm.user.id);
+  await baPage.getByRole('button', { name: 'Assign', exact: true }).click();
+  await baPage.getByText('Project manager assigned and notified.', { exact: true }).waitFor();
+  await baPage.close();
+  const handoffRequirement = await prisma.requirement.findFirstOrThrow({ where: { productId: managedProject.id, title: 'Confirm the delivery handoff' } });
   const managedTask = await api(`/products/${managedProject.id}/action-items`, 'POST', {
     title: 'Review my completed handoff', status: 'IN_PROGRESS', priority: 'HIGH',
-    visibility: 'SHARED', assigneeId: staff.user.id,
+    visibility: 'SHARED', requirementId: handoffRequirement.id,
   }, pm.accessToken, organisation.id);
+  const pmPage = await context.newPage(); pmPage.on('pageerror', error => errors.push(error.message));
+  await login(pmPage, pm.user.email, password);
+  await selectProduct(pmPage, { label: managedProject.name });
+  await navigate(pmPage, 'My Work', 'Tasks');
+  await pmPage.locator(`#action-record-${managedTask.id}`).getByRole('button', { name: 'Edit task', exact: true }).click();
+  const taskEditor = pmPage.locator('form.record-modal');
+  await taskEditor.getByLabel('Assignee', { exact: true }).fill(staff.user.email);
+  await taskEditor.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await pmPage.getByRole('heading', { name: 'Edit task', exact: true }).waitFor({ state: 'hidden' });
+  check((await prisma.actionItem.findUniqueOrThrow({ where: { id: managedTask.id } })).assigneeId === staff.user.id, 'The manager can assign the linked task by work email');
   const bypass = await fetch(`http://localhost:3000/api/action-items/${managedTask.id}`, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${staff.accessToken}`, 'X-Organisation-Id': organisation.id },
     body: JSON.stringify({ status: 'DONE' }),
   });
   check(bypass.status === 400, 'Managed project staff cannot close their own tasks without manager review');
   const staffPage = await context.newPage(); staffPage.on('pageerror', error => errors.push(error.message));
-  await login(staffPage, staff.user.email, password);
+  await login(staffPage, staff.user.email, password, 'My Work');
   await selectProduct(staffPage, { label: managedProject.name });
+  await staffPage.locator('#my-work-actions').getByRole('button', { name: /^Review my completed handoff/ }).waitFor();
+  check(await staffPage.getByRole('heading', { name: 'My Work', exact: true, level: 1 }).isVisible(), 'Staff land directly in My Work with their assignments');
   await navigate(staffPage, 'My Work', 'Tasks');
   check(await staffPage.getByRole('button', { name: 'Edit task', exact: true }).isDisabled(), 'Assigned staff cannot edit shared task details in a managed project');
   check(await staffPage.getByLabel('Status for task Review my completed handoff').locator('option[value="DONE"]').count() === 0, 'Managed staff cannot bypass approval with the Done status selector');
+  await staffPage.getByRole('button', { name: 'Escalate blocker', exact: true }).click();
+  await staffPage.getByLabel('What is blocking this task?').fill('Waiting for the signed design.');
+  await staffPage.getByRole('button', { name: 'Send to manager', exact: true }).click();
+  await staffPage.getByRole('status').getByText('Blocker sent to your project manager.').waitFor();
+  check(await staffPage.getByRole('button', { name: 'Submit completed work', exact: true }).isDisabled(), 'Blocked staff work cannot be submitted');
+  const escalation = await prisma.notification.findFirst({ where: { organisationId: organisation.id, entityId: managedTask.id, type: 'TASK_BLOCKER_ESCALATED', userId: pm.user.id } });
+  check(!!escalation, 'Only the assigned project manager receives the blocker notification');
+  await staffPage.getByLabel('Status for task Review my completed handoff').selectOption('IN_PROGRESS');
+  await staffPage.getByRole('button', { name: 'Submit completed work', exact: true }).waitFor();
   await staffPage.getByRole('button', { name: 'Submit completed work', exact: true }).click();
   await staffPage.getByText('Awaiting project manager review', { exact: true }).waitFor();
-  const pmPage = await context.newPage(); pmPage.on('pageerror', error => errors.push(error.message));
-  await login(pmPage, pm.user.email, password);
-  await selectProduct(pmPage, { label: managedProject.name });
+  const blocker = await api(`/products/${managedProject.id}/action-items`, 'POST', {
+    title: 'Waiting for client documents', visibility: 'SHARED', status: 'BLOCKED',
+  }, pm.accessToken, organisation.id);
+  await api(`/products/${managedProject.id}/action-items`, 'POST', {
+    title: 'Private manager reminder', visibility: 'PRIVATE', status: 'BLOCKED',
+  }, pm.accessToken, organisation.id);
+  await navigate(pmPage, 'Home', 'Overview');
+  const attention = pmPage.getByRole('region', { name: 'Manager attention' });
+  await attention.getByText('1 awaiting review · 1 blocked', { exact: true }).waitFor();
+  checks += 1; // Re-entering Overview loads the block another session added without a browser reload.
+  check(await attention.getByText('Private manager reminder').count() === 0, 'Manager attention only counts shared blockers');
+  await attention.getByRole('button', { name: 'Open blocked task Waiting for client documents' }).click();
+  await pmPage.locator(`#action-record-${blocker.id}.task-card-focused`).waitFor();
+  await navigate(pmPage, 'Home', 'Overview');
+  await attention.getByRole('button', { name: 'Review Review my completed handoff' }).click();
+  await pmPage.getByLabel('Review note').fill('Attach the test evidence.');
+  await pmPage.getByRole('button', { name: 'Return', exact: true }).click();
+  await pmPage.getByText('No task completion is awaiting review.', { exact: true }).waitFor();
+  const reviewerFeedback = await prisma.actionItemComment.findFirst({ where: { actionItemId: managedTask.id, kind: 'REVIEW_FEEDBACK' } });
+  check(reviewerFeedback.body === 'Attach the test evidence.', 'Manager return feedback stays with the task');
+  await navigate(staffPage, 'Home', 'Overview');
+  await navigate(staffPage, 'My Work', 'Tasks');
+  await staffPage.getByRole('button', { name: 'Submit completed work', exact: true }).click();
+  await staffPage.getByText('Awaiting project manager review', { exact: true }).waitFor();
+  await navigate(pmPage, 'Home', 'Overview');
   await navigate(pmPage, 'My Work', 'Tasks');
   await pmPage.getByRole('button', { name: 'Review', exact: true }).click();
   await pmPage.getByLabel('Review note').fill('Verified working solution.');
@@ -182,6 +244,25 @@ try {
   await pmPage.getByText('No task completion is awaiting review.', { exact: true }).waitFor();
   const approvedTask = await prisma.actionItem.findUnique({ where: { id: managedTask.id } });
   check(approvedTask.status === 'DONE', 'Project manager approval closes the assigned task');
+  const upstream = await api(`/products/${managedProject.id}/action-items`, 'POST', {
+    title: 'Signed design prerequisite', visibility: 'SHARED',
+  }, pm.accessToken, organisation.id);
+  await pmPage.reload();
+  await pmPage.getByLabel('Active project or product', { exact: true }).waitFor();
+  await selectProduct(pmPage, { label: managedProject.name });
+  await navigate(pmPage, 'My Work', 'Tasks');
+  await pmPage.getByText('Completed tasks (1)', { exact: false }).click();
+  const taskCard = pmPage.locator(`#action-record-${managedTask.id}`);
+  await taskCard.getByText('Task dependency', { exact: true }).click();
+  await taskCard.getByLabel('Dependency for Review my completed handoff').selectOption(upstream.id);
+  await taskCard.getByRole('button', { name: 'Depends on: Signed design prerequisite (To do)' }).click();
+  await pmPage.locator(`#action-record-${upstream.id}`).waitFor();
+  const circular = await fetch(`http://localhost:3000/api/action-items/${upstream.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${pm.accessToken}`, 'X-Organisation-Id': organisation.id },
+    body: JSON.stringify({ dependsOnTaskId: managedTask.id }),
+  });
+  check(circular.status === 400, 'Task links cannot create a circular dependency');
   await staffPage.close(); await pmPage.close();
   console.log('Browser check: managed task completion review verified.');
 
@@ -212,8 +293,44 @@ try {
   await page.getByRole('button', { name: 'Download', exact: true }).click();
   const savedNda = await documentDownload;
   check(savedNda.suggestedFilename() === 'signed-nda.pdf', 'Only authorised users can download the original project evidence');
+  const v2NdaPath = resolve(work, 'signed-nda-v2.pdf');
+  await writeFile(v2NdaPath, Buffer.from('%PDF-1.7\nRevised and signed onboarding NDA'));
+  await page.getByRole('button', { name: 'Upload new version', exact: true }).click();
+  await page.getByLabel('Version file', { exact: true }).setInputFiles(v2NdaPath);
+  await page.getByRole('button', { name: 'Save new version', exact: true }).click();
+  await page.getByText('signed-nda-v2.pdf', { exact: false }).first().waitFor();
+  const rows = await api(`/products/${product.id}/documents`, 'GET', undefined, owner.accessToken, organisation.id);
+  check(rows.length === 1 && rows[0].version === 2, 'A new signed version keeps one stable document record');
+  check((await fetch(`http://localhost:3000/api/products/${product.id}/documents/${rows[0].id}/versions`, {
+    headers: { Authorization: `Bearer ${staff.accessToken}`, 'X-Organisation-Id': organisation.id },
+  })).status === 403, 'Staff cannot read restricted version history');
+  const [historyDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download version 1', exact: true }).click(),
+  ]);
+  check(historyDownload.suggestedFilename() === 'signed-nda.pdf', 'The original signed copy is still downloadable after adding a revision');
+
+  const decision = await api(`/products/${product.id}/analysis/decisions`, 'POST', {
+    title: 'Approved browser delivery decision', status: 'APPROVED',
+  }, owner.accessToken, organisation.id);
+  await api(`/products/${product.id}/analysis/decisions`, 'POST', {
+    title: 'Unapproved browser decision', status: 'PROPOSED',
+  }, owner.accessToken, organisation.id);
   await navigate(page, 'Home', 'Overview');
-  console.log('Browser check: project document upload and restricted access verified.');
+  const reference = page.getByRole('region', { name: 'Project reference' });
+  await reference.getByText('Version 2', { exact: false }).waitFor();
+  await reference.getByRole('button', { name: 'Approved browser delivery decision', exact: true }).waitFor();
+  check(await reference.getByText('Unapproved browser decision').count() === 0, 'Overview only highlights approved decisions');
+  if (process.env.BROWSER_OVERVIEW_SCREENSHOT_PATH) await reference.screenshot({ path: process.env.BROWSER_OVERVIEW_SCREENSHOT_PATH });
+  await reference.getByRole('button', { name: 'Signed onboarding NDA', exact: true }).click();
+  const documentRow = page.locator(`#project-document-${rows[0].id}`);
+  await documentRow.waitFor();
+  await page.waitForFunction(id => document.activeElement?.id === 'project-document-' + id, rows[0].id);
+  await navigate(page, 'Home', 'Overview');
+  await reference.getByRole('button', { name: 'Approved browser delivery decision', exact: true }).click();
+  await page.locator(`#analysis-record-${decision.id}`).waitFor();
+  await navigate(page, 'Home', 'Overview');
+  console.log('Browser check: signed document versions, permissions, and Overview links verified.');
 
   await page.getByRole('heading', { name: product.name, exact: true }).waitFor();
   await navigate(page, 'Home', 'Initiatives & milestones');
@@ -548,7 +665,7 @@ try {
 
   const viewerContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } }); viewerContext.setDefaultTimeout(15000);
   const viewerPage = await viewerContext.newPage(); viewerPage.on('pageerror', error => errors.push(error.message));
-  await login(viewerPage, viewer.user.email, password);
+  await login(viewerPage, viewer.user.email, password, 'My Work');
   await navigate(viewerPage, 'My Work', 'My Work');
   const viewerQueue = viewerPage.locator('#my-work-approvals');
   await viewerQueue.getByRole('button', { name: /^Review browser onboarding requirement/ }).waitFor();
@@ -585,6 +702,78 @@ try {
   await viewerRelease.getByRole('progressbar', { name: '0 of 1 shared action points complete', exact: true }).waitFor();
   check(!(await viewerRelease.locator('.release-work').innerText()).includes('Private build note') && await viewerRelease.locator('.check-row input:not(:disabled)').count() === 0, 'Viewer can inspect shared release work but cannot edit readiness');
   await viewerContext.close();
+
+  // A designated executive gets a separate client workspace, not a filtered project sidebar.
+  await prisma.membership.update({ where: { organisationId_userId: { organisationId: organisation.id, userId: viewer.user.id } },
+    data: { businessRole: 'EXECUTIVE' } });
+  await prisma.clientProfile.upsert({ where: { organisationId: organisation.id }, create: {
+    organisationId: organisation.id, contactName: 'Sample client contact', email: 'client@example.test',
+    phone: '+234 800 000 0000', relationshipStartedAt: new Date('2020-01-01'),
+  }, update: { contactName: 'Sample client contact', email: 'client@example.test', phone: '+234 800 000 0000' } });
+  const executiveContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  const executivePage = await executiveContext.newPage(); executivePage.on('pageerror', error => errors.push(error.message));
+  await executivePage.goto('http://localhost:3002', { waitUntil: 'domcontentloaded' });
+  await executivePage.getByLabel('Email address').fill(viewer.user.email);
+  await executivePage.getByLabel('Password', { exact: true }).fill(password);
+  await executivePage.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await executivePage.getByRole('heading', { name: 'Executive dashboard', exact: true, level: 1 }).waitFor();
+  await executivePage.getByRole('cell', { name: /Sample client contact/ }).waitFor();
+  check(await executivePage.getByText('+234 800 000 0000', { exact: true }).isVisible(), 'Executive lands on client and contact information');
+  check(await executivePage.locator('#workspace-navigation').count() === 0 &&
+    await executivePage.getByLabel('Active project or product', { exact: true }).count() === 0, 'Executive workspace has no staff sidebar or project selector');
+  await executivePage.getByRole('button', { name: /Open client record for/ }).click();
+  await executivePage.getByRole('heading', { name: 'Client contact', exact: true }).waitFor();
+  check((await executivePage.getByRole('link', { name: 'Draft email', exact: true }).getAttribute('href')).startsWith('mailto:client@example.test?'), 'Executive can open an email draft without sending one');
+  await executivePage.getByRole('button', { name: 'Delivery summary', exact: true }).click();
+  await executivePage.getByRole('heading', { name: 'Project delivery', exact: true }).waitFor();
+  await executivePage.getByText('Team snapshot · 1 staff', { exact: true }).click();
+  check(await executivePage.getByText('Workspace members', { exact: true }).isVisible(), 'Executive can view read-only team counts');
+  await executivePage.getByText('Recent shared blockers', { exact: true }).click();
+  await executivePage.getByText('Waiting for client documents', { exact: true }).waitFor();
+  check(await executivePage.getByText('Private manager reminder', { exact: true }).count() === 0, 'Executive detail only shows shared blockers');
+  const replacement = await prisma.user.create({ data: { email: `browser-replacement-pm-${suffix}@example.test`, name: 'Replacement Project Manager' } });
+  await prisma.membership.create({ data: { organisationId: organisation.id, userId: replacement.id, role: 'PRODUCT_MANAGER', businessRole: 'PROJECT_MANAGER' } });
+  await prisma.actionItem.update({ where: { id: blocker.id }, data: { assigneeId: staff.user.id } });
+  await prisma.actionItem.updateMany({ where: { organisationId: organisation.id, productId: managedProject.id, title: 'Private manager reminder' }, data: { assigneeId: pm.user.id } });
+  await executivePage.getByRole('button', { name: 'Project team for Managed browser delivery', exact: true }).click();
+  await executivePage.getByRole('heading', { name: 'Project team', exact: true }).waitFor();
+  const roster = executivePage.getByRole('table');
+  const currentManager = roster.getByRole('row', { name: /Browser Project Manager/ });
+  await currentManager.waitFor();
+  check(await currentManager.locator('summary').count() === 0, 'A private blocked task does not become a roster responsibility');
+  const rosterStaff = roster.getByRole('row', { name: /Browser Team Member/ });
+  await rosterStaff.locator('summary').click();
+  await rosterStaff.getByText('Waiting for client documents (blocked)', { exact: true }).waitFor();
+  check(await executivePage.getByText('Private manager reminder', { exact: false }).count() === 0, 'Project team only exposes responsibilities from shared work');
+  const staffRosterAccess = await fetch(`http://localhost:3000/api/organisations/${organisation.id}/executive/projects/${managedProject.id}/team`,
+    { headers: { Authorization: `Bearer ${staff.accessToken}`, 'X-Organisation-Id': organisation.id } });
+  check(staffRosterAccess.status === 403, 'Staff cannot open the executive team roster');
+  await executivePage.getByLabel('Assign project manager', { exact: true }).selectOption(replacement.id);
+  const changeManager = executivePage.getByRole('button', { name: 'Change project manager', exact: true });
+  executivePage.once('dialog', dialog => dialog.dismiss());
+  await changeManager.click();
+  check((await prisma.product.findUnique({ where: { id: managedProject.id } })).projectManagerId === pm.user.id, 'Cancelling the confirmation leaves the existing manager in place');
+  executivePage.once('dialog', dialog => dialog.accept());
+  await changeManager.click();
+  await executivePage.getByText('Project manager assigned and notified.', { exact: true }).waitFor();
+  await roster.getByRole('row', { name: /Replacement Project Manager/ }).waitFor();
+  check((await prisma.actionItem.findUnique({ where: { id: blocker.id } })).assigneeId === staff.user.id, 'Changing the lead does not reassign staff work');
+  const handoffAudit = await prisma.auditLog.findFirst({ where: { organisationId: organisation.id, actorUserId: viewer.user.id, entityId: managedProject.id, action: 'PROJECT_MANAGER_ASSIGNED' } });
+  check(handoffAudit?.before?.projectManagerId === pm.user.id && handoffAudit?.after?.projectManagerId === replacement.id, 'The handoff audit records the actor and both managers');
+  await executivePage.getByRole('button', { name: 'Delivery summary', exact: true }).click();
+  await executivePage.getByRole('row', { name: /Managed browser delivery.*Replacement Project Manager/ }).waitFor();
+  await executivePage.getByRole('button', { name: /Documents for Workbook browser product/ }).click();
+  await executivePage.getByText('Signed onboarding NDA', { exact: true }).waitFor();
+  check(await executivePage.getByRole('heading', { name: 'Executive dashboard', exact: true, level: 1 }).isVisible(), 'Authorised project records open inside the executive view');
+  await executivePage.getByRole('button', { name: 'Delivery summary', exact: true }).click();
+  await executivePage.getByRole('button', { name: 'Team conversations for Workbook browser product' }).click();
+  await executivePage.getByRole('heading', { name: 'Team conversations', exact: true }).waitFor();
+  check(await executivePage.getByRole('button', { name: 'New conversation', exact: true }).count() === 0, 'Executive reporting does not override viewer conversation permissions');
+  await executiveContext.close();
+  await prisma.membership.update({ where: { organisationId_userId: { organisationId: organisation.id, userId: viewer.user.id } },
+    data: { businessRole: 'STAFF' } });
+  console.log('Browser check: separation of the executive workspace and client drill-down verified.');
+
 
   const mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }); mobileContext.setDefaultTimeout(15000);
   const mobilePage = await mobileContext.newPage(); mobilePage.on('pageerror', error => errors.push(error.message));

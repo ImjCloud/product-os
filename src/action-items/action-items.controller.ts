@@ -7,6 +7,7 @@ import { createActionItemSchema, updateActionItemSchema } from './action-items.s
 import { buildActionItemActivity } from './action-item-activity';
 import { createReleasesForCompletedRequirements, isCompletionTransition, lockProductForMutation } from '../releases/release-completion';
 import { assertActionReleaseScopeChange } from '../releases/release-work';
+import { assertTaskDependency, TASK_DEPENDENCY_PRIVACY_MESSAGE } from './task-dependency';
 function parse(schema: any, value: unknown) { const p = schema.safeParse(value); if (!p.success) throw new BadRequestException(p.error.flatten()); return p.data; }
 @Controller()
 @UseGuards(OrganisationGuard)
@@ -62,13 +63,14 @@ export class ActionItemsController {
         if (d.assigneeId === project.projectManagerId) throw new BadRequestException('Choose a different member to ensure independent review.');
       }
       await this.assertLinks(d, productId, org, tx);
+      if (d.dependsOnTaskId) await assertTaskDependency(tx, { organisationId: org, productId }, d);
       await assertActionReleaseScopeChange(tx, { organisationId: org, productId }, null, d);
       const created = await tx.actionItem.create({ data: {
         organisationId: org, productId, title: d.title, description: d.description ?? '', status: d.status,
         priority: d.priority, visibility: d.visibility, startAt: d.startAt ? new Date(d.startAt) : null,
         followUpAt: d.followUpAt ? new Date(d.followUpAt) : null, assigneeId: d.assigneeId, assigneeLabel: d.assigneeLabel,
         dueAt: d.dueAt ? new Date(d.dueAt) : null, feedbackId: d.feedbackId, requirementId: d.requirementId,
-        releaseId: d.releaseId, initiativeId: d.initiativeId, createdById: userId,
+        releaseId: d.releaseId, initiativeId: d.initiativeId, dependsOnTaskId: d.dependsOnTaskId, createdById: userId,
       }, include: { assignee: { select: { id: true, name: true, email: true } } } });
       await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'ActionItem', entityId: created.id, action: 'CREATED', after: created as unknown as Prisma.InputJsonValue } });
       if (created.visibility === 'SHARED' && created.assigneeId && created.assigneeId !== userId) {
@@ -104,7 +106,16 @@ export class ActionItemsController {
           if (before.status === 'DONE' && d.status && d.status !== 'DONE') throw new ForbiddenException('Only the project manager can reopen approved tasks.');
         }
       }
-      await this.assertLinks({ ...before, ...d }, before.productId, org, tx);
+      const next = { ...before, ...d };
+      const scope = { organisationId: org, productId: before.productId };
+      if (d.dependsOnTaskId) await assertTaskDependency(tx, scope, next, id);
+      if (before.visibility === 'SHARED' && next.visibility === 'PRIVATE') {
+        const dependent = next.dependsOnTaskId || await tx.actionItem.findFirst({
+          where: { ...scope, dependsOnTaskId: id }, select: { id: true },
+        });
+        if (dependent) throw new BadRequestException(TASK_DEPENDENCY_PRIVACY_MESSAGE);
+      }
+      await this.assertLinks(next, before.productId, org, tx);
       this.assertTaskDates({ ...before, ...d }); this.assertVisibility({ ...before, ...d }, userId, before);
       await assertActionReleaseScopeChange(tx, { organisationId: org, productId: before.productId }, before, { ...before, ...d });
       const result = await tx.actionItem.update({ where: { id }, data: {

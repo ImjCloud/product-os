@@ -1,11 +1,12 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, NotFoundException, Param, Patch, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, NotFoundException, Param, Patch, Req, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import { PrismaService } from '../database/prisma.service';
 import { OrganisationGuard, AuthenticatedRequest } from '../auth/organisation.guard';
+import { canWriteWorkspace } from '../auth/roles';
 import { lockProductForMutation } from '../releases/release-completion';
 
 const HANDOFF_ROLES = ['BUSINESS_ANALYST', 'CEO', 'CIO', 'EXECUTIVE'];
-const assignSchema = z.object({ projectManagerId: z.string().min(1).max(100) }).strict();
+const assignSchema = z.object({ projectManagerId: z.string().min(1).max(100), expectedProjectManagerId: z.string().min(1).max(100).nullable().optional() }).strict();
 
 @Controller('products/:productId/project-manager')
 @UseGuards(OrganisationGuard)
@@ -48,12 +49,15 @@ export class ProjectManagerController {
       await lockProductForMutation(tx, organisationId, productId);
       const project = await tx.product.findFirst({ where: { id: productId, organisationId, archivedAt: null } });
       if (!project) throw new NotFoundException('Project not found.');
+      if (parsed.data.expectedProjectManagerId !== undefined && parsed.data.expectedProjectManagerId !== project.projectManagerId) {
+        throw new ConflictException('The project manager changed since you opened this page. Return to the delivery summary, then reopen the project team.');
+      }
       const assignee = await tx.membership.findUnique({
         where: { organisationId_userId: { organisationId, userId: parsed.data.projectManagerId } },
-        select: { businessRole: true, user: { select: { id: true, name: true, email: true } } },
+        select: { businessRole: true, role: true, user: { select: { id: true, name: true, email: true } } },
       });
-      if (assignee?.businessRole !== 'PROJECT_MANAGER') {
-        throw new BadRequestException('Choose a designated project manager from this organisation.');
+      if (assignee?.businessRole !== 'PROJECT_MANAGER' || !canWriteWorkspace(assignee.role)) {
+        throw new BadRequestException('Choose a designated project manager with write access in this organisation.');
       }
       if (project.projectManagerId === parsed.data.projectManagerId) {
         return { productId, projectManagerId: project.projectManagerId, manager: assignee.user, changed: false };

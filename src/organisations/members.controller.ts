@@ -2,7 +2,7 @@ import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post,
 import { z } from 'zod';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
-import { assertCanWrite } from '../auth/roles';
+import { assertCanWrite, WORKSPACE_WRITE_ROLES } from '../auth/roles';
 const addSchema = z.object({ email: z.string().email().max(254), role: z.enum(['ADMIN','ROLE_ADMIN','PRODUCT_MANAGER','CONTRIBUTOR','VIEWER']).default('CONTRIBUTOR') }).strict();
 const roleSchema = z.object({ role: z.enum(['ADMIN','ROLE_ADMIN','PRODUCT_MANAGER','CONTRIBUTOR','VIEWER']) }).strict();
 export const businessRoleSchema = z.object({ businessRole: z.enum(['CEO','CIO','EXECUTIVE','BUSINESS_ANALYST','PROJECT_MANAGER','STAFF']).nullable() }).strict();
@@ -19,7 +19,7 @@ export class MembersController {
   async projectManagers(@Req() req: AuthenticatedRequest, @Param('organisationId') id: string) {
     this.assertSelected(req, id);
     return this.prisma.membership.findMany({
-      where: { organisationId: id, businessRole: 'PROJECT_MANAGER' },
+      where: { organisationId: id, businessRole: 'PROJECT_MANAGER', role: { in: [...WORKSPACE_WRITE_ROLES] } },
       select: { userId: true, user: { select: { id: true, name: true, email: true } } },
       orderBy: { createdAt: 'asc' },
     });

@@ -4992,3 +4992,25 @@ textarea {
 }
 /* Keep overdue work visible without a separate dashboard or new status. */
 .overdue-label { color: #a82a47; font-weight: 700; }
+
+/* Executive client space: no project selector or operational navigation. */
+.executive-shell { width: min(1240px, 100%); margin: 0 auto; padding: clamp(14px, 4vw, 44px); }
+.executive-header {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 24px;
+  background: var(--brand-wash); color: #fff; border-radius: 20px;
+  padding: clamp(20px, 4vw, 44px); margin-bottom: clamp(20px, 3vw, 32px);
+}
+.executive-header .eyebrow, .executive-header p { color: #e1f3f1; }
+.executive-header h1 { margin: 6px 0; color: #fff; }
+.executive-header p { margin: 0; }
+.executive-account { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+.executive-account summary { cursor: pointer; font-weight: 650; }
+.executive-account-menu {
+  display: grid; gap: 8px; margin-top: 8px; padding: 10px;
+  background: var(--surface); color: var(--text); border-radius: 10px;
+}
+.executive-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 18px; }
+.executive-navigation span { font-weight: 700; }
+.executive-content { min-width: 0; }
+.executive-team { display: flex; flex-wrap: wrap; gap: 8px 28px; }
+.executive-team dd { margin: 0; font-size: 1.25rem; font-weight: 700; }

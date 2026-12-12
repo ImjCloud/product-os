@@ -14,6 +14,7 @@ const fields = {
   requirementId: z.string().min(1).nullable().optional(),
   releaseId: z.string().min(1).nullable().optional(),
   initiativeId: z.string().min(1).nullable().optional(),
+  dependsOnTaskId: z.string().trim().min(1).max(200).nullable().optional(),
 };
 export const createActionItemSchema = z.object(fields).strict();
 export const updateActionItemSchema = createActionItemSchema.partial().refine(v => Object.keys(v).length > 0, 'Provide at least one field to update.');

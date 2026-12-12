@@ -4,15 +4,14 @@ import { api } from '@/lib/api';
 
 type ClientRow = {
   id: string; name: string; tenureYears: number | null; relationshipIndex: number;
-  projects: number; activeProjects: number; archivedProjects: number;
-  tasks: { open: number; done: number };
+  activeProjects: number; releasedVersions: number; staffCount: number;
   profile: { contactName: string; email: string; phone: string; website: string } | null;
 };
 type Portfolio = { generatedAt: string; clients: ClientRow[]; totals: {
-  clients: number; projects: number; activeProjects: number; archivedProjects: number; openTasks: number; markedDone: number;
+  clients: number; activeProjects: number; releasedVersions: number;
 } };
 
-export default function ExecutiveClientsPanel({ token, onOpenClient }: { token: string; onOpenClient: (organisationId: string) => void }) {
+export default function ExecutiveClientsPanel({ token, onOpenClient, onOpenProjects }: { token: string; onOpenClient: (organisationId: string) => void; onOpenProjects: (organisationId: string) => void }) {
   const [data, setData] = useState<Portfolio | null>(null);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
@@ -25,7 +24,7 @@ export default function ExecutiveClientsPanel({ token, onOpenClient }: { token: 
       .catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load clients.'); });
     return () => controller.abort();
   }, [token, revision]);
-  const rows = (data?.clients || []).filter(item => (item.name + ' ' + (item.profile?.contactName || '')).toLowerCase().includes(query.trim().toLowerCase()));
+  const rows = (data?.clients || []).filter(item => [item.name, item.profile?.contactName, item.profile?.email, item.profile?.phone].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   return <section className="workspace-section">
     <div className="toolbar"><div><div className="eyebrow">EXECUTIVE / CLIENT RELATIONSHIPS</div><h2>Clients</h2><p>Client relationships and project history across your authorised organisations.</p></div>
       <button className="secondary" type="button" onClick={() => setRevision(current => current + 1)}>Refresh</button>
@@ -36,23 +35,23 @@ export default function ExecutiveClientsPanel({ token, onOpenClient }: { token: 
       <div className="stats-grid">
         <div className="stat-card"><div className="stat-top"><span>Clients</span></div><strong>{data.totals.clients}</strong></div>
         <div className="stat-card"><div className="stat-top"><span>Active projects</span></div><strong>{data.totals.activeProjects}</strong></div>
-        <div className="stat-card"><div className="stat-top"><span>Archived projects</span></div><strong>{data.totals.archivedProjects}</strong></div>
+        <div className="stat-card"><div className="stat-top"><span>Released versions</span></div><strong>{data.totals.releasedVersions}</strong></div>
       </div>
-      <section className="panel"><div className="panel-head"><div><h3>Client list</h3><p>Ranked using a simple relationship index, not a commercial valuation.</p></div>
+      <section className="panel"><div className="panel-head"><div><h3>Client list</h3><p>Ranked by relationship points.</p></div>
         {data.clients.length > 5 && <input aria-label="Find client" placeholder="Find a client…" value={query} onChange={event => setQuery(event.target.value)} />}
       </div>
-      <div className="table-wrap"><table><thead><tr><th>Client</th><th>Relationship</th><th>Projects</th><th>Tasks open / done</th><th>Index</th><th></th></tr></thead><tbody>
+      <div className="table-wrap"><table><thead><tr><th>Client</th><th>Contact</th><th>Delivery</th><th>Points</th><th>Open</th></tr></thead><tbody>
         {rows.map(item => <tr key={item.id}>
-          <td><b>{item.name}</b><small>{item.profile?.contactName || 'No contact recorded'}{item.profile?.email ? ' · ' + item.profile.email : ''}</small></td>
-          <td>{item.tenureYears === null ? 'Not recorded' : item.tenureYears + ' years'}</td>
-          <td>{item.projects} total · {item.activeProjects} active</td>
-          <td>{item.tasks.open} / {item.tasks.done}</td>
-          <td>{item.relationshipIndex}/100</td>
-          <td><button className="secondary small" onClick={() => onOpenClient(item.id)}>Open record</button></td>
+          <td><b>{item.name}</b><small>{item.tenureYears === null ? 'Start date not recorded' : item.tenureYears + (item.tenureYears === 1 ? ' year together' : ' years together')}</small></td>
+          <td>{item.profile?.contactName || 'No contact recorded'}{item.profile?.email && <small>{item.profile.email}</small>}{item.profile?.phone && <small>{item.profile.phone}</small>}</td>
+          <td>{item.releasedVersions} released<small>{item.activeProjects} active · {item.staffCount} staff</small></td>
+          <td>{item.relationshipIndex}</td>
+          <td><div className="row-actions"><button className="secondary small" aria-label={`Open client record for ${item.name}`} onClick={() => onOpenClient(item.id)}>Client record</button>
+            <button type="button" className="text-button" aria-label={`View projects for ${item.name}`} onClick={() => onOpenProjects(item.id)}>Delivery summary</button></div></td>
         </tr>)}
-        {!rows.length && <tr><td colSpan={6}>{data.clients.length ? 'No clients match your search.' : 'No client organisations have been assigned to your executive account.'}</td></tr>}
+        {!rows.length && <tr><td colSpan={5}>{data.clients.length ? 'No clients match your search.' : 'No client organisations have been assigned to your executive account.'}</td></tr>}
       </tbody></table></div></section>
-      <p className="muted small-text">Relationship index = 5 points for each full recorded year + 3 points per project, capped at 100. It is a starting indicator, not an automatic discount or incentive decision. Archived projects are not automatically treated as completed. Task counts include shared work and your own private tasks only.</p>
+      <details className="panel"><summary>How relationship points work</summary><p className="muted">Five points per full recorded year and three per linked project. Points are for comparison, not automatic incentives.</p></details>
     </>}
   </section>;
 }

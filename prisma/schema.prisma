@@ -446,6 +446,7 @@ model ActionItem {
   feedbackId     String?
   requirementId  String?
   releaseId      String?
+  dependsOnTaskId String?
   createdById    String
   createdAt      DateTime             @default(now())
   updatedAt      DateTime             @updatedAt
@@ -457,10 +458,13 @@ model ActionItem {
   requirement    Requirement?         @relation(fields: [requirementId], references: [id], onDelete: SetNull)
   release        Release?             @relation(fields: [releaseId], references: [id], onDelete: SetNull)
   comments       ActionItemComment[]
+  dependsOnTask  ActionItem? @relation("TaskDependency", fields: [dependsOnTaskId], references: [id], onDelete: SetNull)
+  dependentTasks ActionItem[] @relation("TaskDependency")
   initiativeId   String?
   initiative     Initiative?          @relation(fields: [initiativeId], references: [id], onDelete: SetNull)
 
   @@index([initiativeId])
+  @@index([dependsOnTaskId])
   @@index([organisationId, productId, status, priority])
   @@index([organisationId, productId, visibility, createdById])
   @@index([organisationId, productId, visibility, createdAt, id])
@@ -822,10 +826,15 @@ model ProjectDocument {
   fileHash       String
   fileContent    Bytes
   createdAt      DateTime     @default(now())
+  version        Int          @default(1)
+  rootId         String?
+  root           ProjectDocument? @relation("ProjectDocumentVersions", fields: [rootId], references: [id], onDelete: Cascade)
+  versions       ProjectDocument[] @relation("ProjectDocumentVersions")
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   product        Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
 
   @@unique([productId, fileHash])
+  @@unique([rootId, version])
   @@index([organisationId, productId, createdAt])
 }
 

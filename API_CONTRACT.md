@@ -152,6 +152,18 @@ The workspace now includes an Archived products view with restore actions and bu
 - Notification writes are committed in the same database transaction as the release update/decision and remain organisation-scoped.
 
 
+## Project reference and document history
+- The Overview links to approved decisions and current project documents. The decision highlights endpoint returns at most three approved decisions within the selected organisation and project.
+- `GET /products/:productId/documents` returns one row per document with a stable `id`, current `version`, and current immutable download `versionId`. Existing documents are version 1.
+- `POST /products/:productId/documents/:documentId/versions` adds a signed revision for a BA or executive in that organisation. Archived projects are read-only. `GET .../:documentId/versions` lists immutable copy metadata for authorised readers, and `GET .../:versionId/download` downloads the exact copy.
+
+## Managed delivery
+- Assigned staff can use `POST /action-items/:taskId/escalate-blocker` with a `note` (3–2000 characters). This marks shared work blocked, records the note in the task discussion, and notifies its project manager. A task awaiting review must be returned before it can be escalated.
+- Managed tasks must be unblocked before submitting work; a return decision adds feedback to the task discussion. Workbook changes and links to initiatives respect the same manager and pending-review restrictions.
+- A shared task may set one optional `dependsOnTaskId` linking another shared task in the same project. Links cannot form loops. Remove links before making either task private. This is a planning link, not an automatic status change.
+- A managed release requires the assigned project manager's latest Go or Conditional Go decision as well as the existing readiness checks. No Go prevents publishing or planning a deployment. Unmanaged releases retain their existing workflow.
+- The executive project summary includes the assigned manager, visible blocked task count and shipped release count. Shipped releases do not imply that the project is closed.
+
 ## Initiatives and workflow (Increment 11)
 - `GET /products/:productId/initiatives` — list initiatives with milestones and linked requirement/action counts.
 - `POST /products/:productId/initiatives` — create an initiative.

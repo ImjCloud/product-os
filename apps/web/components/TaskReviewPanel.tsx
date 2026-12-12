@@ -5,38 +5,78 @@ import { api, json } from '@/lib/api';
 type AssignedTask = { id: string; title: string; status: string; pendingReview: boolean };
 type PendingReview = { id: string; targetId: string; title: string; requesterUserId: string; createdAt: string };
 type ReviewList = { enabled: boolean; manager?: boolean; assigned: AssignedTask[]; pending: PendingReview[] };
+type Overview = {
+  blocked: { id: string; title: string }[];
+  openBoard: () => void;
+  openReview: (id: string) => void;
+  openBlocker: (id: string) => void;
+};
 
 export default function TaskReviewPanel({
-  productId, organisationId, token, canWrite, recordRevision, onChanged,
-}: { productId: string; organisationId: string; token: string; canWrite: boolean; recordRevision: number; onChanged: () => Promise<void> }) {
+  productId, organisationId, token, canWrite, recordRevision, onChanged, overview, focusReviewId,
+}: { productId: string; organisationId: string; token: string; canWrite: boolean; recordRevision: number; onChanged: () => Promise<void>; overview?: Overview; focusReviewId?: string }) {
   const [data, setData] = useState<ReviewList | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const [reviewing, setReviewing] = useState<string | null>(null);
+  const [escalating, setEscalating] = useState<string | null>(null);
   const [note, setNote] = useState('');
   useEffect(() => {
     const controller = new AbortController();
-    setData(null); setError(''); setNotice(''); setReviewing(null); setNote('');
+    setData(null); setError(''); setReviewing(null); setEscalating(null); setNote('');
     api<ReviewList>(`/products/${productId}/task-reviews`, { signal: controller.signal }, organisationId, token)
       .then(result => { if (!controller.signal.aborted) setData(result); })
       .catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load task reviews.'); });
     return () => controller.abort();
   }, [productId, organisationId, token, revision, recordRevision]);
 
+  useEffect(() => {
+    if (focusReviewId && data?.manager && data.pending.some(review => review.targetId === focusReviewId)) {
+      setReviewing(focusReviewId);
+    }
+  }, [data, focusReviewId]);
+
   async function act(path: string, method: 'POST' | 'PATCH', payload: unknown) {
     if (!canWrite || busy) return;
     setBusy(true); setError(''); setNotice('');
     try {
-      await api(path, json(method, payload), organisationId, token);
-      setReviewing(null); setNote('');
+      const result = await api<{ escalated?: boolean }>(path, json(method, payload), organisationId, token);
+      setReviewing(null); setEscalating(null); setNote('');
       setRevision(value => value + 1);
-      setNotice(method === 'POST' ? 'Completion submitted to your project manager.' : 'Review decision saved.');
-      try { await onChanged(); } catch { setError('Review saved. Refresh Tasks to see the latest task status.'); }
+      setNotice(result.escalated === undefined
+        ? method === 'POST' ? 'Completion submitted to your project manager.' : 'Review decision saved.'
+        : result.escalated ? 'Blocker sent to your project manager.' : 'This blocker has already been sent.');
+      try { await onChanged(); } catch { setError('Saved. Refresh Tasks to see the latest task status.'); }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not save task review.');
     } finally { setBusy(false); }
+  }
+
+  if (overview) {
+    // The server confirms the manager assignment, even if the project list is temporarily stale.
+    if (data && !data.manager) return null;
+    const pending = data?.pending ?? [];
+    const { blocked } = overview;
+    return <section className="panel" aria-label="Manager attention">
+      <div className="panel-head"><div><h3>Needs your attention</h3>
+        <p>{error ? 'Could not load reviews. You can check the task board.' : !data ? 'Checking for reviews…' :
+          pending.length || blocked.length
+            ? `${pending.length === 100 ? '100+' : pending.length} awaiting review · ${blocked.length} blocked`
+            : 'Nothing is awaiting review or blocked.'}</p>
+      </div><button type="button" className="secondary" onClick={overview.openBoard}>Open the task board</button></div>
+      <div className="compact-list">
+        {pending.slice(0, 2).map(review => <div className="compact-item" key={review.id}>
+          <div className="work-item-copy"><b>{review.title}</b><small>Awaiting your review</small></div>
+          <button type="button" className="text-button" aria-label={`Review ${review.title}`} onClick={() => overview.openReview(review.targetId)}>Review</button>
+        </div>)}
+        {blocked.slice(0, 2).map(task => <div className="compact-item" key={task.id}>
+          <div className="work-item-copy"><b>{task.title}</b><small>Blocked</small></div>
+          <button type="button" className="text-button" aria-label={`Open blocked task ${task.title}`} onClick={() => overview.openBlocker(task.id)}>Open task</button>
+        </div>)}
+      </div>
+    </section>;
   }
 
   if (!data?.enabled && !error) return null;
@@ -45,7 +85,7 @@ export default function TaskReviewPanel({
   if (data && !data.manager && !assigned.length && !pending.length) return null;
 
   return <section className="panel">
-    <div className="panel-head"><div><h3>Task completion review</h3><p>Assigned staff submit work; the project manager approves closure or returns it for changes.</p></div></div>
+    <div className="panel-head"><div><h3>Task completion review</h3><p>Assigned staff can raise a blocker or submit finished work for manager review.</p></div></div>
     {error && <p role="alert" className="alert error">{error}</p>}
     {notice && <p role="status" className="alert success">{notice}</p>}
     {!data ? <p className="muted">Loading task review…</p> : <>
@@ -53,7 +93,7 @@ export default function TaskReviewPanel({
         <p className="muted small-text">{pending.length ? `${pending.length} task(s) awaiting your decision.` : 'No task completion is awaiting review.'}</p>
         <div className="compact-list">{pending.map(review => <div className="compact-item" key={review.id}>
           <div className="work-item-copy"><b>{review.title}</b><small>Completion submitted for review</small>
-            {reviewing === review.targetId && <label>Review note<textarea value={note} minLength={3} maxLength={3000} required onChange={event => setNote(event.target.value)} placeholder="Approval confirmation or changes required" /></label>}
+            {reviewing === review.targetId && <label>Review note<textarea autoFocus={focusReviewId === review.targetId} value={note} minLength={3} maxLength={3000} required onChange={event => setNote(event.target.value)} placeholder="Approval confirmation or changes required" /></label>}
           </div>
           <div className="row-actions">
             {reviewing !== review.targetId
@@ -66,9 +106,19 @@ export default function TaskReviewPanel({
       </> : <>
         <div className="compact-list">{assigned.filter(task => task.status !== 'DONE').map(task => <div key={task.id} className="compact-item">
           <div className="work-item-copy"><b>{task.title}</b><small>{task.pendingReview ? 'Awaiting project manager review' : task.status.replaceAll('_', ' ').toLowerCase()}</small></div>
-          <button type="button" className="secondary small" disabled={!canWrite || busy || task.pendingReview} onClick={() => void act(`/action-items/${task.id}/submit-review`, 'POST', { note: '' })}>
-            {task.pendingReview ? 'Submitted' : 'Submit completed work'}
-          </button>
+          {escalating === task.id ? <form className="stack" onSubmit={event => {
+            event.preventDefault();
+            void act(`/action-items/${task.id}/escalate-blocker`, 'POST', { note });
+          }}>
+            <label>What is blocking this task?<textarea value={note} onChange={event => setNote(event.target.value)} minLength={3} maxLength={2000} required /></label>
+            <div className="row-actions"><button className="primary small" disabled={busy || note.trim().length < 3}>Send to manager</button>
+              <button type="button" className="text-button" disabled={busy} onClick={() => setEscalating(null)}>Cancel</button></div>
+          </form> : <div className="row-actions">
+            {!task.pendingReview && <button type="button" className="text-button" disabled={!canWrite || busy} onClick={() => { setEscalating(task.id); setNote(''); }}>Escalate blocker</button>}
+            <button type="button" className="secondary small" disabled={!canWrite || busy || task.pendingReview || task.status === 'BLOCKED'} onClick={() => void act(`/action-items/${task.id}/submit-review`, 'POST', { note: '' })}>
+              {task.pendingReview ? 'Submitted' : 'Submit completed work'}
+            </button>
+          </div>}
         </div>)}</div>
       </>}
     </>}

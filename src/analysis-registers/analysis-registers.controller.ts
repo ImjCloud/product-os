@@ -85,6 +85,17 @@ export class AnalysisRegistersController {
   if(!parsed.success)throw new BadRequestException(parsed.error.flatten()); const d=parsed.data;
   return this.prisma.$transaction(async tx=>{const row=await tx.stakeholderEngagementLog.create({data:{organisationId:org,productId,stakeholderId,occurredAt:d.occurredAt?new Date(d.occurredAt):new Date(),channel:d.channel.toUpperCase(),purpose:d.purpose||'',summary:d.summary,outcome:d.outcome||'',nextAction:d.nextAction||'',ownerLabel:d.ownerLabel||null,followUpAt:d.followUpAt?new Date(d.followUpAt):null}});await tx.auditLog.create({data:{organisationId:org,actorUserId:req.organisationMembership!.userId,entityType:'StakeholderEngagementLog',entityId:row.id,action:'CREATED',after:row as Prisma.InputJsonValue}});return row;});
  }
+ @Get('decision-highlights')
+ async decisionHighlights(@Req() req: AuthenticatedRequest, @Param('productId') productId: string) {
+  const organisationId = req.organisationMembership!.organisationId;
+  await this.assertProduct(productId, organisationId);
+  return this.prisma.decision.findMany({
+   where: { organisationId, productId, status: 'APPROVED' },
+   select: { id: true, title: true, decidedAt: true },
+   orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+   take: 3,
+  });
+ }
  @Get(':kind') async list(@Req() req: AuthenticatedRequest,@Param('productId') productId:string,@Param('kind') kind:string){const c=this.config(kind);const org=req.organisationMembership!.organisationId;await this.assertProduct(productId,org);const rows=await (this.prisma as any)[c.model].findMany({where:{organisationId:org,productId},orderBy:{updatedAt:'desc'}});return kind==='stakeholders'?rows.map((r:any)=>({...r,title:r.name,status:r.engagement})):rows;}
  @Post(':kind') async create(@Req() req:AuthenticatedRequest,@Param('productId') productId:string,@Param('kind') kind:string,@Body() body:any){assertCanWrite(req);const c=this.config(kind);const org=req.organisationMembership!.organisationId;await this.assertProduct(productId,org);const data=this.clean(c,body,true);await this.assertInitiativeLink(data,productId,org);return this.prisma.$transaction(async tx=>{const row=await (tx as any)[c.model].create({data:{...data,organisationId:org,productId}});await tx.auditLog.create({data:{organisationId:org,actorUserId:req.organisationMembership!.userId,entityType:c.entity,entityId:row.id,action:'CREATED',after:row as Prisma.InputJsonValue}});return kind==='stakeholders'?{...row,title:row.name,status:row.engagement}:row;});}
  @Patch(':kind/:id') async update(@Req() req:AuthenticatedRequest,@Param('productId') productId:string,@Param('kind') kind:string,@Param('id') id:string,@Body() body:any){assertCanWrite(req);const c=this.config(kind);const org=req.organisationMembership!.organisationId;await this.assertProduct(productId,org);const delegate=(this.prisma as any)[c.model];const before=await delegate.findFirst({where:{id,organisationId:org,productId}});if(!before)throw new NotFoundException(`${c.entity} not found.`);const data=this.clean(c,body,false);await this.assertInitiativeLink(data,productId,org);return this.prisma.$transaction(async tx=>{const row=await (tx as any)[c.model].update({where:{id},data});await tx.auditLog.create({data:{organisationId:org,actorUserId:req.organisationMembership!.userId,entityType:c.entity,entityId:id,action:'UPDATED',before:before as Prisma.InputJsonValue,after:row as Prisma.InputJsonValue}});return kind==='stakeholders'?{...row,title:row.name,status:row.engagement}:row;});}

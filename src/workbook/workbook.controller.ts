@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
 import { assertCanWrite } from '../auth/roles';
 import { PrismaService } from '../database/prisma.service';
+import { TASK_DEPENDENCY_PRIVACY_MESSAGE } from '../action-items/task-dependency';
 import { visibleActionItemFilter } from '../action-items/action-item-access';
 import { createReleasesForCompletedRequirements, isCompletionTransition, lockProductForMutation } from '../releases/release-completion';
 import { changedActionReleaseMembership, CLOSED_RELEASE_WORK_MESSAGE, findClosedWorkReleases } from '../releases/release-work';
@@ -95,7 +96,7 @@ export class WorkbookController {
     if (imported) return { alreadyImported: true, fingerprint, previewHash: '', counts: imported.counts, rows: [], issues: [] };
     const snapshot = await this.snapshot(this.prisma, scope, parsed);
     const plan = buildWorkbookPlan(parsed, snapshot, scope);
-    await this.validateReleaseScope(this.prisma, scope, plan, snapshot);
+    await this.validateTaskLinks(this.prisma, scope, plan, snapshot);
     return { alreadyImported: false, fingerprint, previewHash: this.planHash(scope, fingerprint, plan), ...summarisePlan(plan) };
   }
 
@@ -119,7 +120,7 @@ export class WorkbookController {
         if (imported) return { alreadyImported: true, counts: imported.counts, releaseDrafts: [] };
         const snapshot = await this.snapshot(tx, scope, parsed);
         const plan = buildWorkbookPlan(parsed, snapshot, scope);
-        await this.validateReleaseScope(tx, scope, plan, snapshot);
+        await this.validateTaskLinks(tx, scope, plan, snapshot);
         if (plan.issues.length) throw new BadRequestException({ message: 'The workbook has validation errors. Preview it again.', issues: plan.issues });
         if (this.planHash(scope, fingerprint, plan) !== previewHash) throw new ConflictException('The workbook or its linked records changed. Preview it again before importing.');
         const releaseDrafts = await this.apply(tx, scope, plan, snapshot);
@@ -199,7 +200,44 @@ export class WorkbookController {
     return { requirements, actionItems, members, initiatives, requirementComments, actionComments, reservedTaskRefs: reserved.map(r => r.externalRef!) };
   }
 
-  private async validateReleaseScope(db: Db, scope: WorkbookScope, plan: WorkbookPlan, snapshot: WorkbookSnapshot) {
+  private async validateTaskLinks(db: Db, scope: WorkbookScope, plan: WorkbookPlan, snapshot: WorkbookSnapshot) {
+    const changedShared = plan.actionPoints.filter(entry => entry.operation !== 'unchanged'
+      && (entry.data.visibility === 'SHARED' || entry.before?.visibility === 'SHARED'));
+    if (changedShared.length) {
+      const project = await db.product.findFirst({
+        where: { id: scope.productId, organisationId: scope.organisationId }, select: { projectManagerId: true },
+      });
+      if (project?.projectManagerId) {
+        const pending = await db.approvalRequest.findMany({
+          where: {
+            organisationId: scope.organisationId, productId: scope.productId, targetType: 'TASK_COMPLETION', status: 'PENDING',
+            targetId: { in: changedShared.flatMap(entry => entry.before ? [entry.before.id] : []) },
+          }, select: { targetId: true },
+        });
+        const awaiting = new Set(pending.map(review => review.targetId));
+        for (const entry of changedShared) {
+          const message =
+            entry.before && awaiting.has(entry.before.id) ? 'Return the pending task review before editing.'
+            : entry.data.status === 'DONE' && entry.before?.status !== 'DONE' ? 'Submit shared task completion for manager review.'
+            : scope.userId !== project.projectManagerId && (entry.before || entry.data.assigneeId) ? 'Only the project manager can edit or assign shared project tasks.'
+            : entry.data.assigneeId === project.projectManagerId ? 'Choose a different assignee to ensure independent review.'
+            : null;
+          if (message) plan.issues.push({ sheet: entry.row.sheet, row: entry.row.row, column: 'Status', message });
+        }
+      }
+    }
+    const goingPrivate = plan.actionPoints.filter(entry => entry.before?.visibility === 'SHARED' && entry.data.visibility === 'PRIVATE');
+    if (goingPrivate.length) {
+      const links = await db.actionItem.findMany({
+        where: { organisationId: scope.organisationId, productId: scope.productId, dependsOnTaskId: { in: goingPrivate.map(entry => entry.before!.id) } },
+        select: { dependsOnTaskId: true },
+      });
+      const dependencies = new Set(links.map(link => link.dependsOnTaskId));
+      for (const entry of goingPrivate) {
+        if (!entry.before!.dependsOnTaskId && !dependencies.has(entry.before!.id)) continue;
+        plan.issues.push({ sheet: entry.row.sheet, row: entry.row.row, column: 'Visibility', message: TASK_DEPENDENCY_PRIVACY_MESSAGE });
+      }
+    }
     const requirementReleases = new Map(snapshot.requirements.map(requirement => [requirement.id, requirement.releaseId]));
     const candidates = plan.actionPoints.filter(entry => entry.operation !== 'unchanged').map(entry => ({
       entry,

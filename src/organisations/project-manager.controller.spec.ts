@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { ProjectManagerController } from './project-manager.controller';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest } from '../auth/organisation.guard';
@@ -12,7 +12,7 @@ describe('Project manager handoff', () => {
     tx = {
       $queryRaw: jest.fn().mockResolvedValue([{ id: productId }]),
       membership: { findUnique: jest.fn().mockResolvedValueOnce({ businessRole: 'BUSINESS_ANALYST' }).mockResolvedValueOnce({
-        businessRole: 'PROJECT_MANAGER', user: { id: 'pm-a', name: 'Project Manager', email: 'pm@example.test' },
+        businessRole: 'PROJECT_MANAGER', role: 'PRODUCT_MANAGER', user: { id: 'pm-a', name: 'Project Manager', email: 'pm@example.test' },
       }) },
       product: {
         findFirst: jest.fn().mockResolvedValue({ id: productId, name: 'Client delivery', projectManagerId: null }),
@@ -53,6 +53,18 @@ describe('Project manager handoff', () => {
   it('rejects a non-manager assignee in the same organisation', async () => {
     tx.membership.findUnique.mockReset().mockResolvedValueOnce({ businessRole: 'BUSINESS_ANALYST' }).mockResolvedValueOnce({ businessRole: 'STAFF' });
     await expect(controller.assign(request, productId, { projectManagerId: 'staff-user' })).rejects.toThrow(BadRequestException);
+    expect(tx.product.update).not.toHaveBeenCalled();
+  });
+  it('rejects a read-only manager candidate', async () => {
+    tx.membership.findUnique.mockReset().mockResolvedValueOnce({ businessRole: 'EXECUTIVE' })
+      .mockResolvedValueOnce({ businessRole: 'PROJECT_MANAGER', role: 'VIEWER' });
+    await expect(controller.assign(request, productId, { projectManagerId: 'pm-a' })).rejects.toThrow(BadRequestException);
+    expect(tx.product.update).not.toHaveBeenCalled();
+  });
+  it('does not overwrite a manager who changed after the executive opened the project', async () => {
+    await expect(controller.assign(request, productId, {
+      projectManagerId: 'pm-a', expectedProjectManagerId: 'previous-manager',
+    })).rejects.toThrow(ConflictException);
     expect(tx.product.update).not.toHaveBeenCalled();
   });
   it('refuses projects outside the organisation', async () => {

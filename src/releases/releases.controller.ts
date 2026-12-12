@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
@@ -11,6 +11,14 @@ const deploymentCreateSchema = z.object({ environment: z.enum(['DEVELOPMENT','TE
 const deploymentUpdateSchema = z.object({ status: z.enum(['IN_PROGRESS','SUCCEEDED','FAILED','ROLLED_BACK']).optional(), deployedBy: z.string().trim().max(160).optional(), rollbackPlan: z.string().max(10000).optional(), verificationNotes: z.string().max(10000).optional(), failureReason: z.string().max(10000).optional() }).strict();
 const decisionSchema = z.object({ decision: z.enum(['GO','NO_GO','CONDITIONAL_GO']), note: z.string().trim().min(3).max(2000), owner: z.string().trim().max(160).optional() }).strict();
 function parse(schema: any, body: unknown) { const p = schema.safeParse(body); if (!p.success) throw new BadRequestException(p.error.flatten()); return p.data; }
+export function hasManagerSignoff(log: Prisma.JsonValue, managerId: string | null) {
+  if (!managerId) return true;
+  const decision = Array.isArray(log) ? log.slice().reverse().find(item =>
+    item !== null && typeof item === 'object' && !Array.isArray(item) && item.byUserId === managerId,
+  ) : undefined;
+  return !!decision && typeof decision === 'object' && !Array.isArray(decision)
+    && (decision.decision === 'GO' || decision.decision === 'CONDITIONAL_GO');
+}
 @Controller()
 @UseGuards(OrganisationGuard)
 export class ReleasesController {
@@ -49,16 +57,19 @@ export class ReleasesController {
       const release = await tx.release.findFirst({ where: { id, organisationId }, include: { checks: true } });
       if (!release) throw new NotFoundException('Release not found.');
       const total = release.checks.length, completed = release.checks.filter(check => check.completed).length;
-      const [delivery, inBuildOrShipped] = await Promise.all([
+      const [delivery, inBuildOrShipped, managerId] = await Promise.all([
         getReleaseDelivery(tx, release),
         tx.requirement.count({ where: { releaseId: id, organisationId, productId: release.productId, status: { in: ['IN_BUILD', 'SHIPPED'] } } }),
+        this.managerForRelease(tx, organisationId, release.productId),
       ]);
       return {
         releaseId: id, version: release.version, status: release.status,
         checks: { total, completed, outstanding: release.checks.filter(check => !check.completed) },
         completionPercent: total ? Math.round(completed / total * 100) : 0,
         requirements: { total: delivery.requirements, inBuildOrShipped }, delivery,
-        canMarkReady: hasCompleteReleaseChecklist(release.checks) && delivery.outstanding === 0,
+        managerSignoffRequired: !!managerId,
+        managerSignoffRecorded: !!managerId && hasManagerSignoff(release.decisionLog, managerId),
+        canMarkReady: hasCompleteReleaseChecklist(release.checks) && delivery.outstanding === 0 && hasManagerSignoff(release.decisionLog, managerId),
       };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 15000 });
   }
@@ -72,11 +83,14 @@ export class ReleasesController {
       await lockProductForMutation(tx, org, located.productId);
       const before = await tx.release.findFirst({ where: { id, organisationId: org }, include: { checks: true } });
       if (!before) throw new NotFoundException('Release not found.');
+      const managerId = data.status ? await this.managerForRelease(tx, org, before.productId) : null;
+      if (managerId && managerId !== userId) throw new ForbiddenException('Only the assigned project manager can change release status.');
       if (data.status === 'RELEASED' && before.status !== 'READY') throw new BadRequestException('A release must be READY before it can be marked RELEASED.');
       if (data.status === 'READY' || data.status === 'RELEASED') {
         const action = data.status === 'READY' ? 'marking it ready' : 'releasing it';
         assertReleaseChecklistComplete(before.checks, action);
         await assertReleaseWorkComplete(tx, before, action);
+        if (!hasManagerSignoff(before.decisionLog, managerId)) throw new BadRequestException('Record a project manager Go or Conditional Go decision before continuing.');
       }
       if (data.version && await tx.release.findFirst({ where: { productId: before.productId, organisationId: org, version: data.version, id: { not: id } }, select: { id: true } })) throw new BadRequestException('A release with this version already exists in this product.');
       const result = await tx.release.update({ where: { id }, data: { ...data, targetDate: data.targetDate === undefined ? undefined : data.targetDate ? new Date(data.targetDate) : null }, include: { checks: true } });
@@ -91,11 +105,17 @@ export class ReleasesController {
   @Post('releases/:releaseId/decisions') async addDecision(@Req() req: AuthenticatedRequest, @Param('releaseId') id: string, @Body() body: unknown) {
     assertCanWrite(req); const org = req.organisationMembership!.organisationId; const parsed = decisionSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
-    const before = await this.prisma.release.findFirst({ where: { id, organisationId: org } });
-    if (!before) throw new NotFoundException('Release not found.');
-    const prior = Array.isArray(before.decisionLog) ? before.decisionLog as unknown[] : [];
-    const entry = { ...parsed.data, byUserId: req.organisationMembership!.userId, at: new Date().toISOString() };
+    const located = await this.prisma.release.findFirst({ where: { id, organisationId: org }, select: { productId: true } });
+    if (!located) throw new NotFoundException('Release not found.');
+    const userId = req.organisationMembership!.userId;
+    const entry = { ...parsed.data, byUserId: userId, at: new Date().toISOString() };
     const updated = await this.prisma.$transaction(async tx => {
+      await lockProductForMutation(tx, org, located.productId);
+      const before = await tx.release.findFirst({ where: { id, organisationId: org } });
+      if (!before) throw new NotFoundException('Release not found.');
+      const managerId = await this.managerForRelease(tx, org, before.productId);
+      if (managerId && managerId !== userId) throw new ForbiddenException('Only the assigned project manager can record release sign-off.');
+      const prior = Array.isArray(before.decisionLog) ? before.decisionLog : [];
       const result = await tx.release.update({ where: { id }, data: { decisionLog: [...prior, entry] as Prisma.InputJsonValue } });
       await tx.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: 'Release', entityId: id, action: 'DECISION_RECORDED', before: before as unknown as Prisma.InputJsonValue, after: result as unknown as Prisma.InputJsonValue } });
       const recipients = await tx.membership.findMany({ where: { organisationId: org, userId: { not: req.organisationMembership!.userId } }, select: { userId: true } });
@@ -135,11 +155,15 @@ export class ReleasesController {
     if (!located) throw new NotFoundException('Release not found.');
     return this.prisma.$transaction(async tx => {
       await lockProductForMutation(tx, org, located.productId);
-      const release = await tx.release.findFirst({ where: { id: releaseId, organisationId: org }, select: { id: true, organisationId: true, productId: true, version: true, status: true, checks: { select: { completed: true } } } });
+      const release = await tx.release.findFirst({ where: { id: releaseId, organisationId: org }, select: { id: true, organisationId: true, productId: true, version: true, status: true, decisionLog: true, checks: { select: { completed: true } } } });
       if (!release) throw new NotFoundException('Release not found.');
       if (release.status !== 'READY') throw new BadRequestException('A release must pass its readiness checks before a deployment can be planned.');
       assertReleaseChecklistComplete(release.checks, 'planning a deployment');
       await assertReleaseWorkComplete(tx, release, 'planning a deployment');
+      const managerId = await this.managerForRelease(tx, org, release.productId);
+      if (!hasManagerSignoff(release.decisionLog, managerId)) {
+        throw new BadRequestException('Record a project manager Go or Conditional Go decision before planning a deployment.');
+      }
       const deployment = await tx.deployment.create({ data: { organisationId: org, productId: release.productId, releaseId, environment: data.environment, plannedAt: data.plannedAt ? new Date(data.plannedAt) : null, deployedBy: data.deployedBy || '', rollbackPlan: data.rollbackPlan || '', versionLabel: release.version } });
       await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'Deployment', entityId: deployment.id, action: 'CREATED', after: deployment as unknown as Prisma.InputJsonValue } });
       return tx.deployment.findUnique({ where: { id: deployment.id }, include: { release: { select: { id: true, version: true, status: true } } } });
@@ -161,5 +185,10 @@ export class ReleasesController {
       return tx.deployment.findUnique({ where: { id }, include: { release: { select: { id: true, version: true, status: true } } } });
     }); return updated;
   }
+  private async managerForRelease(tx: Prisma.TransactionClient, organisationId: string, productId: string) {
+    const product = await tx.product.findFirst({ where: { id: productId, organisationId }, select: { projectManagerId: true } });
+    return product?.projectManagerId ?? null;
+  }
+
   private async assertProduct(id: string, org: string) { const p = await this.prisma.product.findFirst({ where: { id, organisationId: org }, select: { id: true } }); if (!p) throw new NotFoundException('Product not found.'); }
 }

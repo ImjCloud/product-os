@@ -5,7 +5,7 @@ import { api, json } from '@/lib/api';
 type Profile = { contactName: string; email: string; phone: string; website: string; relationshipStartedAt: string | null; notes: string };
 const blank: Profile = { contactName: '', email: '', phone: '', website: '', relationshipStartedAt: null, notes: '' };
 
-export default function ClientProfilePanel({ organisationId, organisationName, token }: { organisationId: string; organisationName: string; token: string }) {
+export default function ClientProfilePanel({ organisationId, organisationName, token, showContactActions = false }: { organisationId: string; organisationName: string; token: string; showContactActions?: boolean }) {
   const [data, setData] = useState<Profile>(blank);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -34,8 +34,12 @@ export default function ClientProfilePanel({ organisationId, organisationName, t
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not save client details.'); }
     finally { setSaving(false); }
   }
+  const contactEmail = data.email.trim();
+  const draftAddress = /^[^\s@]+@[^\s@]+$/.test(contactEmail)
+    ? `mailto:${encodeURIComponent(contactEmail).replace('%40', '@')}?subject=${encodeURIComponent(`Project update: ${organisationName}`)}`
+    : '';
   return <section className="workspace-section">
-    <div className="toolbar"><div><div className="eyebrow">CLIENT / RELATIONSHIP</div><h2>Client record</h2><p>{organisationName} · Contact information maintained by Business Analysts and executives.</p></div></div>
+    <div className="toolbar"><div><div className="eyebrow">CLIENT / RELATIONSHIP</div><h2>Client record</h2><p>{organisationName} · Contact information maintained by Business Analysts and executives.</p></div>{showContactActions && draftAddress && <a className="secondary" href={draftAddress}>Draft email</a>}</div>
     {error && <p role="alert" className="alert error">{error}</p>}
     {notice && <p role="status" className="alert success">{notice}</p>}
     {loading ? <p className="panel" role="status">Loading client record…</p> :

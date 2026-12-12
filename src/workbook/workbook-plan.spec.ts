@@ -17,7 +17,7 @@ const action: ActionItem = {
   id: 'task-existing', organisationId: 'org', productId: 'product', externalRef: 'TASK-001',
   title: 'Build the reset form', description: 'Keep the form accessible', status: 'IN_PROGRESS', priority: 'HIGH',
   visibility: 'PRIVATE', assigneeId: 'owner', assigneeLabel: null, createdById: 'owner',
-  requirementId: requirement.id, initiativeId: 'initiative', feedbackId: null, releaseId: null,
+  requirementId: requirement.id, initiativeId: 'initiative', feedbackId: null, releaseId: null, dependsOnTaskId: null,
   startAt: now, dueAt: deadline, followUpAt: deadline, createdAt: now, updatedAt: now,
 };
 const comment: RequirementComment = {

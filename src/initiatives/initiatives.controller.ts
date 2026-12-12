@@ -1,9 +1,10 @@
 import { visibleActionItemFilter } from '../action-items/action-item-access';
-import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Delete, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Delete, Req, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
 import { assertCanWrite } from '../auth/roles';
+import { lockProductForMutation } from '../releases/release-completion';
 
 const DEFAULT_STAGES = [
   { key: 'INTAKE', name: 'Intake', description: 'Capture the opportunity, request or problem.', isGate: false },
@@ -82,11 +83,39 @@ export class InitiativesController {
 
   @Post('action-items/:actionItemId/promote')
   async promoteAction(@Req() req: AuthenticatedRequest, @Param('actionItemId') actionId: string, @Body() body: any) {
-    assertCanWrite(req); const org = req.organisationMembership!.organisationId;
-    const action = await this.prisma.actionItem.findFirst({ where: { id: actionId, organisationId: org, ...visibleActionItemFilter(req.organisationMembership!.userId) } }); if (!action) throw new NotFoundException('Action item not found.');
-    const initiative = await this.prisma.initiative.findFirst({ where: { id: body?.initiativeId, organisationId: org, productId: action.productId }, select: { id: true } }); if (!initiative) throw new BadRequestException('Choose an initiative in the same product and organisation.');
-    if (action.initiativeId === initiative.id) return { promoted: true, actionItem: action };
-    return this.prisma.$transaction(async tx => { const updated = await tx.actionItem.update({ where: { id: actionId }, data: { initiativeId: initiative.id } }); await tx.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: 'ActionItem', entityId: actionId, action: 'LINKED_TO_INITIATIVE', before: { initiativeId: action.initiativeId }, after: { initiativeId: initiative.id, initiativeName: (await tx.initiative.findUnique({ where: { id: initiative.id }, select: { name: true } }))?.name ?? null } as Prisma.InputJsonValue } }); return { promoted: true, actionItem: updated }; });
+    assertCanWrite(req);
+    const { organisationId, userId } = req.organisationMembership!;
+    const where = { id: actionId, organisationId, ...visibleActionItemFilter(userId) };
+    const located = await this.prisma.actionItem.findFirst({ where, select: { productId: true } });
+    if (!located) throw new NotFoundException('Action item not found.');
+    if (typeof body?.initiativeId !== 'string' || !body.initiativeId.trim()) throw new BadRequestException('Choose an initiative.');
+    const productId = located.productId;
+    return this.prisma.$transaction(async tx => {
+      await lockProductForMutation(tx, organisationId, productId);
+      const action = await tx.actionItem.findFirst({ where: { ...where, productId } });
+      if (!action) throw new NotFoundException('Action item not found.');
+      const initiative = await tx.initiative.findFirst({ where: { id: body.initiativeId, organisationId, productId }, select: { id: true, name: true } });
+      if (!initiative) throw new BadRequestException('Choose an initiative in the same product and organisation.');
+      if (action.initiativeId === initiative.id) return { promoted: true, actionItem: action };
+      if (action.visibility === 'SHARED') {
+        const project = await tx.product.findFirst({ where: { id: productId, organisationId }, select: { projectManagerId: true } });
+        if (project?.projectManagerId) {
+          if (project.projectManagerId !== userId) throw new ForbiddenException('Only the project manager can change task links.');
+          const pending = await tx.approvalRequest.findFirst({
+            where: { organisationId, productId, targetType: 'TASK_COMPLETION', targetId: actionId, status: 'PENDING' },
+            select: { id: true },
+          });
+          if (pending) throw new BadRequestException('Return the pending task review before changing its links.');
+        }
+      }
+      const updated = await tx.actionItem.update({ where: { id: actionId }, data: { initiativeId: initiative.id } });
+      await tx.auditLog.create({ data: {
+        organisationId, actorUserId: userId, entityType: 'ActionItem', entityId: actionId,
+        action: 'LINKED_TO_INITIATIVE', before: { initiativeId: action.initiativeId },
+        after: { initiativeId: initiative.id, initiativeName: initiative.name },
+      } });
+      return { promoted: true, actionItem: updated };
+    });
   }
 
   @Get('initiatives/:initiativeId/stage-readiness')
