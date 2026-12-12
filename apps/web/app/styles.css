@@ -5101,7 +5101,7 @@ textarea {
   font-size: 12px;
 }
 .company-owner-heading { grid-column: 1 / -1; }
-.company-owner-heading h1 { margin: 0; font-size: clamp(29px, 6vw, 44px); line-height: 1.14; letter-spacing: -.035em; }
+.company-owner-heading h1 { margin: 0; color: #f5fbfc; font-size: clamp(29px, 6vw, 44px); line-height: 1.14; letter-spacing: -.035em; }
 .company-owner-heading p { margin: 8px 0 0; color: #d4e8eb; }
 .company-owner-header .company-owner-signout {
   display: inline-flex;
@@ -5140,8 +5140,22 @@ textarea {
 .company-owner-requests > form { margin-top: 12px; padding: 12px; border: 1px solid #c5ddd6; border-radius: 12px; background: #fff; }
 .company-owner-requests > form p { margin: 0; overflow-wrap: anywhere; }
 .company-owner-roster .table-scroll { max-width: 100%; }
+.company-owner-roster > .panel-head, .company-owner-roster > details { padding-inline: clamp(15px, 3vw, 22px); }
+.company-owner-roster > .panel-head { padding-top: 16px; }
+.company-owner-roster > details { padding-block: 12px; }
+.owner-mobile-label { display: none; }
 .company-owner-roster > .panel-head { justify-content: flex-start; gap: 10px; }
 @media (max-width: 640px) {
   .company-owner-panels { grid-template-columns: minmax(0, 1fr); }
   .company-owner-header { gap: 16px 8px; }
+  .company-owner-roster > .panel-head { margin-bottom: 0; }
+  .company-owner-roster .table-scroll { overflow: visible; }
+  .company-owner-roster table, .company-owner-roster tbody { display: block; min-width: 0; width: 100%; }
+  .company-owner-roster thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .company-owner-roster tbody tr { display: grid; gap: 7px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .company-owner-roster tbody td { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; width: 100%; padding: 0; border: 0; }
+  .company-owner-roster tbody td.primary-cell { display: block; overflow-wrap: anywhere; }
+  .company-owner-roster .owner-mobile-label { display: inline; color: var(--muted); font-size: 12px; font-weight: 650; }
+  .company-owner-roster td select { max-width: min(100%, 180px); }
+  .company-owner-roster td .row-actions { margin: 0; }
 }

@@ -118,20 +118,20 @@ export default function OrganisationPanel({
 
     <section className={setupOnly ? "panel table-panel company-owner-roster" : "panel table-panel"}>
       <div className="panel-head">{setupOnly&&<div className="owner-section-icon"><Icon name="users"/></div>}<div><h3>{roleAdmin ? 'Assign job functions' : `Team members (${members.length})`}</h3><p>{roleAdmin ? 'Assign responsibilities without changing project access.' : 'Manage roles and access for people in this organisation.'}</p></div></div>
-      <div className="table-scroll"><table><thead><tr><th>Person</th><th>Job function</th>{!roleAdmin&&<><th>Access</th><th>Manage</th></>}</tr></thead><tbody>
+      <div className="table-scroll"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">Person</th><th role="columnheader">Job function</th>{!roleAdmin&&<><th role="columnheader">Access</th><th role="columnheader">Manage</th></>}</tr></thead><tbody role="rowgroup">
         {members.map(member => {
           const canManageMember = manager && member.role !== 'OWNER' && !(['ADMIN','ROLE_ADMIN'].includes(member.role) && !owner) && member.userId !== userId;
-          return <tr key={member.id}>
-            <td className="primary-cell">{member.user?.name || 'Team member'}<small>{member.user?.email || 'Email unavailable'}{member.userId === userId ? ' · You' : ''}</small></td>
-            <td>{(manager || roleAdmin) && (member.role !== 'OWNER' || (owner && !setupOnly)) && (!roleAdmin || (member.userId !== userId && !['ADMIN','ROLE_ADMIN'].includes(member.role))) ? <select aria-label={'Job function for ' + (member.user?.email || 'team member')} value={member.businessRole || ''} disabled={!!busy} onChange={event => void request(root + '/members/' + encodeURIComponent(member.userId) + '/business-role', 'PATCH', { businessRole: event.target.value || null }, 'Job function updated.', reloadMembers)}><option value="">Not assigned</option>{jobFunctions.map(value => <option value={value} key={value}>{jobLabel(value)}</option>)}</select> : setupOnly&&member.role==='OWNER' ? <span className="muted">Company setup</span> : member.businessRole ? jobLabel(member.businessRole) : <span className="muted">Not assigned</span>}</td>
-            {!roleAdmin&&<><td>{canManageMember ? <select id={'role-' + member.id} aria-label={'Role for ' + (member.user?.email || 'team member')} value={member.role} disabled={!!busy} onChange={event => {
+          return <tr role="row" key={member.id}>
+            <td role="cell" className="primary-cell">{member.user?.name || 'Team member'}<small>{member.user?.email || 'Email unavailable'}{member.userId === userId ? ' · You' : ''}</small></td>
+            <td role="cell">{setupOnly&&<span className="owner-mobile-label" aria-hidden="true">Job function</span>}{(manager || roleAdmin) && (member.role !== 'OWNER' || (owner && !setupOnly)) && (!roleAdmin || (member.userId !== userId && !['ADMIN','ROLE_ADMIN'].includes(member.role))) ? <select aria-label={'Job function for ' + (member.user?.email || 'team member')} value={member.businessRole || ''} disabled={!!busy} onChange={event => void request(root + '/members/' + encodeURIComponent(member.userId) + '/business-role', 'PATCH', { businessRole: event.target.value || null }, 'Job function updated.', reloadMembers)}><option value="">Not assigned</option>{jobFunctions.map(value => <option value={value} key={value}>{jobLabel(value)}</option>)}</select> : setupOnly&&member.role==='OWNER' ? <span className="muted">Company setup</span> : member.businessRole ? jobLabel(member.businessRole) : <span className="muted">Not assigned</span>}</td>
+            {!roleAdmin&&<><td role="cell">{setupOnly&&<span className="owner-mobile-label" aria-hidden="true">Access</span>}{canManageMember ? <select id={'role-' + member.id} aria-label={'Role for ' + (member.user?.email || 'team member')} value={member.role} disabled={!!busy} onChange={event => {
                 const next = event.target.value;
                 if (['ADMIN','ROLE_ADMIN'].includes(next) && !window.confirm('Grant organisation administration to this member?')) return;
                 void request(root + '/members/' + encodeURIComponent(member.userId), 'PATCH', { role: next }, 'Member role updated.', reloadMembers);
               }}>
                 {roles.map(value => <option key={value} value={value} disabled={['ADMIN','ROLE_ADMIN'].includes(value) && !owner}>{roleName(value)}</option>)}
               </select> : roleName(member.role)}</td>
-            <td>{canManageMember ? <div className="row-actions">
+            <td role="cell">{setupOnly&&<span className="owner-mobile-label" aria-hidden="true">Manage</span>}{canManageMember ? <div className="row-actions">
               <button type="button" className="text-danger" disabled={!!busy} onClick={() => {
                 if (!window.confirm('Remove ' + (member.user?.email || 'this member') + ' from this organisation? They will lose access to its projects.')) return;
                 void request(root + '/members/' + encodeURIComponent(member.userId), 'DELETE', {}, 'Member removed.', reloadMembers);
@@ -139,7 +139,7 @@ export default function OrganisationPanel({
             </div> : <span className="muted small-text">{member.role === 'OWNER' ? 'Owner' : member.userId === userId ? 'Your account' : 'Managed by owner'}</span>}</td></>}
           </tr>;
         })}
-        {!members.length && <tr><td colSpan={roleAdmin?2:4}><p role="status">No members to display.</p></td></tr>}
+        {!members.length && <tr role="row"><td role="cell" colSpan={roleAdmin?2:4}><p role="status">No members to display.</p></td></tr>}
       </tbody></table></div>
       {!roleAdmin&&<details><summary>What can each role do?</summary>
         <p className="muted small-text">Job function (CEO, CIO, Business analyst, Project manager or Staff) identifies responsibilities. Access level still governs existing permissions; these are separate assignments. {setupOnly ? 'Owner: organisation setup and team management.' : 'Owner: organisation settings and all access.'} Admin: members and shared work, but not owners or other admins. Product manager and contributor: edit shared product work. Viewer: read shared work, follow conversations and manage personal work. Private work remains restricted to authorised people.</p>
