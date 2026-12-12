@@ -371,6 +371,19 @@ try {
   await openedWorkbook.waitFor({state:'visible',timeout:18000});
   check(await openedWorkbook.getByText('New client opportunity top-form test',{exact:true}).isVisible(),'Lead BA sign-in opens the requirements workbook for the new project automatically.');
 
+  const sampleDocument = await prisma.projectDocument.create({data:{
+    organisationId:companyId,productId:project.id,uploadedById:analyst.id,title:'Sample signed document',documentType:'NDA',
+    fileName:'sample-document.pdf',mimeType:'application/pdf',fileSize:8,fileHash:'sample-document-'+tag,fileContent:Buffer.from('%PDF-1.7'),version:1,
+  }});
+  await prisma.notification.create({data:{organisationId:companyId,userId:ceoLogin.user.id,type:'PROJECT_DOCUMENT_VERSION_UPLOADED',
+    title:'New project document version',body:'Sample version alert.',entityType:'ProjectDocument',entityId:sampleDocument.id}});
+  await approvedCeoHome.getByRole('button',{name:'Updates',exact:true}).click();
+  const docNotice=approvedCeoHome.getByRole('article').filter({hasText:'Sample version alert.'});
+  await docNotice.getByRole('button',{name:'Open record',exact:true}).click();
+  await approvedCeoHome.getByRole('row',{name:/Sample signed document/}).waitFor();
+  check(await approvedCeoHome.locator('#project-document-'+sampleDocument.id).evaluate(row=>document.activeElement===row),'Executive inbox alert opens and focuses the project document.');
+  await approvedCeoHome.getByRole('button',{name:'All clients',exact:true}).click();
+
   console.log('Separate CEO and staff screens verified.');
   check((await request('/organisations','GET',undefined,staff.accessToken)).data.length===1,'The staff account belongs only to the approved company workspace.');
   check((await request('/organisations','POST',{kind:'personal',name:'Approved blocked '+tag},staff.accessToken)).status===403,'An approved company email cannot create a personal workspace.');

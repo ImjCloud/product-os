@@ -6,9 +6,9 @@ import type { Feedback, Requirement } from '@/lib/types';
 
 const label = (value: string) => value.replaceAll('_', ' ').toLowerCase();
 
-export default function FeedbackPanel({ productId, organisationId, token, rows, requirements, canWrite, focusRecordId, onChanged, onOpenRequirement, onOpenRelease, onEdit }: {
+export default function FeedbackPanel({ productId, organisationId, token, rows, requirements, canWrite, focusRecordId, onChanged, onOpenRequirement, onOpenRelease, onEdit, onAddTask }: {
   productId: string; organisationId: string; token: string; rows: Feedback[]; requirements: Requirement[]; canWrite: boolean; focusRecordId?: string;
-  onChanged: () => Promise<void>; onOpenRequirement: (id: string) => void; onOpenRelease: (id: string) => void; onEdit: (feedback: Feedback) => void;
+  onChanged: () => Promise<void>; onOpenRequirement: (id: string) => void; onOpenRelease: (id: string) => void; onEdit: (feedback: Feedback) => void; onAddTask: (feedback: Feedback) => void;
 }) {
   const [query, setQuery] = useState(''), [selected, setSelected] = useState<string[]>([]);
   const [selectedId, setSelectedId] = useState(focusRecordId || '');
@@ -40,7 +40,7 @@ export default function FeedbackPanel({ productId, organisationId, token, rows, 
   }
 
   return <section className="feedback-workspace">
-    <div className="toolbar"><div><h2>Customer and stakeholder feedback</h2><p>Capture the request, connect the requirement and follow its delivery.</p></div>{canWrite && <button className="primary" onClick={() => document.getElementById('feedback-form')?.scrollIntoView({ behavior: 'smooth' })}>＋ Add feedback</button>}</div>
+    <div className="toolbar"><div><h2>Client requests and feedback</h2><p>Capture a client request or observation once. Then link it to a requirement or turn it into an action point.</p></div>{canWrite && <button className="primary" onClick={() => document.getElementById('feedback-form')?.scrollIntoView({ behavior: 'smooth' })}>Add intake item</button>}</div>
     {error && <div className="alert error" role="alert">{error}</div>}{notice && <p role="status" className="alert success">{notice}</p>}
     {detail && <section className="panel feedback-detail" aria-label="Feedback details" data-feedback-id={detail.id}>
       <div className="workbook-heading"><h3 ref={heading} tabIndex={-1}>Request details</h3><button className="secondary" onClick={() => setSelectedId('')}>Close request</button></div>
@@ -52,6 +52,7 @@ export default function FeedbackPanel({ productId, organisationId, token, rows, 
           <label>Linked requirement<select aria-label="Linked requirement" value={choice} onChange={event => setChoice(event.target.value)} disabled={busy}><option value="">Not linked</option>{requirements.map(requirement => <option key={requirement.id} value={requirement.id}>{requirement.title}</option>)}</select></label>
           <button className="secondary" disabled={busy || choice === (detail.requirementId || '')}>Save requirement link</button>
         </form>
+        <button type="button" className="secondary" onClick={() => onAddTask(detail)}>Create action point from intake</button>
         {!detail.requirementId && <button className="text-button" aria-expanded={creating} onClick={() => setCreating(value => !value)}>{creating ? 'Close new requirement' : 'Create requirement from request'}</button>}
         {creating && !detail.requirementId && <form className="stack feedback-requirement-form" onSubmit={async event => {
           event.preventDefault(); const form = event.currentTarget, values = new FormData(form);
@@ -74,7 +75,13 @@ export default function FeedbackPanel({ productId, organisationId, token, rows, 
       <td><select aria-label={`Status for feedback ${row.id}`} value={row.status} disabled={!canWrite || busy} onChange={event => save(`/feedback/${row.id}`, 'PATCH', { status: event.target.value })}>{['OPEN', 'IN_PROGRESS', 'DONE'].map(status => <option key={status} value={status}>{label(status)}</option>)}</select></td><td>{new Date(row.occurredAt).toLocaleDateString()}{canWrite && <button className="text-button" disabled={busy} onClick={() => onEdit(row)}>Edit details</button>}</td>
     </tr>)}{!visible.length && <tr><td colSpan={canWrite ? 7 : 6}><p className="empty-line">No feedback found.</p></td></tr>}</tbody></table></div>
     {canWrite && <form id="feedback-form" className="panel form-panel" onSubmit={async event => { event.preventDefault(); const form = event.currentTarget, values = new FormData(form); const saved = await save<Feedback>(`/products/${productId}/feedback`, 'POST', { text: values.get('text'), source: values.get('source'), sentiment: values.get('sentiment'), severity: values.get('severity'), theme: values.get('theme') || undefined }); if (saved) { form.reset(); setSelectedId(saved.id); } }}>
-      <div className="panel-head"><div><h3>Add feedback</h3><p>Record a customer or internal request.</p></div></div><div className="form-grid"><label className="span-2">Feedback description<textarea name="text" minLength={3} maxLength={10000} required placeholder="Describe the feedback or user problem…" /></label><label>Source<input name="source" defaultValue="Internal" maxLength={80} /></label><label>Theme<input name="theme" maxLength={120} placeholder="e.g. Onboarding" /></label><label>Sentiment<select name="sentiment"><option value="NEUTRAL">Neutral</option><option value="POSITIVE">Positive</option><option value="NEGATIVE">Negative</option></select></label><label>Severity<select name="severity"><option value="MEDIUM">Medium</option><option value="LOW">Low</option><option value="HIGH">High</option><option value="CRITICAL">Critical</option></select></label></div><button className="primary" disabled={busy}>Save feedback</button>
+      <div className="panel-head"><div><h3>Add intake item</h3><p>Record what was requested or observed.</p></div></div>
+      <div className="form-grid">
+        <label className="span-2">Request or feedback<textarea name="text" minLength={3} maxLength={10000} required placeholder="What did the client or team say?" /></label>
+        <label>Source<input name="source" defaultValue="Internal" maxLength={80} /></label>
+      </div>
+      <details><summary>Classification (optional)</summary><div className="form-grid"><label>Theme<input name="theme" maxLength={120} placeholder="e.g. Onboarding" /></label><label>Sentiment<select name="sentiment"><option value="NEUTRAL">Neutral</option><option value="POSITIVE">Positive</option><option value="NEGATIVE">Negative</option></select></label><label>Severity<select name="severity"><option value="MEDIUM">Medium</option><option value="LOW">Low</option><option value="HIGH">High</option><option value="CRITICAL">Critical</option></select></label></div></details>
+      <button className="primary" disabled={busy}>Save intake item</button>
     </form>}
   </section>;
 }

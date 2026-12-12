@@ -6,10 +6,11 @@ import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.gu
 import { PrismaService } from '../database/prisma.service';
 import { UploadExceptionFilter } from '../shared/upload-exception.filter';
 import { lockProductForMutation } from '../releases/release-completion';
+import { canWriteWorkspace } from '../auth/roles';
+import { canReadProjectDocuments, DOCUMENT_VERSION_ALERT, projectDocumentMemberSql } from './project-document-access';
 
 const MAX_FILE_SIZE = 4 * 1024 * 1024;
 const TYPES = ['NDA', 'SDD', 'PDD', 'AGREEMENT', 'REQUIREMENTS', 'OTHER'] as const;
-const VERSION_AUTHOR_ROLES = new Set(['CEO', 'CIO', 'EXECUTIVE', 'BUSINESS_ANALYST']);
 const fileTypes: Record<string, { mime: string; magic: (b: Buffer) => boolean }> = {
   pdf: { mime: 'application/pdf', magic: b => b.subarray(0, 5).toString() === '%PDF-' },
   docx: { mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', magic: b => b.subarray(0, 4).toString('hex') === '504b0304' },
@@ -51,18 +52,18 @@ export class ProjectDocumentsController {
     const [membership, product] = await Promise.all([
       db.membership.findUnique({
         where: { organisationId_userId: { organisationId, userId } },
-        select: { businessRole: true },
+        select: { businessRole: true, role: true, companySetupOnly: true },
       }),
       db.product.findFirst({
         where: { id: productId, organisationId },
-        select: { id: true, archivedAt: true, projectManagerId: true },
+        select: { id: true, archivedAt: true, projectManagerId: true, leadAnalystId: true, assistantAnalystId: true },
       }),
     ]);
     if (!product) throw new NotFoundException('Project not found.');
-    const canVersion = VERSION_AUTHOR_ROLES.has(membership?.businessRole ?? '');
-    const allowed = canVersion || (membership?.businessRole === 'PROJECT_MANAGER' && product.projectManagerId === userId);
-    if (!allowed) throw new ForbiddenException('Project document access is restricted to Business Analysts, executives and the assigned project manager.');
-    return { organisationId, userId, archived: !!product.archivedAt, canVersion };
+    if (!membership || membership.companySetupOnly || membership.role === 'ROLE_ADMIN' || !canReadProjectDocuments(membership.businessRole, userId, product)) {
+      throw new ForbiddenException('Project documents are available to the assigned team and authorised executives.');
+    }
+    return { organisationId, userId, archived: !!product.archivedAt, canVersion: canWriteWorkspace(membership.role) };
   }
 
   private async withUploaders<T extends DocumentMetadata>(rows: T[]) {
@@ -139,10 +140,10 @@ export class ProjectDocumentsController {
         await lockProductForMutation(tx, organisationId, productId);
         const { userId, archived, canVersion } = await this.authorise(req, productId, tx);
         if (archived) throw new BadRequestException('Restore this project before uploading documents.');
+        if (!canVersion) throw new ForbiddenException('Your role has read-only access to project documents.');
         const scope = { organisationId, productId };
         let title: string, documentType: string, version = 1, rootId: string | undefined;
         if ('rootId' in entry) {
-          if (!canVersion) throw new ForbiddenException('Only Business Analysts and executives can upload a new version.');
           rootId = entry.rootId;
           const root = await tx.projectDocument.findFirst({
             where: { ...scope, id: rootId, rootId: null },
@@ -169,6 +170,20 @@ export class ProjectDocumentsController {
           action: rootId ? 'VERSION_UPLOADED' : 'UPLOADED',
           after: { projectId: productId, title, fileName: created.fileName, category: documentType, version, versionId: created.id },
         } });
+        if (rootId) {
+          const audience = await tx.$queryRaw<{ userId: string }[]>`
+            SELECT m."userId" FROM "Membership" m JOIN "Product" p ON p."organisationId" = m."organisationId"
+            WHERE p.id = ${productId} AND p."organisationId" = ${organisationId} AND m."userId" <> ${userId}
+              AND ${projectDocumentMemberSql}
+          `;
+          if (audience.length) await tx.notification.createMany({
+            data: audience.map(({ userId }) => ({
+              organisationId, userId, type: DOCUMENT_VERSION_ALERT,
+              title: 'New project document version', body: 'Version ' + version + ' is now current.',
+              entityType: 'ProjectDocument', entityId: rootId,
+            })),
+          });
+        }
         return created;
       });
     } catch (cause) {

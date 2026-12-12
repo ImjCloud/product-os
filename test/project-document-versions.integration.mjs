@@ -65,8 +65,9 @@ try {
   const executive = await register('Executive', 'EXECUTIVE');
   const manager = await register('Manager', 'PROJECT_MANAGER');
   const staff = await register('Staff', 'STAFF');
+  const unassigned = await register('Otheranalyst', 'BUSINESS_ANALYST');
   const project = await prisma.product.create({ data: {
-    organisationId: org.id, name: 'Signed project documents', projectManagerId: manager.user.id,
+    organisationId: org.id, name: 'Signed project documents', projectManagerId: manager.user.id, leadAnalystId: ba.user.id,
   } });
   const otherProject = await prisma.product.create({ data: { organisationId: org.id, name: 'Different project' } });
   const path = `/products/${project.id}/documents`;
@@ -92,19 +93,42 @@ try {
   const list = await (await call(path, { token: ba.accessToken })).json();
   check(list.length === 1 && list[0].id === v1.id && list[0].versionId === history[0].id && list[0].version === 3, 'Listing uses the stable root and only its latest metadata');
   check(list[0].canUploadVersion === true, 'BA can upload revisions');
-  check((await (await call(path, { token: manager.accessToken })).json())[0].canUploadVersion === false, 'Assigned manager does not see revision controls');
+  check((await (await call(path, { token: manager.accessToken })).json())[0].canUploadVersion === true, 'Assigned manager can use revision controls');
 
   for (const row of history) {
     const download = await call(`${path}/${row.id}/download`, { token: manager.accessToken });
     check(download.status === 200 && download.headers.get('content-disposition')?.startsWith('attachment;'), 'All copies download as attachments');
     check((await download.text()) === `%PDF-1.7\nSynthetic document ${row.fileName.slice('agreement-'.length, -'.pdf'.length)}\n`, 'Each immutable copy still returns its own file bytes');
   }
-  check((await upload(historyPath, manager.accessToken, file('manager-append'))).status === 403, 'Assigned manager cannot append a version');
+  const managerVersion = await upload(historyPath, manager.accessToken, file('manager-append'));
+  check(managerVersion.status === 201 && (await managerVersion.json()).version === 4, 'Assigned manager can append an attributed version.');
+  const alerts = await prisma.notification.findMany({ where: {
+    organisationId: org.id, entityId: v1.id, type: 'PROJECT_DOCUMENT_VERSION_UPLOADED', body: 'Version 4 is now current.',
+  } });
+  check(alerts.length===2 && alerts.some(row=>row.userId===ba.user.id) && alerts.some(row=>row.userId===executive.user.id),'Manager revision alerts only the other authorised readers.');
+  const execAlert=alerts.find(row=>row.userId===executive.user.id);
+  const resolved=await call('/notifications/'+execAlert.id+'/target',{token:executive.accessToken});
+  check(resolved.status===200 && (await resolved.json()).target.entityId===v1.id,'Alert opens the stable document record.');
+  check((await call(path,{token:unassigned.accessToken})).status===403,'An unassigned BA cannot see or receive alerts for the scoped project.');
+  for (const excluded of [staff,unassigned]) {
+    const inbox=await call('/notifications/inbox',{token:excluded.accessToken});
+    check(inbox.status===200 && !(await inbox.json()).notifications.some(row=>row.entityId===v1.id),'Excluded roles receive no document notice.');
+  }
+  const managerAlert=await prisma.notification.findFirstOrThrow({where:{organisationId:org.id,userId:manager.user.id,type:'PROJECT_DOCUMENT_VERSION_UPLOADED',entityId:v1.id}});
+  await prisma.product.update({where:{id:project.id},data:{projectManagerId:null}});
+  const staleInbox=await call('/notifications/inbox',{token:manager.accessToken});
+  check(staleInbox.status===200 && !(await staleInbox.json()).notifications.some(row=>row.entityId===v1.id),'Revoking project manager assignment hides existing document alerts.');
+  const staleTarget=await call('/notifications/'+managerAlert.id+'/target',{token:manager.accessToken});
+  check(staleTarget.status===404 || (staleTarget.status===200 && !(await staleTarget.json()).available),'A stale document alert cannot open after access is removed.');
+  check((await upload(historyPath, manager.accessToken, file('unassigned-append'))).status===403,'Unassigned manager cannot upload revisions.');
+  await prisma.product.update({where:{id:project.id},data:{projectManagerId:manager.user.id}});
+  await prisma.membership.update({where:{organisationId_userId:{organisationId:org.id,userId:manager.user.id}},data:{role:'VIEWER'}});
+  check((await upload(historyPath, manager.accessToken, file('viewer-append'))).status===403,'Read-only assigned manager cannot change versions.');
   check((await call(historyPath, { token: staff.accessToken })).status === 403, 'Staff cannot read prior versions');
   check((await call(`${path}/${history[0].id}/download`, { token: staff.accessToken })).status === 403, 'Staff cannot download current versions');
   check((await call(`/products/${otherProject.id}/documents/${v1.id}/versions`, { token: ba.accessToken })).status === 404, 'History cannot cross between projects');
   check((await upload(historyPath, ba.accessToken, file('original'))).status === 409, 'Prior copies still participate in the duplicate guard');
-  check(await prisma.auditLog.count({ where: { organisationId: org.id, entityType: 'ProjectDocument', entityId: v1.id, action: 'VERSION_UPLOADED' } }) === 2, 'Both version audits use the stable root');
+  check(await prisma.auditLog.count({ where: { organisationId: org.id, entityType: 'ProjectDocument', entityId: v1.id, action: 'VERSION_UPLOADED' } }) === 3, 'All version audits use the stable root');
   await prisma.product.update({ where: { id: project.id }, data: { archivedAt: new Date() } });
   check((await upload(historyPath, ba.accessToken, file('archived-append'))).status === 400, 'Archived project rejects appended copies');
   check((await call(historyPath, { token: ba.accessToken })).status === 200, 'Archived project retains readable history');

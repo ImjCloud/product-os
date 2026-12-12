@@ -10,6 +10,7 @@ import ProjectDocumentsPanel from './ProjectDocumentsPanel';
 import MicrosoftButton from './MicrosoftButton';
 import ExecutiveProjectConversations from './ExecutiveProjectConversations';
 import ExecutiveProjectTeam from './ExecutiveProjectTeam';
+import NotificationsPanel from './NotificationsPanel';
 
 const functions = new Set(['CEO', 'CIO', 'EXECUTIVE']);
 export function hasExecutiveWorkspace(membership?: OrganisationMembership) {
@@ -17,9 +18,9 @@ export function hasExecutiveWorkspace(membership?: OrganisationMembership) {
 }
 
 type View =
-  | { kind: 'clients' }
+  | { kind: 'clients' | 'updates' }
   | { kind: 'client' | 'delivery'; organisationId: string }
-  | { kind: 'documents' | 'team'; organisationId: string; projectId: string; projectName: string; archived: boolean }
+  | { kind: 'documents' | 'team'; organisationId: string; projectId: string; projectName: string; archived: boolean; documentId?: string }
   | { kind: 'conversation'; organisationId: string; projectId: string; projectName: string };
 
 export default function ExecutiveWorkspace({ user, token, organisationId, memberships, approvalNotice, onSignOut, onSwitch }: {
@@ -33,9 +34,10 @@ export default function ExecutiveWorkspace({ user, token, organisationId, member
 }) {
   const [view, setView] = useState<View>({ kind: 'clients' });
   const [notice, setNotice] = useState('');
+  const [updatesRevision, setUpdatesRevision] = useState(0);
   const selectedMembership=memberships.find(member=>member.organisation.id===organisationId);
   const otherWorkspaces = memberships.filter(membership => !hasExecutiveWorkspace(membership));
-  const client = view.kind === 'clients' ? null : memberships.find(membership =>
+  const client = !('organisationId' in view) ? null : memberships.find(membership =>
     membership.organisation.id === view.organisationId && hasExecutiveWorkspace(membership),
   )?.organisation;
   const clientRole = memberships.find(membership => membership.organisation.id === client?.id)?.role;
@@ -50,6 +52,10 @@ export default function ExecutiveWorkspace({ user, token, organisationId, member
     <header className="executive-header">
       <div><div className="eyebrow">PRODUCT OS</div><h1>Executive dashboard</h1><p>Client relationships and delivery oversight</p></div>
       <div className="executive-account">
+        <button type="button" className="secondary"
+          onClick={() => setView({ kind: view.kind === 'updates' ? 'clients' : 'updates' })}>
+          {view.kind === 'updates' ? 'Back to clients' : 'Updates'}
+        </button>
         <span>{user.name || user.email}</span>
         <details>
           <summary>Account</summary>
@@ -68,7 +74,15 @@ export default function ExecutiveWorkspace({ user, token, organisationId, member
     <main id="executive-main" tabIndex={-1} className="executive-content">
       {approvalNotice}
       {notice && <p className="alert success" role="status">{notice}</p>}
-      {view.kind === 'clients'
+      {view.kind === 'updates'
+        ? <NotificationsPanel organisationId={organisationId} token={token} revision={updatesRevision} openOnly="ProjectDocument"
+            onChanged={() => setUpdatesRevision(value => value + 1)}
+            onNavigate={(tab, documentId, projectId) => {
+              if (tab==='Project documents' && documentId && projectId) {
+                setView({ kind:'documents', organisationId, projectId, projectName:'Project documents', archived:false, documentId });
+              }
+            }}/>
+        : view.kind === 'clients'
         ? <ExecutiveClientsPanel key={organisationId} token={token}
             company={selectedMembership?.organisation.isPersonal === false ? selectedMembership.organisation : undefined}
             canWrite={['OWNER', 'ADMIN', 'PRODUCT_MANAGER', 'CONTRIBUTOR'].includes(selectedMembership?.role ?? '')}
@@ -89,7 +103,7 @@ export default function ExecutiveWorkspace({ user, token, organisationId, member
             : view.kind === 'team' ? <ExecutiveProjectTeam key={view.projectId} organisationId={client.id} token={token} projectId={view.projectId} projectName={view.projectName} archived={view.archived}/>
             : view.kind === 'conversation' ? <><p className="muted">{view.projectName} · Internal project discussion</p><ExecutiveProjectConversations
               key={view.projectId} productId={view.projectId} organisationId={client.id} token={token} userId={user.id} canWrite={canWrite}/></>
-            : view.kind === 'documents' && <><p className="muted">{view.projectName}{view.archived ? " · Archived" : ""}</p><ProjectDocumentsPanel key={view.projectId} productId={view.projectId} organisationId={client.id} token={token} readOnly={view.archived}/></>}
+            : view.kind === 'documents' && <><p className="muted">{view.projectName}{view.archived ? " · Archived" : ""}</p><ProjectDocumentsPanel key={view.projectId} productId={view.projectId} organisationId={client.id} token={token} readOnly={view.archived||!canWrite} focusDocumentId={view.documentId}/></>}
         </>}
     </main>
   </div>;

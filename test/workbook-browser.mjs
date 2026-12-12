@@ -61,9 +61,9 @@ async function navigate(page, group, item) {
   const menu = page.locator('.mobile-nav-toggle');
   if (await menu.isVisible() && await menu.getAttribute('aria-expanded') !== 'true') await menu.click();
   await page.locator('nav button[aria-current=page]').waitFor();
-  const toggle = page.locator('nav button[aria-expanded]').filter({ hasText: new RegExp(`^${group}`) });
+  const toggle = page.locator('#workspace-navigation nav button[aria-expanded]').filter({ hasText: new RegExp(`^${group}`) });
   if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
-  await page.locator('nav button:not([aria-expanded])').filter({ hasText: new RegExp(`${item}$`) }).click();
+  await page.locator('#workspace-navigation nav button:not([aria-expanded])').filter({ hasText: new RegExp(`${item}$`) }).click();
   await page.locator('nav button[aria-current=page]').filter({ hasText: new RegExp(`${item}$`) }).waitFor({ state: 'attached' });
 }
 async function selectProduct(page, option) {
@@ -361,7 +361,7 @@ try {
   console.log('Browser check: signed document versions, permissions, and Overview links verified.');
 
   await page.getByRole('heading', { name: product.name, exact: true }).waitFor();
-  await navigate(page, 'Home', 'Initiatives & milestones');
+  await navigate(page, 'More tools', 'Initiatives & milestones');
   await page.getByRole('heading', { name: 'Initiatives', exact: true }).waitFor();
   check(await page.getByText('Active browser initiative', { exact: true }).isVisible(), 'Active initiative is visible by default');
   check(await page.getByText('Delivered browser initiative', { exact: true }).count() === 0 && await page.getByText('Cancelled browser initiative', { exact: true }).count() === 0, 'Finished initiatives do not clutter active delivery');
@@ -370,12 +370,19 @@ try {
   await page.getByRole('button', { name: 'Hide completed / cancelled (2)' }).click();
   check(await page.getByText('Delivered browser initiative', { exact: true }).count() === 0, 'Finished initiative history collapses again');
   await navigate(page, 'Home', 'Overview');
-  for (const [label, target] of [['Requests', 'Requests & feedback'], ['Requirements', 'Requirements'], ['Tasks', 'Tasks'], ['Releases', 'Releases']]) {
+  for (const [label, target] of [['Requests', 'Intake'], ['Requirements', 'Requirements'], ['Tasks', 'Tasks'], ['Releases', 'Sign-off']]) {
     await page.locator('button.stat-card').filter({ hasText: label }).click();
     await page.getByRole('heading', { name: target, exact: true }).first().waitFor(); checks += 1;
     await navigate(page, 'Home', 'Overview');
   }
   await navigate(page, 'Requirements', 'Requirements'); console.log('Browser check: Overview links verified.');
+  const pathButtons=await page.getByRole('navigation',{name:'Project workflow'}).getByRole('button').allTextContents();
+  check(pathButtons.join('|')==='Intake|Requirements|Tasks|Sign-off','Project workflow keeps the four everyday destinations within reach.');
+  await page.getByRole('button',{name:'Add standalone action point',exact:true}).click();
+  const standaloneForm=page.locator('#create-action-item');
+  await standaloneForm.getByLabel('Task title',{exact:true}).waitFor();
+  check(await standaloneForm.locator('select[name=requirementId]').inputValue()===''&&await standaloneForm.locator('select[name=visibility]').inputValue()==='SHARED','Standalone action point needs no requirement and defaults to shared work.');
+  await navigate(page,'Requirements','Requirements');
   const requirementForm = page.locator('form').filter({ has: page.getByRole('button', { name: 'Add to backlog', exact: true }) });
   check(await requirementForm.getByLabel('Acceptance criteria', { exact: true }).isVisible() && await requirementForm.getByLabel('Problem', { exact: true }).isVisible() && !await requirementForm.getByLabel('User story', { exact: true }).isVisible(), 'Problem and acceptance criteria are visible while extra context stays optional');
   check(!await requirementForm.getByLabel('Owner', { exact: true }).isVisible(), 'Requirement planning fields stay collapsed by default');
@@ -488,7 +495,7 @@ try {
   await releaseCard.locator('[aria-label="Linked requirements"]').getByRole('button', { name: /^Improve onboarding/ }).click();
   await detail.getByRole('heading', { name: 'Improve onboarding', exact: true }).waitFor();
   check(await detail.getByLabel('Release plan', { exact: true }).inputValue() === completed.releaseDrafts[0].id, 'Release work opens its requirement with the correct release selected');
-  await navigate(page, 'Delivery', 'Releases');
+  await navigate(page, 'Delivery', 'Sign-off');
   const releaseForm = page.locator('form').filter({ has: page.getByRole('button', { name: 'Create release', exact: true }) });
   await releaseForm.getByLabel('Version', { exact: true }).fill('Planned joint release');
   const plannedResponse = page.waitForResponse(response => response.url().endsWith(`/api/products/${product.id}/releases`) && response.request().method() === 'POST');
@@ -518,7 +525,7 @@ try {
   const reopenedResponse = page.waitForResponse(response => response.url().endsWith(`/api/action-items/${taskRow.id}`) && response.request().method() === 'PATCH');
   await linkedCard.locator('select').first().selectOption('IN_PROGRESS');
   check((await reopenedResponse).status() === 200, 'A linked task can be reopened');
-  await navigate(page, 'Delivery', 'Releases');
+  await navigate(page, 'Delivery', 'Sign-off');
   await plannedCard.getByRole('button', { name: 'View linked work', exact: true }).click();
   await plannedCard.getByRole('progressbar', { name: '0 of 1 shared action points complete', exact: true }).waitFor();
   check((await plannedCard.locator('.release-work-warning').innerText()).includes('1 shared action point needs completion'), 'Reopened work is clearly shown before release readiness');
@@ -526,16 +533,25 @@ try {
 
   // A request becomes a requirement and keeps its source and release navigation.
   const requestText = 'Customers cannot find the onboarding checklist after signing in';
-  await navigate(page, 'Requirements', 'Requests & feedback');
+  await navigate(page, 'Requirements', 'Intake');
   const feedbackForm = page.locator('#feedback-form');
-  await feedbackForm.getByLabel('Feedback description', { exact: true }).fill(requestText);
+  await feedbackForm.getByLabel('Request or feedback', { exact: true }).fill(requestText);
   await feedbackForm.getByLabel('Source', { exact: true }).fill('Browser customer interview');
   const feedbackResponse = page.waitForResponse(response => response.url().endsWith(`/api/products/${product.id}/feedback`) && response.request().method() === 'POST');
-  await feedbackForm.getByRole('button', { name: 'Save feedback', exact: true }).click();
+  await feedbackForm.getByRole('button', { name: 'Save intake item', exact: true }).click();
   const sourceFeedback = await (await feedbackResponse).json();
   const feedbackDetail = page.locator('.feedback-detail');
   await feedbackDetail.getByRole('heading', { name: 'Request details', exact: true }).waitFor();
-  check(await feedbackForm.getByLabel('Feedback description', { exact: true }).inputValue() === '', 'Feedback creation resets the form and opens the saved request');
+  check(await feedbackForm.getByLabel('Request or feedback', { exact: true }).inputValue() === '', 'Feedback creation resets the form and opens the saved request');
+  await feedbackDetail.getByRole('button',{name:'Create action point from intake',exact:true}).click();
+  const intakeTask=page.locator('#create-action-item');
+  check(await intakeTask.getByLabel('Task title',{exact:true}).inputValue()===requestText,'Intake text is carried into a task without retyping.');
+  const intakeTaskResponse=page.waitForResponse(r=>r.url().endsWith('/api/products/'+product.id+'/action-items')&&r.request().method()==='POST');
+  await intakeTask.getByRole('button',{name:'Create task',exact:true}).click();
+  const savedIntakeTask=await (await intakeTaskResponse).json();
+  check(savedIntakeTask.feedbackId===sourceFeedback.id&&savedIntakeTask.requirementId===null,'Standalone task is saved with the original intake reference.');
+  await page.locator('#action-record-'+savedIntakeTask.id).getByRole('button',{name:'Original intake item',exact:true}).click();
+  await feedbackDetail.getByRole('heading',{name:'Request details',exact:true}).waitFor();
   await feedbackDetail.getByRole('button', { name: 'Create requirement from request', exact: true }).click();
   await feedbackDetail.getByLabel('Requirement title', { exact: true }).fill('Make onboarding checklist discoverable');
   await feedbackDetail.getByLabel('Acceptance criteria', { exact: true }).fill('A new user can open the checklist from the first screen');
@@ -544,6 +560,13 @@ try {
   const converted = await (await convertedResponse).json();
   await detail.getByRole('heading', { name: 'Make onboarding checklist discoverable', exact: true }).waitFor();
   check(converted.created && await detail.locator('.requirement-copy').getByText(requestText, { exact: true }).isVisible(), 'Converting a request opens its requirement with the source text as Problem');
+  const linkedCase=await prisma.testCase.create({data:{organisationId:organisation.id,productId:product.id,requirementId:converted.requirement.id,key:'UX-OPTIONAL-1',title:'Check checklist discovery'}});
+  await prisma.testExecution.create({data:{organisationId:organisation.id,productId:product.id,testCaseId:linkedCase.id,status:'PASSED'}});
+  await detail.getByRole('button',{name:'Close details',exact:true}).click();
+  await page.getByRole('button',{name:'Make onboarding checklist discoverable',exact:true}).click();
+  await detail.getByText(/^Linked tests/).click();
+  check(await detail.getByRole('button',{name:/Check checklist discovery.*passed/i}).isVisible(),'Requirement shows its linked test and latest run result.');
+
   await detail.locator('.source-feedback').getByRole('button', { name: new RegExp(`^${requestText}`) }).click();
   await page.locator('.feedback-detail[data-feedback-id="' + sourceFeedback.id + '"]').waitFor();
   await page.waitForFunction(({ feedbackId, requirementId }) => {
@@ -637,7 +660,7 @@ try {
 
   // Hold the second product’s feedback response while switching away, then release it late.
   const secondaryFeedback = await api(`/products/${secondary.id}/feedback`, 'POST', { text: 'Secondary browser signal', source: 'Browser test' }, owner.accessToken, organisation.id);
-  await navigate(page, 'Requirements', 'Requests & feedback');
+  await navigate(page, 'Requirements', 'Intake');
   await page.getByRole('button', { name: requestText, exact: true }).waitFor();
   let releaseFeedback, feedbackStarted, feedbackDone, delayedFeedback = false;
   const feedbackGate = new Promise(resolve => { releaseFeedback = resolve; delayedReleases.push(resolve); });
@@ -826,7 +849,7 @@ try {
   await mobilePage.getByRole('heading', { name: 'Requirements', exact: true, level: 1 }).waitFor();
   check(await menu.getAttribute('aria-expanded') === 'false', 'Choosing a mobile navigation destination closes the drawer');
   check(await mobilePage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Mobile requirements table scrolls within the page');
-  await navigate(mobilePage, 'Delivery', 'Releases');
+  await navigate(mobilePage, 'Delivery', 'Sign-off');
   const mobileRelease = mobilePage.locator(`#release-record-${planned.id}`);
   await mobileRelease.getByRole('button', { name: 'View linked work', exact: true }).click();
   await mobileRelease.getByRole('progressbar', { name: '0 of 1 shared action points complete', exact: true }).waitFor();

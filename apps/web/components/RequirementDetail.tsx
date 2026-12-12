@@ -6,13 +6,13 @@ import type { ActionItem, Release, Requirement } from '@/lib/types';
 
 type Comment = { id: string; body: string; kind?: string; sourceAuthor?: string | null; occurredAt?: string | null; createdAt: string; author?: { id: string; name?: string | null; email: string } };
 type SourceFeedback = { id: string; text: string; source: string; status: string; severity: string; occurredAt: string };
-type Detail = { requirement: Requirement; actionItems: ActionItem[]; comments: Comment[]; sourceFeedback?: SourceFeedback[]; sourceFeedbackTotal?: number };
+type Detail = { requirement: Requirement; actionItems: ActionItem[]; comments: Comment[]; sourceFeedback?: SourceFeedback[]; sourceFeedbackTotal?: number; linkedTests?: { id: string; title: string; key: string; latestResult: string }[] };
 const label = (value: string) => value.replaceAll('_', ' ').toLowerCase();
 const date = (value?: string | null) => value ? new Date(value).toLocaleDateString(undefined, { timeZone: 'UTC' }) : 'Not set';
 
-export default function RequirementDetail({ requirementId, organisationId, token, canWrite, revision, releases, onChanged, onClose, onOpenTask, onAddTask, onOpenRelease, onOpenFeedback }: {
+export default function RequirementDetail({ requirementId, organisationId, token, canWrite, revision, releases, onChanged, onClose, onOpenTask, onAddTask, onOpenRelease, onOpenFeedback, onOpenTest }: {
   requirementId: string; organisationId: string; token: string; canWrite: boolean; revision: number; releases: Release[]; onChanged: () => Promise<void>;
-  onClose: () => void; onOpenTask: (id: string) => void; onAddTask: (id: string) => void; onOpenRelease: (id: string) => void; onOpenFeedback: (id: string) => void;
+  onClose: () => void; onOpenTask: (id: string) => void; onAddTask: (id: string) => void; onOpenRelease: (id: string) => void; onOpenFeedback: (id: string) => void; onOpenTest: (id: string) => void;
 }) {
   const [data, setData] = useState<Detail | null>(null);
   const [error, setError] = useState('');
@@ -85,6 +85,14 @@ export default function RequirementDetail({ requirementId, organisationId, token
       <p className="muted small-text">Completing the last shared action point prepares a release draft, or keeps the release already linked here. Private tasks are personal work and do not affect this trigger. Readiness checks and the shipped status are reviewed separately.</p>
       {data.requirement.release && <div className="row-actions"><span>Release: <strong>{data.requirement.release.version}</strong> · {data.requirement.release.status === 'PLANNING' ? 'Draft' : label(data.requirement.release.status)}</span><button type="button" className="secondary" onClick={() => onOpenRelease(data.requirement.release!.id)}>{data.requirement.release.status === 'PLANNING' ? 'Review release draft' : 'View release'}</button></div>}
       {data.actionItems.length > 0 ? <><progress max={data.actionItems.length} value={completed} aria-label={`${completed} of ${data.actionItems.length} visible action points complete`} /><div className="compact-list">{data.actionItems.map(task => <button type="button" className="compact-item linked-task" key={task.id} onClick={() => onOpenTask(task.id)}><span className={`priority-dot ${task.priority.toLowerCase()}`} /><div><b>{task.title}</b><small>{label(task.status)} · {task.assignee?.name || task.assignee?.email || task.assigneeLabel || 'Unassigned'} · {task.startAt ? `Start ${date(task.startAt)} · ` : ''}Due {date(task.dueAt)}</small></div><span aria-hidden="true">→</span></button>)}</div></> : <p className="muted">No linked action points are visible to you yet.</p>}
+      <details className="requirement-tests">
+        <summary>Linked tests{data.linkedTests?.length ? ' · ' + data.linkedTests.length + (data.linkedTests.length === 15 ? '+' : '') : ''}</summary>
+        {data.linkedTests?.length ? <div className="compact-list">{data.linkedTests.map(test =>
+          <button type="button" key={test.id} className="compact-item linked-task" onClick={() => onOpenTest(test.id)}>
+            <div><b>{test.title}</b><small>{test.key} · Latest result: {label(test.latestResult)}</small></div><span aria-hidden="true">→</span>
+          </button>)}</div> : <p className="muted small-text">No tests linked yet.</p>}
+        <button type="button" className="text-button" onClick={() => onOpenTest('')}>Open test cases</button>
+      </details>
       <h4>Comments & feedback</h4>
       <div className="compact-list">{data.comments.map(comment => <article className="compact-item" key={comment.id}><div><b>{comment.sourceAuthor || comment.author?.name || comment.author?.email || 'Workspace member'}</b><small>{label(comment.kind || 'COMMENT')} · {new Date(comment.occurredAt || comment.createdAt).toLocaleString()}{comment.sourceAuthor ? ` · imported by ${comment.author?.name || comment.author?.email || 'a workspace member'}` : ''}</small><p className="comment-body">{comment.body}</p></div></article>)}</div>
       {!data.comments.length && <p className="muted">No comments yet.</p>}

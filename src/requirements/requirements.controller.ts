@@ -166,7 +166,7 @@ export class RequirementsController {
       where: { id: requirementId, organisationId }, include: { release: { select: { id: true, version: true, status: true } } },
     });
     if (!requirement) throw new NotFoundException('Requirement not found.');
-    const [actionItems, comments, sourceFeedback, sourceFeedbackTotal] = await Promise.all([
+    const [actionItems, comments, sourceFeedback, sourceFeedbackTotal, linkedTests] = await Promise.all([
       this.prisma.actionItem.findMany({
         where: { organisationId, requirementId, ...visibleActionItemFilter(userId) },
         include: { assignee: { select: { id: true, name: true, email: true } } },
@@ -183,8 +183,19 @@ export class RequirementsController {
         orderBy: [{ occurredAt: 'desc' }, { id: 'asc' }], take: 50,
       }),
       this.prisma.feedback.count({ where: { organisationId, productId: requirement.productId, requirementId } }),
+      this.prisma.testCase.findMany({
+        where: { organisationId, productId: requirement.productId, requirementId },
+        select: { id: true, title: true, key: true, executions: {
+          where: { organisationId, productId: requirement.productId },
+          orderBy: [{ executedAt: 'desc' }, { id: 'desc' }], take: 1,
+          select: { status: true },
+        } },
+        orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }], take: 15,
+      }),
     ]);
-    return { requirement: withRiceScore(requirement), actionItems, comments, sourceFeedback, sourceFeedbackTotal };
+    return { requirement: withRiceScore(requirement), actionItems, comments, sourceFeedback, sourceFeedbackTotal,
+      linkedTests: linkedTests.map(({ executions, ...test }) => ({ ...test, latestResult: executions[0]?.status ?? 'NOT_RUN' })) };
+
   }
 
   @Post('requirements/:requirementId/comments')

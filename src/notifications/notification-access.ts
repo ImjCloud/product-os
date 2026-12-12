@@ -1,4 +1,5 @@
 import { Prisma, Notification } from '@prisma/client';
+import { projectDocumentMemberSql } from '../project-documents/project-document-access';
 import { ACKNOWLEDGEMENT_TYPES, needsAcknowledgement } from './project-alerts';
 import { visibleEvidenceSql } from '../evidence/evidence-access';
 import { visibleActionItemFilter } from '../action-items/action-item-access';
@@ -6,7 +7,7 @@ import { visiblePersonalActionFilter, visiblePersonalTrackerFilter } from '../pe
 
 // Null marks a target with a dedicated access rule below; shared targets name their Prisma delegate.
 const targetModels = {
-  Product: null, ActionItem: null, ApprovalRequest: 'approvalRequest', PersonalActionItem: null, PersonalTracker: null,
+  Product: null, ProjectDocument: null, ActionItem: null, ApprovalRequest: 'approvalRequest', PersonalActionItem: null, PersonalTracker: null,
   Requirement: 'requirement', Feedback: 'feedback', Release: 'release', Initiative: 'initiative',
   Decision: 'decision', Risk: 'risk', Dependency: 'dependency', Stakeholder: 'stakeholder',
   Issue: 'issue', ChangeRequest: 'changeRequest', ProcessAnalysis: 'processAnalysis', TestCase: 'testCase',
@@ -30,6 +31,11 @@ export function visibleNotificationSql(organisationId: string, userId: string) {
     n."entityType" IS NULL OR n."entityType" NOT IN (${Prisma.join(NOTIFICATION_TARGET_TYPES)})
     OR (n."entityType" = 'Product' AND EXISTS (
       SELECT 1 FROM "Product" p WHERE p.id = n."entityId" AND p."organisationId" = ${organisationId} AND p."archivedAt" IS NULL
+    )) OR (n."entityType" = 'ProjectDocument' AND EXISTS (
+      SELECT 1 FROM "ProjectDocument" d JOIN "Product" p ON p.id = d."productId"
+      JOIN "Membership" m ON m."organisationId" = p."organisationId" AND m."userId" = ${userId}
+      WHERE d.id = n."entityId" AND d."rootId" IS NULL AND d."organisationId" = ${organisationId}
+        AND p."organisationId" = ${organisationId} AND p."archivedAt" IS NULL AND ${projectDocumentMemberSql}
     )) OR (n."entityType" = 'ActionItem' AND EXISTS (
       SELECT 1 FROM "ActionItem" a JOIN "Product" p ON p.id = a."productId"
       WHERE a.id = n."entityId" AND a."organisationId" = ${organisationId}
@@ -78,6 +84,13 @@ export async function resolveNotificationTarget(db: Db, organisationId: string, 
   if (entityType === 'Product') {
     const found = await db.product.findFirst({ where: { id: entityId, organisationId, archivedAt: null }, select: { id: true } });
     if (found) row = { productId: found.id };
+  } else if (entityType === 'ProjectDocument') {
+    [row] = await db.$queryRaw<{ productId: string }[]>`
+      SELECT d."productId" FROM "ProjectDocument" d JOIN "Product" p ON p.id = d."productId"
+      JOIN "Membership" m ON m."organisationId" = p."organisationId" AND m."userId" = ${userId}
+      WHERE d.id = ${entityId} AND d."rootId" IS NULL AND d."organisationId" = ${organisationId}
+        AND p."organisationId" = ${organisationId} AND p."archivedAt" IS NULL AND ${projectDocumentMemberSql}
+    `;
   } else if (entityType === 'ActionItem') {
     row = await db.actionItem.findFirst({ where: { id: entityId, organisationId, ...visibleActionItemFilter(userId), product }, select: { productId: true } });
   } else if (entityType === 'PersonalTracker') {

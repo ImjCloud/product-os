@@ -13,7 +13,7 @@ describe('Project initiation document access and storage', () => {
   let db: any, tx: any, controller: ProjectDocumentsController;
 
   beforeEach(() => {
-    const membership = { findUnique: jest.fn().mockResolvedValue({ businessRole: 'BUSINESS_ANALYST' }) };
+    const membership = { findUnique: jest.fn().mockResolvedValue({ businessRole: 'BUSINESS_ANALYST', role: 'CONTRIBUTOR' }) };
     const projectLookup = { findFirst: jest.fn().mockResolvedValue({ id: project, projectManagerId: 'pm-a', archivedAt: null }) };
     tx = {
       $queryRaw: jest.fn().mockResolvedValue([{ id: project }]),
@@ -22,6 +22,7 @@ describe('Project initiation document access and storage', () => {
         create: jest.fn().mockResolvedValue(initial),
         findFirst: jest.fn().mockResolvedValue(null),
       },
+      notification: { createMany: jest.fn() },
       auditLog: { create: jest.fn().mockResolvedValue({ id: 'audit-a' }) },
     };
     db = {
@@ -52,13 +53,13 @@ describe('Project initiation document access and storage', () => {
   it('never returns documents to staff or an unassigned manager', async () => {
     db.membership.findUnique.mockResolvedValueOnce({ businessRole: 'STAFF' });
     await expect(controller.list(request, project)).rejects.toThrow(ForbiddenException);
-    db.membership.findUnique.mockResolvedValueOnce({ businessRole: 'PROJECT_MANAGER' });
+    db.membership.findUnique.mockResolvedValueOnce({ businessRole: 'PROJECT_MANAGER', role: 'CONTRIBUTOR' });
     await expect(controller.download(request, project, id)).rejects.toThrow(ForbiddenException);
     expect(db.projectDocument.findMany).not.toHaveBeenCalled();
   });
 
   it('permits only the actually assigned manager', async () => {
-    db.membership.findUnique.mockResolvedValueOnce({ businessRole: 'PROJECT_MANAGER' });
+    db.membership.findUnique.mockResolvedValueOnce({ businessRole: 'PROJECT_MANAGER', role: 'CONTRIBUTOR' });
     const pmRequest = { organisationMembership: { organisationId: org, userId: 'pm-a', role: 'CONTRIBUTOR' } } as unknown as AuthenticatedRequest;
     await expect(controller.list(pmRequest, project)).resolves.toHaveLength(1);
   });
@@ -124,8 +125,9 @@ describe('Project initiation document access and storage', () => {
   it('appends a new version under the original root without writing to earlier rows', async () => {
     tx.projectDocument.findFirst.mockResolvedValueOnce({ title: initial.title, documentType: initial.documentType, versions: [{ version: 2 }] });
     tx.projectDocument.create.mockResolvedValueOnce({ ...revised, id: 'doc-c', version: 3 });
+    tx.$queryRaw.mockResolvedValueOnce([{ id: project }]).mockResolvedValueOnce([{ userId: 'pm-a' }]);
     await expect(controller.uploadVersion(request, project, id, file)).resolves.toMatchObject({ id: 'doc-c', version: 3 });
-    expect(tx.$queryRaw).toHaveBeenCalled();
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
     expect(tx.projectDocument.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { organisationId: org, productId: project, id, rootId: null },
     }));
@@ -136,13 +138,16 @@ describe('Project initiation document access and storage', () => {
     expect(tx.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({
       action: 'VERSION_UPLOADED', entityId: id, after: expect.objectContaining({ version: 3, versionId: 'doc-c' }),
     }) });
+    expect(tx.notification.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({
+      userId: 'pm-a', type: 'PROJECT_DOCUMENT_VERSION_UPLOADED', entityId: id,
+    })] });
   });
 
-  it('keeps archived versions readable but blocks append, and only lets BA or executives append', async () => {
+  it('keeps archived versions readable and blocks read-only members from appending', async () => {
     const pmRequest = { organisationMembership: { organisationId: org, userId: 'pm-a', role: 'CONTRIBUTOR' } } as unknown as AuthenticatedRequest;
-    db.membership.findUnique.mockResolvedValueOnce({ businessRole: 'PROJECT_MANAGER' });
-    await expect(controller.list(pmRequest, project)).resolves.toEqual([expect.objectContaining({ canUploadVersion: false })]);
-    db.membership.findUnique.mockResolvedValueOnce({ businessRole: 'PROJECT_MANAGER' });
+    db.membership.findUnique.mockResolvedValueOnce({ businessRole: 'PROJECT_MANAGER', role: 'CONTRIBUTOR' });
+    await expect(controller.list(pmRequest, project)).resolves.toEqual([expect.objectContaining({ canUploadVersion: true })]);
+    db.membership.findUnique.mockResolvedValueOnce({ businessRole: 'PROJECT_MANAGER', role: 'VIEWER' });
     await expect(controller.uploadVersion(pmRequest, project, id, file)).rejects.toThrow(ForbiddenException);
     db.product.findFirst.mockResolvedValueOnce({ id: project, archivedAt: new Date(), projectManagerId: null });
     await expect(controller.uploadVersion(request, project, id, file)).rejects.toThrow(BadRequestException);

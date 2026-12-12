@@ -5227,3 +5227,22 @@ textarea {
 .executive-advanced-contacts > fieldset { margin-top: 8px; }
 .executive-client-suggestions { list-style: none; margin: 0; padding: 0 8px; border: 1px solid var(--line); border-radius: 10px; }
 .executive-client-suggestions button { width: 100%; text-align: left; }
+
+.project-flow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+.project-flow-step {
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface, #fff);
+  font-weight: 600;
+}
+.project-flow-step[aria-current="step"] {
+  background: var(--surface-wash);
+  border-color: currentColor;
+}
+.requirement-tests > summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
