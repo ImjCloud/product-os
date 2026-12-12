@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma, Notification } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../database/prisma.service';
+import { ACKNOWLEDGEMENT_TYPES, isProjectWideAlert, needsAcknowledgement, projectAlertMemberships } from '../notifications/project-alerts';
 import { resolveNotificationTarget, visibleNotificationSql } from '../notifications/notification-access';
 import { EmailPayload, EmailSendError, IMPORTANT_NOTIFICATION_TYPES, NotificationEmailService, notificationEmail } from './notification-email';
 
@@ -62,7 +63,9 @@ export class NotificationDeliveryService {
       JOIN "User" u ON u.id = n."userId" AND u."emailVerifiedAt" IS NOT NULL
       JOIN "Membership" m ON m."organisationId" = n."organisationId" AND m."userId" = n."userId"
       LEFT JOIN "NotificationDelivery" d ON d."notificationId" = n.id
-      WHERE d.id IS NULL AND n."readAt" IS NULL AND n."createdAt" >= p."updatedAt"
+      WHERE d.id IS NULL AND n."acknowledgedAt" IS NULL
+        AND (n."readAt" IS NULL OR n.type IN (${Prisma.join(ACKNOWLEDGEMENT_TYPES)}))
+        AND NOT m."companySetupOnly" AND m.role <> 'ROLE_ADMIN' AND n."createdAt" >= p."updatedAt"
         AND n."createdAt" >= (${new Date(started - 24 * 3600_000).toISOString()}::timestamptz AT TIME ZONE 'UTC')
         AND n.type IN (${Prisma.join(IMPORTANT_NOTIFICATION_TYPES)}) ${scope}
       ORDER BY n."createdAt", n.id LIMIT 100
@@ -86,14 +89,38 @@ export class NotificationDeliveryService {
 
   private eligibleRecipient(n: Notification) {
     return this.prisma.$transaction(async tx => {
-      const member = await tx.membership.findUnique({ where: { organisationId_userId: { organisationId: n.organisationId, userId: n.userId } }, select: { userId: true } });
+      const member = await tx.membership.findUnique({ where: { organisationId_userId: { organisationId: n.organisationId, userId: n.userId } }, select: { userId: true, role: true, businessRole: true, companySetupOnly: true } });
       const preference = await tx.notificationPreference.findUnique({ where: { organisationId_userId: { organisationId: n.organisationId, userId: n.userId } } });
       const user = await tx.user.findUnique({ where: { id: n.userId }, select: { email: true, emailVerifiedAt: true } });
-      if (!member || !preference?.emailEnabled || !user?.emailVerifiedAt || n.createdAt < preference.updatedAt) return null;
-      const [visible] = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT n.id FROM "Notification" n WHERE n.id = ${n.id} AND n."readAt" IS NULL AND ${visibleNotificationSql(n.organisationId, n.userId)}`);
+      if (!member || member.companySetupOnly || member.role === 'ROLE_ADMIN' || !preference?.emailEnabled || !user?.emailVerifiedAt || n.createdAt < preference.updatedAt) return null;
+      const [visible] = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+        SELECT n.id FROM "Notification" n WHERE n.id = ${n.id} AND n."acknowledgedAt" IS NULL
+        AND (n."readAt" IS NULL OR ${needsAcknowledgement(n.type)}) AND ${visibleNotificationSql(n.organisationId, n.userId)}
+      `);
       if (!visible || !(IMPORTANT_NOTIFICATION_TYPES as readonly string[]).includes(n.type)) return null;
       const target = await resolveNotificationTarget(tx, n.organisationId, n.userId, n.entityType, n.entityId);
       if (!target) return null;
+      if (isProjectWideAlert(n.type) || n.type === 'PROJECT_MANAGER_ASSIGNED' || n.type === 'TASK_BLOCKER_ESCALATED' || n.type === 'TASK_REVIEW_REQUESTED') {
+        const project = await tx.product.findFirst({ where: { id: target.productId, organisationId: n.organisationId, archivedAt: null }, select: { projectManagerId: true } });
+        if (!project) return null;
+        if (isProjectWideAlert(n.type)) {
+          const teammate = await tx.membership.findFirst({ where: { ...projectAlertMemberships(n.organisationId, target.productId, project.projectManagerId), userId: n.userId }, select: { id: true } });
+          if (!teammate) return null;
+        } else if (member.businessRole !== 'PROJECT_MANAGER' || project.projectManagerId !== n.userId) return null;
+      }
+      if (n.type === 'ACTION_ASSIGNED' || n.type === 'TASK_REVIEW_RETURNED' || n.type === 'TASK_REVIEW_APPROVED' || n.type === 'TASK_BLOCKER_ESCALATED') {
+        if (target.entityType !== 'ActionItem') return null;
+        const task = await tx.actionItem.findFirst({ where: { id: target.entityId, organisationId: n.organisationId, productId: target.productId }, select: { assigneeId: true, status: true } });
+        if (!task || (n.type === 'TASK_BLOCKER_ESCALATED' ? task.status !== 'BLOCKED' : task.assigneeId !== n.userId)) return null;
+      }
+      if (n.type === 'TASK_REVIEW_REQUESTED' || n.type === 'APPROVAL_ASSIGNED') {
+        const awaiting = await tx.approvalRequest.findFirst({
+          where: { organisationId: n.organisationId, productId: target.productId, approverUserId: n.userId, status: 'PENDING',
+            ...(n.type === 'TASK_REVIEW_REQUESTED' ? { targetType: 'TASK_COMPLETION', targetId: target.entityId } : { id: target.entityId }) },
+          select: { id: true },
+        });
+        if (!awaiting) return null;
+      }
       if (n.type === 'CONVERSATION_REPLY' && n.entityId) {
         const participant = await tx.conversationParticipant.findUnique({ where: { conversationId_userId: { conversationId: n.entityId, userId: n.userId } } });
         if (!participant?.following) return null;

@@ -2,7 +2,7 @@ import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards, BadRequestEx
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { OrganisationGuard, AuthenticatedRequest } from '../auth/organisation.guard';
-import { assertCanWrite } from '../auth/roles';
+import { assertCanStartProject, assertCanWrite } from '../auth/roles';
 import { createFeedbackSchema, createProductSchema, feedbackRequirementSchema, updateFeedbackSchema, updateProductSchema } from './products-feedback.schemas';
 import { lockProductForMutation } from '../releases/release-completion';
 import { calculateRice } from '../shared/prioritisation';
@@ -54,7 +54,7 @@ export class ProductsFeedbackController {
 
   @Post('products')
   async createProduct(@Req() req: AuthenticatedRequest, @Body() body: unknown) {
-    assertCanWrite(req);
+    assertCanStartProject(req);
     const organisationId = req.organisationMembership!.organisationId;
     const data = parse<{ name: string; description?: string }>(createProductSchema, body);
     return this.prisma.$transaction(async tx => {

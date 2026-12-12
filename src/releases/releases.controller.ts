@@ -1,3 +1,4 @@
+import { notifyProjectParticipants } from '../notifications/project-alerts';
 import { BadRequestException, Body, Controller, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
@@ -96,8 +97,9 @@ export class ReleasesController {
       const result = await tx.release.update({ where: { id }, data: { ...data, targetDate: data.targetDate === undefined ? undefined : data.targetDate ? new Date(data.targetDate) : null }, include: { checks: true } });
       await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'Release', entityId: id, action: 'UPDATED', before: before as unknown as Prisma.InputJsonValue, after: result as unknown as Prisma.InputJsonValue } });
       if (data.status === 'RELEASED' && before.status !== 'RELEASED') {
-        const recipients = await tx.membership.findMany({ where: { organisationId: org, userId: { not: userId } }, select: { userId: true } });
-        if (recipients.length) await tx.notification.createMany({ data: recipients.map(member => ({ organisationId: org, userId: member.userId, type: 'RELEASED', title: `Release ${result.version} has shipped`, body: 'The release was marked as released by a workspace member.', entityType: 'Release', entityId: id })) });
+        await notifyProjectParticipants(tx, org, before.productId, managerId, [userId], {
+          type: 'RELEASED', title: `Release ${result.version} has shipped`, body: 'The release was marked as released.', entityType: 'Release', entityId: id,
+        });
       }
       return result;
     });
@@ -118,8 +120,9 @@ export class ReleasesController {
       const prior = Array.isArray(before.decisionLog) ? before.decisionLog : [];
       const result = await tx.release.update({ where: { id }, data: { decisionLog: [...prior, entry] as Prisma.InputJsonValue } });
       await tx.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: 'Release', entityId: id, action: 'DECISION_RECORDED', before: before as unknown as Prisma.InputJsonValue, after: result as unknown as Prisma.InputJsonValue } });
-      const recipients = await tx.membership.findMany({ where: { organisationId: org, userId: { not: req.organisationMembership!.userId } }, select: { userId: true } });
-      if (recipients.length) await tx.notification.createMany({ data: recipients.map(member => ({ organisationId: org, userId: member.userId, type: 'RELEASE_DECISION', title: `Release decision: ${parsed.data.decision.replaceAll('_',' ')}`, body: `${before.version}: ${parsed.data.note}`, entityType: 'Release', entityId: id })) });
+      await notifyProjectParticipants(tx, org, before.productId, managerId, [userId], {
+        type: 'RELEASE_DECISION', title: `Release decision: ${parsed.data.decision.replaceAll('_',' ')}`, body: before.version, entityType: 'Release', entityId: id,
+      });
       return result;
     });
     return { releaseId: id, decision: entry, decisionLog: updated.decisionLog };

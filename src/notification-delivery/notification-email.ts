@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
+import { ACKNOWLEDGEMENT_TYPES, PROJECT_WIDE_ALERT_TYPES } from '../notifications/project-alerts';
 
 export type EmailPayload = { from: string; to: string[]; subject: string; text: string };
 export type EmailConfiguration = { apiKey: string; from: string; appUrl: string };
-export const IMPORTANT_NOTIFICATION_TYPES = ['ACTION_ASSIGNED', 'APPROVAL_ASSIGNED', 'APPROVAL_APPROVED', 'APPROVAL_REJECTED', 'CONVERSATION_MENTION', 'CONVERSATION_REPLY'] as const;
+export const IMPORTANT_NOTIFICATION_TYPES = ['ACTION_ASSIGNED', 'APPROVAL_ASSIGNED', 'APPROVAL_APPROVED', 'APPROVAL_REJECTED', 'CONVERSATION_MENTION', 'CONVERSATION_REPLY', 'TASK_REVIEW_APPROVED', ...ACKNOWLEDGEMENT_TYPES, ...PROJECT_WIDE_ALERT_TYPES] as const;
 
 /** A missing optional mail service must never prevent the core workspace from running. */
 export function emailConfiguration(env: NodeJS.ProcessEnv = process.env): EmailConfiguration | null {
@@ -36,7 +37,7 @@ export function notificationEmail(config: EmailConfiguration, email: string, org
   preferences.searchParams.set('view', 'notifications');
   return {
     from: config.from, to: [email], subject: 'A Product OS update needs your attention',
-    text: 'You have a new assignment, approval, mention or conversation reply in Product OS.\n\nOpen your update: ' + notificationLink(config.appUrl, organisationId, notificationId) + '\n\nYou receive these alerts because you enabled important email updates for this workspace. Manage your preferences: ' + preferences.toString(),
+    text: 'You have a project update that needs your attention in Product OS.\n\nOpen your update: ' + notificationLink(config.appUrl, organisationId, notificationId) + '\n\nYou receive these alerts because you enabled important email updates for this workspace. Manage your preferences: ' + preferences.toString(),
   };
 }
 

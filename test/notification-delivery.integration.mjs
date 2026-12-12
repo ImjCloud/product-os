@@ -190,6 +190,64 @@ try {
   const jobResult = await ok('/internal/notifications/deliver', { auth: null, organisation: null, authorization: 'Bearer ' + process.env.CRON_SECRET });
   check(!jobResult.ready, 'Authorized job accurately reports missing optional provider configuration');
   check(await prisma.auditLog.count({ where: { organisationId: org, action: 'NOTIFICATION_EMAIL_VERIFIED', actorUserId: owner.user.id } }) === 1, 'Successful verification has one audit event');
+
+  // Exercise an actual lead handoff and a release decision, not just seeded email rows.
+  configured = true;
+  await prisma.membership.update({ where: { organisationId_userId: { organisationId: org, userId: owner.user.id } }, data: { businessRole: 'PROJECT_MANAGER' } });
+  await prisma.membership.update({ where: { organisationId_userId: { organisationId: org, userId: colleague.user.id } }, data: { businessRole: 'BUSINESS_ANALYST' } });
+  await ok('/notification-settings', { method: 'PATCH', body: { emailEnabled: true } });
+  const staffTask = await prisma.actionItem.create({ data: { organisationId: org, productId: product.id, createdById: colleague.user.id, assigneeId: viewer.user.id, visibility: 'SHARED', title: 'Pilot participant' } });
+  const assign = await ok('/products/' + product.id + '/project-manager', { method: 'PATCH', auth: colleague.accessToken, body: { projectManagerId: owner.user.id } });
+  check(assign.changed, 'Project manager handoff created alerts from the real assignment workflow');
+  const lead = await prisma.notification.findFirstOrThrow({ where: { organisationId: org, type: 'PROJECT_MANAGER_ASSIGNED', userId: owner.user.id, entityId: product.id } });
+  const team = await prisma.notification.findMany({ where: { organisationId: org, type: 'PROJECT_LEAD_CHANGED', entityId: product.id }, select: { userId: true } });
+  check(team.length === 1 && team[0].userId === viewer.user.id, 'Lead-change announcement goes to the assigned teammate, not the whole company');
+  check((await request('/notifications/'+lead.id+'/acknowledge', { method: 'PATCH', auth: viewer.accessToken, body: {} })).status === 404, 'Another member cannot acknowledge the manager’s handoff');
+  const seen = await ok('/notifications/'+lead.id+'/read', { method: 'PATCH', body: {} });
+  check(Boolean(seen.readAt) && !seen.acknowledgedAt, 'Marking a critical alert read does not acknowledge it');
+  check((await ok('/notifications/'+lead.id+'/target')).acknowledgementNeeded, 'The email link can take the recipient to the actionable inbox receipt instead of silently bypassing it');
+  const unreadAck = await ok('/notifications/inbox');
+  check(unreadAck.awaitingAcknowledgement > 0 && unreadAck.notifications.some(n => n.id === lead.id && n.requiresAcknowledgement && !n.acknowledgedAt), 'Inbox shows that the read handoff still needs acknowledgement');
+  await delivery.dispatch(org, 10);
+  check((await prisma.notificationDelivery.findUniqueOrThrow({ where: { notificationId: lead.id } })).status === 'SENT', 'A read but unacknowledged handoff still reaches the fake email provider');
+  const receiptsPath = '/notifications/projects/' + product.id + '/acknowledgements';
+  const pendingReceipts = await ok(receiptsPath);
+  check(pendingReceipts.some(r => r.id === lead.id && !r.acknowledgedAt && r.emailStatus === 'SENT'), 'Project manager sees waiting acknowledgement and provider acceptance separately');
+  check((await request(receiptsPath, { auth: viewer.accessToken })).status === 403, 'An ordinary participant cannot inspect project acknowledgement receipts');
+  const ack = await ok('/notifications/'+lead.id+'/acknowledge', { method: 'PATCH', body: {} });
+  const repeat = await ok('/notifications/'+lead.id+'/acknowledge', { method: 'PATCH', body: {} });
+  check(Boolean(ack.acknowledgedAt) && ack.acknowledgedAt === repeat.acknowledgedAt, 'Acknowledgement is durable and idempotent');
+  check((await ok(receiptsPath)).some(r => r.id === lead.id && r.acknowledgedAt === ack.acknowledgedAt), 'Project receipt reflects the confirmed acknowledgement.');
+
+  const pendingBeforeMail = await notice({ type: 'PROJECT_MANAGER_ASSIGNED', entityType: 'Product', entityId: product.id });
+  await ok('/notifications/'+pendingBeforeMail.id+'/acknowledge', { method: 'PATCH', body: {} });
+  await delivery.dispatch(org, 10);
+  check(!await prisma.notificationDelivery.findUnique({ where: { notificationId: pendingBeforeMail.id } }), 'A handoff acknowledged before queueing does not send redundant email');
+  const staleLead = await notice({ type: 'PROJECT_MANAGER_ASSIGNED', entityType: 'Product', entityId: product.id });
+  await queue(staleLead);
+  await prisma.product.update({ where: { id: product.id }, data: { projectManagerId: null } });
+  await delivery.dispatch(org, 10);
+  check((await prisma.notificationDelivery.findUniqueOrThrow({ where: { notificationId: staleLead.id } })).status === 'SKIPPED', 'A reassigned lead does not receive a stale queued handoff email');
+  await prisma.product.update({ where: { id: product.id }, data: { projectManagerId: owner.user.id } });
+  const release = await post('/products/' + product.id + '/releases', { version: 'pilot-alerts-1' });
+  await post('/releases/' + release.id + '/decisions', { decision: 'NO_GO', note: 'Sample sign-off decision' });
+  const decisions = await prisma.notification.findMany({ where: { organisationId: org, type: 'RELEASE_DECISION', entityId: release.id }, select: { userId: true } });
+  check(decisions.length === 1 && decisions[0].userId === viewer.user.id, 'Release decision goes to the assigned project team rather than unrelated organisation members');
+
+  await prisma.membership.update({ where: { organisationId_userId: { organisationId: org, userId: viewer.user.id } }, data: { role: 'CONTRIBUTOR', businessRole: 'STAFF' } });
+  await post('/action-items/' + staffTask.id + '/escalate-blocker', { note: 'A sample blocker needs the delivery lead.' }, { auth: viewer.accessToken });
+  const blocker = await prisma.notification.findFirstOrThrow({ where: { organisationId: org, entityId: staffTask.id, type: 'TASK_BLOCKER_ESCALATED' } });
+  await delivery.dispatch(org, 10);
+  check(blocker.userId === owner.user.id && (await prisma.notificationDelivery.findUniqueOrThrow({ where: { notificationId: blocker.id } })).status === 'SENT', 'A real blocker goes to the assigned manager by email');
+  await prisma.actionItem.update({ where: { id: staffTask.id }, data: { status: 'IN_PROGRESS' } });
+  await post('/action-items/' + staffTask.id + '/submit-review', { note: 'Completed the sample task.' }, { auth: viewer.accessToken });
+  const review = await prisma.notification.findFirstOrThrow({ where: { organisationId: org, entityId: staffTask.id, type: 'TASK_REVIEW_REQUESTED' } });
+  await delivery.dispatch(org, 10);
+  check(review.userId === owner.user.id && (await prisma.notificationDelivery.findUniqueOrThrow({ where: { notificationId: review.id } })).status === 'SENT', 'A task review request goes to the assigned manager by email');
+  await ok('/action-items/' + staffTask.id + '/review', { method: 'PATCH', body: { decision: 'RETURNED', note: 'Please add the missing sample evidence.' } });
+  const returned = await prisma.notification.findFirstOrThrow({ where: { organisationId: org, entityId: staffTask.id, type: 'TASK_REVIEW_RETURNED' } });
+  await delivery.dispatch(org, 10);
+  check(returned.userId === viewer.user.id && (await prisma.notificationDelivery.findUniqueOrThrow({ where: { notificationId: returned.id } })).status === 'SENT', 'Returned work is emailed to its assigned teammate, not the rest of the company');
   console.log('PASS: ' + checks + ' notification delivery API/PostgreSQL checks; all provider calls were intercepted in-process.');
 } finally {
   try { for (const id of organisations) await prisma.organisation.delete({ where: { id } }); for (const user of users) await prisma.user.delete({ where: { id: user.id } }); }

@@ -4,8 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { api, json } from '@/lib/api';
 import { workTabForEntity, workKindForEntity, type OpenWork, type WorkTarget } from '@/lib/work-links';
 
-type Notification = { id: string; title: string; body: string; entityType: string | null; entityId: string | null; readAt: string | null; createdAt: string };
-type Inbox = { notifications: Notification[]; unreadCount: number; pagination: { page: number; pageSize: number; total: number } };
+type Notification = { id: string; title: string; body: string; entityType: string | null; entityId: string | null; readAt: string | null; acknowledgedAt?: string | null; requiresAcknowledgement?: boolean; createdAt: string };
+type Inbox = { notifications: Notification[]; unreadCount: number; awaitingAcknowledgement?: number; pagination: { page: number; pageSize: number; total: number } };
 
 export default function NotificationsPanel({ organisationId, token, revision, focusRecordId, onChanged, onNavigate }: {
   organisationId: string; token: string; revision: number; focusRecordId?: string;
@@ -34,21 +34,22 @@ export default function NotificationsPanel({ organisationId, token, revision, fo
     if (focusRecordId) document.getElementById(`notification-record-${focusRecordId}`)?.focus();
   }, [data, focusRecordId]);
 
-  async function act(notification: Notification | null, open = false) {
+  async function act(notification: Notification | null, mode: 'read' | 'open' | 'acknowledge' = 'read') {
     if (busy) return;
     const currentScope = scope;
     setBusy(notification?.id || 'all'); setNotice('');
     try {
       let target: WorkTarget | null = null;
-      if (open && notification) {
+      if (mode === 'open' && notification) {
         const resolved = await api<{ available: boolean; target: WorkTarget | null }>(`/notifications/${notification.id}/target`, {}, organisationId, token);
         target = resolved.available ? resolved.target : null;
         if (!target || !workTabForEntity(target.entityType)) throw new Error('This update has no available linked record.');
       }
-      await api(notification ? `/notifications/${notification.id}/read` : '/notifications/read-all', json(notification ? 'PATCH' : 'POST', {}), organisationId, token);
+      await api(notification ? `/notifications/${notification.id}/${mode === 'acknowledge' ? 'acknowledge' : 'read'}` : '/notifications/read-all', json(notification ? 'PATCH' : 'POST', {}), organisationId, token);
       if (scopeRef.current !== currentScope) return;
       try { await onChanged(); } catch { if (scopeRef.current === currentScope) { setRetry(value => value + 1); setNotice('Read status saved. Refresh the workspace to update its summary.'); } }
       if (scopeRef.current !== currentScope) return;
+      if (mode === 'acknowledge') setNotice('Acknowledgement saved.');
       if (target) onNavigate(workTabForEntity(target.entityType)!, target.entityType === 'PersonalTracker' ? undefined : target.entityId, target.productId, target.entityType === 'PersonalTracker' ? target.entityId : target.trackerId, workKindForEntity(target.entityType));
     } catch (error) { if (scopeRef.current === currentScope) setNotice(error instanceof Error ? error.message : 'Could not open this update.'); }
     finally { if (scopeRef.current === currentScope) setBusy(''); }
@@ -60,9 +61,9 @@ export default function NotificationsPanel({ organisationId, token, revision, fo
     {notice && <p className="alert" role="status">{notice}</p>}
     {error && <div className="alert error" role="alert">{error}<button className="secondary" onClick={() => setRetry(value => value + 1)}>Try again</button></div>}
     {!data && !error && <p role="status">Loading updates…</p>}
-    {data && <><p className="small-text">{data.unreadCount} unread · {data.pagination.total} updates</p><div className="panel compact-list">{data.notifications.map(notification => <article id={`notification-record-${notification.id}`} tabIndex={-1} className={`compact-item ${focusRecordId === notification.id ? 'record-focused' : ''}`} key={notification.id}>
-      <span className={`priority-dot ${notification.readAt ? '' : 'urgent'}`} /><div className="work-item-copy"><b>{notification.title}</b><small>{notification.body} · {new Date(notification.createdAt).toLocaleString()}</small></div>
-      <div className="row-actions">{notification.entityId && notification.entityType && workTabForEntity(notification.entityType) && <button className="text-button" disabled={!!busy} onClick={() => act(notification, true)}>Open record</button>}{!notification.readAt && <button className="text-button" disabled={!!busy} onClick={() => act(notification)}>Mark read</button>}</div>
+    {data && <><p className="small-text">{data.unreadCount} unread · {data.pagination.total} updates{data.awaitingAcknowledgement ? ` · ${data.awaitingAcknowledgement} to acknowledge` : ''}</p><div className="panel compact-list">{data.notifications.map(notification => <article id={`notification-record-${notification.id}`} tabIndex={-1} className={`compact-item ${focusRecordId === notification.id ? 'record-focused' : ''}`} key={notification.id}>
+      <span className={`priority-dot ${notification.readAt ? '' : 'urgent'}`} /><div className="work-item-copy"><b>{notification.title}</b><small>{notification.body} · {new Date(notification.createdAt).toLocaleString()}</small>{notification.requiresAcknowledgement&&<small>{notification.acknowledgedAt?'Acknowledged':'Acknowledgement needed'}</small>}</div>
+      <div className="row-actions">{notification.entityId && notification.entityType && workTabForEntity(notification.entityType) && <button className="text-button" disabled={!!busy} onClick={() => act(notification, 'open')}>Open record</button>}{!notification.readAt && <button className="text-button" disabled={!!busy} onClick={() => act(notification)}>Mark read</button>}{notification.requiresAcknowledgement&&!notification.acknowledgedAt&&<button className="secondary small" disabled={!!busy} onClick={() => act(notification, 'acknowledge')}>Acknowledge</button>}</div>
     </article>)}{!data.notifications.length && <p className="empty-line">You’re all caught up. No notifications yet.</p>}</div>
     {pages > 1 && <nav className="release-work-pages" aria-label="Notification pages"><button className="secondary" disabled={page <= 1 || !!busy} onClick={() => setPage(value => value - 1)}>Previous updates</button><span>Page {page} of {pages}</span><button className="secondary" disabled={page >= pages || !!busy} onClick={() => setPage(value => value + 1)}>Next updates</button></nav>}</>}
   </section>;

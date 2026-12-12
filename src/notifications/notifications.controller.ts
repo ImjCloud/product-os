@@ -1,9 +1,10 @@
-import { Body, Controller, Get, NotFoundException, Param, Patch, Post, Query, Req, UseGuards, BadRequestException } from '@nestjs/common';
+import { Body, Controller, Get, NotFoundException, Param, Patch, Post, Query, ForbiddenException, Req, UseGuards, BadRequestException } from '@nestjs/common';
 import { Prisma, Notification } from '@prisma/client';
 import { z } from 'zod';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
 import { assertCanWrite } from '../auth/roles';
+import { ACKNOWLEDGEMENT_TYPES, needsAcknowledgement } from './project-alerts';
 import { IMPORTANT_NOTIFICATION_TYPES } from '../notification-delivery/notification-email';
 import { notificationPage, NOTIFICATION_TARGET_TYPES, resolveNotificationTarget, visibleNotificationSql } from './notification-access';
 
@@ -44,7 +45,7 @@ export class NotificationsController {
       if (!item) throw new NotFoundException('The linked record is no longer available.');
       const target = await resolveNotificationTarget(tx, organisationId, userId, item.entityType, item.entityId);
       if (item.entityType && (NOTIFICATION_TARGET_TYPES as readonly string[]).includes(item.entityType) && !target) throw new NotFoundException('The linked record is no longer available.');
-      return { available: Boolean(target), target };
+      return { available: Boolean(target), target, acknowledgementNeeded: needsAcknowledgement(item.type) && !item.acknowledgedAt };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
@@ -56,6 +57,46 @@ export class NotificationsController {
       WHERE n.id = ${id} AND ${visibleNotificationSql(organisationId, userId)} RETURNING n.*
     `);
     if (!item) throw new NotFoundException('Notification not found.');
+    return item;
+  }
+
+  @Get('projects/:productId/acknowledgements')
+  async projectAcknowledgements(@Req() req: AuthenticatedRequest, @Param('productId') productId: string) {
+    const { organisationId, userId, businessRole } = req.organisationMembership!;
+    if (businessRole !== 'PROJECT_MANAGER') throw new ForbiddenException('Only the assigned project manager can view project acknowledgements.');
+    return this.prisma.$transaction(async tx => {
+      const project = await tx.product.findFirst({
+        where: { id: productId, organisationId, archivedAt: null, projectManagerId: userId }, select: { id: true },
+      });
+      if (!project) throw new ForbiddenException('Only the assigned project manager can view project acknowledgements.');
+      return tx.$queryRaw(Prisma.sql`
+        SELECT n.id, n.title, COALESCE(u.name, 'Team member') AS "recipientName",
+          n."createdAt", n."acknowledgedAt", d.status AS "emailStatus"
+        FROM "Notification" n JOIN "User" u ON u.id = n."userId"
+        JOIN "Membership" m ON m."organisationId" = n."organisationId" AND m."userId" = n."userId"
+        LEFT JOIN "NotificationDelivery" d ON d."notificationId" = n.id
+        WHERE n."organisationId" = ${organisationId} AND n.type IN (${Prisma.join(ACKNOWLEDGEMENT_TYPES)})
+          AND NOT m."companySetupOnly" AND m.role <> 'ROLE_ADMIN'
+          AND ((n."entityType" = 'Product' AND n."entityId" = ${productId})
+            OR (n."entityType" = 'ActionItem' AND EXISTS (
+              SELECT 1 FROM "ActionItem" a WHERE a.id = n."entityId"
+                AND a."organisationId" = ${organisationId} AND a."productId" = ${productId} AND a.visibility = 'SHARED'
+            )))
+        ORDER BY n."createdAt" DESC, n.id DESC LIMIT 25
+      `);
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
+  @Patch(':notificationId/acknowledge')
+  async acknowledge(@Req() req: AuthenticatedRequest, @Param('notificationId') id: string) {
+    const { organisationId, userId } = req.organisationMembership!;
+    const [item] = await this.prisma.$queryRaw<Notification[]>(Prisma.sql`
+      UPDATE "Notification" n SET "readAt" = COALESCE(n."readAt", CURRENT_TIMESTAMP),
+        "acknowledgedAt" = COALESCE(n."acknowledgedAt", CURRENT_TIMESTAMP)
+      WHERE n.id = ${id} AND n.type IN (${Prisma.join(ACKNOWLEDGEMENT_TYPES)})
+        AND ${visibleNotificationSql(organisationId, userId)} RETURNING n.*
+    `);
+    if (!item) throw new NotFoundException('Acknowledgement is not available for this notification.');
     return item;
   }
 

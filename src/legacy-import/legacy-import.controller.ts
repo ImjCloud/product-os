@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, Post, Req, UseGuards, ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { OrganisationGuard, AuthenticatedRequest } from '../auth/organisation.guard';
-import { assertCanWrite } from '../auth/roles';
+import { assertCanStartProject } from '../auth/roles';
 import { PrismaService } from '../database/prisma.service';
 import { legacyMaps, normaliseLegacyState, previewLegacyState } from './legacy-import.mapper';
 
@@ -16,7 +16,7 @@ export class LegacyImportController {
   }
 
   @Post('commit') async commit(@Req() req: AuthenticatedRequest, @Body() body: unknown) {
-    assertCanWrite(req);
+    assertCanStartProject(req);
     let state; try { state = normaliseLegacyState(body); } catch (e) { throw new BadRequestException(e instanceof Error ? e.message : 'Invalid legacy export.'); }
     const org = req.organisationMembership!.organisationId;
     const actor = req.organisationMembership!.userId;

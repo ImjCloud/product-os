@@ -1,3 +1,4 @@
+import { notifyProjectParticipants } from '../notifications/project-alerts';
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, NotFoundException, Param, Patch, Req, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import { PrismaService } from '../database/prisma.service';
@@ -85,6 +86,10 @@ export class ProjectManagerController {
           title: 'Project assigned to you', body: project.name,
           entityType: 'Product', entityId: productId,
         },
+      });
+      await notifyProjectParticipants(tx, organisationId, productId, parsed.data.projectManagerId, [userId, parsed.data.projectManagerId], {
+        type: 'PROJECT_LEAD_CHANGED', title: 'Project lead updated', body: 'Open the project to see who now leads delivery.',
+        entityType: 'Product', entityId: productId,
       });
       return { productId, projectManagerId: updated.projectManagerId, manager: assignee.user, changed: true };
     });

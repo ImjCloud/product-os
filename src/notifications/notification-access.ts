@@ -1,4 +1,5 @@
 import { Prisma, Notification } from '@prisma/client';
+import { ACKNOWLEDGEMENT_TYPES, needsAcknowledgement } from './project-alerts';
 import { visibleEvidenceSql } from '../evidence/evidence-access';
 import { visibleActionItemFilter } from '../action-items/action-item-access';
 import { visiblePersonalActionFilter, visiblePersonalTrackerFilter } from '../personal-tracking/personal-tracking-access';
@@ -64,9 +65,9 @@ export async function notificationPage(db: Db, organisationId: string, userId: s
   const where = Prisma.sql`${visibleNotificationSql(organisationId, userId)} ${unreadOnly ? Prisma.sql`AND n."readAt" IS NULL` : Prisma.empty}`;
   const [notifications, [counts]] = await Promise.all([
     db.$queryRaw<Notification[]>(Prisma.sql`SELECT n.* FROM "Notification" n WHERE ${where} ORDER BY n."createdAt" DESC, n.id DESC LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`),
-    db.$queryRaw<{ total: number; unread: number }[]>(Prisma.sql`SELECT count(*)::integer AS total, count(*) FILTER (WHERE n."readAt" IS NULL)::integer AS unread FROM "Notification" n WHERE ${where}`),
+    db.$queryRaw<{ total: number; unread: number; awaitingAcknowledgement: number }[]>(Prisma.sql`SELECT count(*)::integer AS total, count(*) FILTER (WHERE n."readAt" IS NULL)::integer AS unread, count(*) FILTER (WHERE n."acknowledgedAt" IS NULL AND n.type IN (${Prisma.join(ACKNOWLEDGEMENT_TYPES)}))::integer AS "awaitingAcknowledgement" FROM "Notification" n WHERE ${where}`),
   ]);
-  return { notifications, pagination: { page, pageSize, total: counts.total }, unreadCount: counts.unread };
+  return { notifications: notifications.map(item => ({ ...item, requiresAcknowledgement: needsAcknowledgement(item.type) })), awaitingAcknowledgement: counts.awaitingAcknowledgement, pagination: { page, pageSize, total: counts.total }, unreadCount: counts.unread };
 }
 
 /** Target metadata is resolved under current record access; stored notification text is never treated as a URL. */

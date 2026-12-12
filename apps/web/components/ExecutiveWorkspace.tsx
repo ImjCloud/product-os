@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { OrganisationMembership, User } from '@/lib/types';
 import { api, json } from '@/lib/api';
 import ExecutiveClientsPanel from './ExecutiveClientsPanel';
+import ExecutiveClientDirectory from './ExecutiveClientDirectory';
 import ExecutiveOverviewPanel from './ExecutiveOverviewPanel';
 import ClientProfilePanel from './ClientProfilePanel';
 import ProjectDocumentsPanel from './ProjectDocumentsPanel';
@@ -33,6 +34,7 @@ export default function ExecutiveWorkspace({ user, token, organisationId, member
 }) {
   const [view, setView] = useState<View>({ kind: 'clients' });
   const [notice, setNotice] = useState('');
+  const selectedMembership=memberships.find(member=>member.organisation.id===organisationId);
   const otherWorkspaces = memberships.filter(membership => !hasExecutiveWorkspace(membership));
   const client = view.kind === 'clients' ? null : memberships.find(membership =>
     membership.organisation.id === view.organisationId && hasExecutiveWorkspace(membership),
@@ -68,7 +70,10 @@ export default function ExecutiveWorkspace({ user, token, organisationId, member
       {approvalNotice}
       {notice && <p className="alert success" role="status">{notice}</p>}
       {view.kind === 'clients'
-        ? <ExecutiveClientsPanel token={token} onOpenClient={id => openClient('client', id)} onOpenProjects={id => openClient('delivery', id)} />
+        ? <>
+          {selectedMembership?.organisation.isPersonal===false&&<ExecutiveClientDirectory key={organisationId} organisationId={organisationId} organisationName={selectedMembership.organisation.name} token={token} canWrite={['OWNER','ADMIN','PRODUCT_MANAGER','CONTRIBUTOR'].includes(selectedMembership.role)}/>}
+          <ExecutiveClientsPanel token={token} onOpenClient={id => openClient('client', id)} onOpenProjects={id => openClient('delivery', id)} />
+        </>
         : <>
           <nav aria-label="Executive navigation" className="executive-navigation">
             <button type="button" className="secondary" onClick={() => setView({ kind: 'clients' })}>All clients</button>

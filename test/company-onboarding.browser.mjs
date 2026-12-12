@@ -201,6 +201,83 @@ try {
   await approvedCeoHome.getByRole('heading',{name:'Executive dashboard',exact:true,level:1}).waitFor();
   check(await approvedCeoHome.getByText(/assigned you the CEO role/).isVisible(),'Normal sign-in opens the executive dashboard with its private role notice.');
   check(await prisma.notification.count({where:{organisationId:companyId,type:'COMPANY_JOIN_APPROVED'}})===2,'Each approved teammate receives one in-app notification.');
+  check(await approvedStaffHome.getByRole('heading',{name:'No tasks assigned yet',exact:true}).isVisible(),'Staff see an assigned-work empty state.');
+  check(await approvedStaffHome.getByRole('region',{name:'Staff welcome',exact:true}).getByRole('heading',{name:'Welcome, Sample staff',exact:true}).isVisible(),'Staff see their name and role after dismissing the approval notice.');
+  check(await approvedStaffHome.getByRole('button',{name:/New project|Create project/}).count()===0,'Staff are not prompted to create a project.');
+  check((await request('/products','POST',{name:'Not for staff'},staff.accessToken,companyId)).status===403,'Staff cannot create projects by calling the project service.');
+  const passwordHash = (await prisma.user.findUniqueOrThrow({where:{id:staff.user.id},select:{passwordHash:true}})).passwordHash;
+  for(const [sample, role, label] of [['analyst','BUSINESS_ANALYST','Business Analyst'],['manager','PROJECT_MANAGER','Project Manager']]){
+    const details=credentials(sample);
+    const member=await prisma.user.create({data:{email:details.email,name:details.name,passwordHash}});
+    await prisma.membership.create({data:{organisationId:companyId,userId:member.id,role:'CONTRIBUTOR',businessRole:role}});
+    const rolePage=await homeSignIn(sample);
+    await rolePage.getByRole('region',{name:label+' welcome',exact:true}).getByRole('heading',{name:'Welcome, '+details.name,exact:true}).waitFor();
+    if(role==='PROJECT_MANAGER'){
+      check(await rolePage.getByRole('heading',{name:'No projects to manage yet',exact:true}).isVisible(),'Manager sees a management-specific empty state.');
+    } else {
+      check(await rolePage.getByRole('heading',{name:'Create your first project',exact:true}).isVisible(),'Analyst sees the project setup next step.');
+    }
+  }
+  const directory=approvedCeoHome.getByRole('region',{name:'Client directory',exact:true});
+  await directory.getByRole('button',{name:'Add client',exact:true}).click();
+  await directory.getByLabel('Client name',{exact:true}).fill('Sample Noma Services');
+  await directory.getByLabel('Contact name',{exact:true}).fill('Sample Lee');
+  await directory.getByLabel('Contact email',{exact:true}).fill('sample-lee@example.test');
+  await directory.getByRole('button',{name:'Save client',exact:true}).click();
+  await directory.getByText('Client added.',{exact:true}).waitFor();
+  await directory.getByRole('button',{name:'Edit client Sample Noma Services',exact:true}).click();
+  await directory.getByLabel('Phone',{exact:true}).fill('+234 800 000 1111');
+  await directory.getByRole('button',{name:'Save client',exact:true}).click();
+  await directory.getByText('Client details updated.',{exact:true}).waitFor();
+  await approvedCeoHome.reload();
+  await directory.getByText('+234 800 000 1111',{exact:true}).waitFor();
+  check(await directory.getByText('Sample Noma Services',{exact:true}).isVisible(),'Executive can create and update a company client, with details persisted after reload.');
+  check((await request('/executive/client-directory','GET',undefined,staff.accessToken,companyId)).status===403,'Staff cannot read the executive client directory.');
+  const ceoLogin=(await request('/auth/login','POST',{email:exec.email,password:exec.password})).data;
+  check((await request('/executive/client-directory','POST',{name:' sample noma services '},ceoLogin.accessToken,companyId)).status===409,'Duplicate client names are prevented within a company.');
+  check((await request('/executive/client-directory','GET',undefined,ceoLogin.accessToken,personal.id)).status===403,'Client directory access follows the selected company membership.');
+  await prisma.membership.update({where:{organisationId_userId:{organisationId:personal.id,userId:personalUser.user.id}},data:{businessRole:'CEO'}});
+  check((await request('/executive/client-directory','GET',undefined,personalUser.accessToken,personal.id)).status===403,'A personal workspace cannot open a company client directory even with an executive job label.');
+
+
+  await directory.getByRole('button',{name:'Opportunities for Sample Noma Services',exact:true}).click();
+  const pipeline = directory.getByRole('region',{name:'Opportunities for Sample Noma Services',exact:true});
+  await pipeline.getByText('No opportunities for this client yet.',{exact:true}).waitFor();
+  for (const name of ['Discovery engagement', 'Portal rollout']) {
+    await pipeline.getByRole('button',{name:'Add opportunity',exact:true}).click();
+    await pipeline.getByLabel('Opportunity name',{exact:true}).fill(name);
+    await pipeline.getByLabel(/Summary/).fill('Potential work, not yet in delivery.');
+    await pipeline.getByRole('button',{name:'Save opportunity',exact:true}).click();
+    await pipeline.getByText('Opportunity added.',{exact:true}).waitFor();
+  }
+  await pipeline.getByRole('button',{name:'Edit opportunity Portal rollout',exact:true}).click();
+  await pipeline.getByLabel('Opportunity name',{exact:true}).fill('Client portal rollout');
+  await pipeline.getByRole('button',{name:'Save opportunity',exact:true}).click();
+  await pipeline.getByText('Opportunity updated.',{exact:true}).waitFor();
+  await approvedCeoHome.reload();
+  await directory.getByRole('button',{name:'Opportunities for Sample Noma Services',exact:true}).click();
+  await pipeline.getByText('Client portal rollout',{exact:true}).waitFor();
+  check((await pipeline.getByRole('listitem').allTextContents()).map(row=>row.split('Potential')[0]).join(',')==='Client portal rollout,Discovery engagement','Executive can create and edit opportunities; newest appears first after reload.');
+  const prismaClient = await prisma.clientDirectoryEntry.findFirstOrThrow({where:{organisationId:companyId}});
+  const oppPath = '/executive/client-directory/'+prismaClient.id+'/opportunities';
+  check((await request(oppPath,'GET',undefined,staff.accessToken,companyId)).status===403,'Staff cannot list client opportunities.');
+  check((await request(oppPath,'GET',undefined,personalUser.accessToken,personal.id)).status===403,'Personal workspaces cannot access company opportunities.');
+  check((await request(oppPath,'POST',{name:'Not approved',projectManagerId:'ignored'},ceoLogin.accessToken,companyId)).status===400,'Unknown assignment fields are rejected.');
+  check((await request('/executive/client-directory/missing/opportunities','POST',{name:'Not approved'},ceoLogin.accessToken,companyId)).status===404,'The client must belong to the selected company.');
+  const otherCompany = await prisma.organisation.create({data:{slug:'other-client-company-'+tag,name:'Other Client Company'}});
+  await prisma.membership.create({data:{organisationId:otherCompany.id,userId:ceoLogin.user.id,role:'CONTRIBUTOR',businessRole:'CEO'}});
+  check((await request(oppPath,'GET',undefined,ceoLogin.accessToken,otherCompany.id)).status===404,'Executive access does not cross companies.');
+  check((await request(oppPath,'POST',{name:'Cross-company opportunity'},ceoLogin.accessToken,otherCompany.id)).status===404,'Executive cannot create opportunities on another company’s client.');
+  await prisma.membership.update({where:{organisationId_userId:{organisationId:otherCompany.id,userId:ceoLogin.user.id}},data:{role:'VIEWER'}});
+  check((await request('/executive/client-directory','GET',undefined,ceoLogin.accessToken,otherCompany.id)).status===200,'Read-only executives retain access to their company client list.');
+  check((await request(oppPath,'POST',{name:'Read-only opportunity'},ceoLogin.accessToken,otherCompany.id)).status===403,'Read-only executives cannot create opportunities.');
+  const saved = await prisma.clientOpportunity.findFirstOrThrow({where:{organisationId:companyId,name:'Client portal rollout'}});
+  const otherClient = await request('/executive/client-directory','POST',{name:'Unrelated client'},ceoLogin.accessToken,companyId);
+  check(otherClient.status===201,'Executive can add a second client.');
+  check((await request('/executive/client-directory/'+otherClient.data.id+'/opportunities/'+saved.id,'PATCH',{name:'Wrong client'},ceoLogin.accessToken,companyId)).status===404,'Opportunity edits must match the correct client.');
+  check(await prisma.auditLog.count({where:{organisationId:companyId,entityType:'ClientOpportunity'}})===3,'Opportunity creates and edits have audit entries.');
+  check(await prisma.product.count({where:{organisationId:companyId}})===0,'Recording an opportunity does not create work.');
+
   console.log('Separate CEO and staff screens verified.');
   check((await request('/organisations','GET',undefined,staff.accessToken)).data.length===1,'The staff account belongs only to the approved company workspace.');
   check((await request('/organisations','POST',{kind:'personal',name:'Approved blocked '+tag},staff.accessToken)).status===403,'An approved company email cannot create a personal workspace.');

@@ -8,3 +8,10 @@ export function assertCanWrite(req: AuthenticatedRequest): void {
     throw new ForbiddenException('Your organisation role cannot make changes.');
   }
 }
+
+export function assertCanStartProject(req: AuthenticatedRequest): void {
+  assertCanWrite(req);
+  if (req.organisationMembership?.businessRole === 'STAFF') {
+    throw new ForbiddenException('Staff receive assigned work and cannot create projects.');
+  }
+}

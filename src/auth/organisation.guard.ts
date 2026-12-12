@@ -4,7 +4,7 @@ import { BearerAuthGuard } from './bearer-auth.guard';
 export interface AuthenticatedRequest {
   user?: { sub?: string };
   headers: Record<string, string | string[] | undefined>;
-  organisationMembership?: { organisationId: string; role: string; userId: string; companySetupOnly?: boolean };
+  organisationMembership?: { organisationId: string; role: string; userId: string; companySetupOnly?: boolean; businessRole?: string | null };
 }
 @Injectable()
 export class OrganisationGuard implements CanActivate {
@@ -20,7 +20,7 @@ export class OrganisationGuard implements CanActivate {
     if (!organisationId) throw new ForbiddenException('Select an organisation.');
     const membership = await this.prisma.membership.findUnique({
       where: { organisationId_userId: { organisationId, userId } },
-      select: { organisationId: true, userId: true, role: true, companySetupOnly: true },
+      select: { organisationId: true, userId: true, role: true, companySetupOnly: true, businessRole: true },
     });
     if (!membership) throw new ForbiddenException('You are not a member of this organisation.');
     // ROLE_ADMIN is restricted to explicitly annotated directory / job-function routes.

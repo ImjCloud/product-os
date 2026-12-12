@@ -45,3 +45,10 @@ A complete migration chain is not included in the current source archive. Build 
 The Next.js application lives in `apps/web` and is included as the `web` service in Docker Compose. It listens on port 3001 and calls the API URL supplied at build time through `NEXT_PUBLIC_API_URL` (default `http://localhost:3000/api`). Set `CORS_ORIGINS` to the browser-visible origin of the web app. For production, use HTTPS and set `NEXT_PUBLIC_API_URL` to the public API origin before building the web image.
 
 The current UI stores the short-lived bearer token in `sessionStorage`. Do not treat this as a final production authentication architecture. Implement an HttpOnly, Secure, SameSite cookie session with CSRF protection before production use.
+
+### Project notification email preflight
+
+- Notifications remain available in-app without a mail provider. To turn email on, use a verified sending domain and sender, a stable HTTPS app URL, and a recurring authenticated runner for `GET /api/internal/notifications/deliver`. Configure `RESEND_API_KEY`, `NOTIFICATION_FROM`, `APP_PUBLIC_URL`, `CRON_SECRET` and `NOTIFICATION_DELIVERY_INTERVAL_MINUTES` in the intended environment only. The runner interval must match the configured minutes. Keep the delivery secret and the provider key out of source and logs.
+- The email recipient must have verified their address and enabled important updates for that workspace. Test an approved sample inbox before enabling the sender for a pilot. Check the real inbox and the sign-in link, not only the provider response. A provider acceptance is neither a delivery receipt nor an acknowledgement.
+- Assignment, review and blocker events are addressed by the workflow. Material lead/release changes go to the current lead and shared-task assignees, not every workspace member. The sender rechecks eligibility and record visibility; email does not contain project or task text.
+- On critical alerts, **Mark read** and **Acknowledge** are separate. The assigned project manager can review the latest 25 acknowledgement receipts on project Overview. The receipt shows provider acceptance separately from the recipient’s explicit acknowledgement.

@@ -11,7 +11,7 @@ describe('Project manager handoff', () => {
   beforeEach(() => {
     tx = {
       $queryRaw: jest.fn().mockResolvedValue([{ id: productId }]),
-      membership: { findUnique: jest.fn().mockResolvedValueOnce({ businessRole: 'BUSINESS_ANALYST' }).mockResolvedValueOnce({
+      membership: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn().mockResolvedValueOnce({ businessRole: 'BUSINESS_ANALYST' }).mockResolvedValueOnce({
         businessRole: 'PROJECT_MANAGER', role: 'PRODUCT_MANAGER', user: { id: 'pm-a', name: 'Project Manager', email: 'pm@example.test' },
       }) },
       product: {
@@ -20,7 +20,7 @@ describe('Project manager handoff', () => {
       },
       approvalRequest: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       auditLog: { create: jest.fn().mockResolvedValue({ id: 'audit-a' }) },
-      notification: { create: jest.fn().mockResolvedValue({ id: 'note-a' }) },
+      notification: { create: jest.fn().mockResolvedValue({ id: 'note-a' }), createMany: jest.fn() },
     };
     db = {
       $transaction: jest.fn((fn: any) => fn(tx)),

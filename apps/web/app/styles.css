@@ -5159,3 +5159,41 @@ textarea {
   .company-owner-roster td select { max-width: min(100%, 180px); }
   .company-owner-roster td .row-actions { margin: 0; }
 }
+
+
+.role-welcome {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: clamp(16px, 3vw, 24px);
+  margin-bottom: 16px;
+  border: 1px solid var(--role-line);
+  border-radius: 16px;
+  color: var(--role-ink);
+  background: var(--role-bg);
+}
+.role-welcome--analyst { --role-bg: #e7effb; --role-line: #bed0e9; --role-ink: #284a75; }
+.role-welcome--manager { --role-bg: #e2f1eb; --role-line: #afd3c5; --role-ink: #195549; }
+.role-welcome--staff { --role-bg: #eeeaf7; --role-line: #cdc1e3; --role-ink: #513b78; }
+.role-welcome-icon { display: grid; flex: 0 0 38px; height: 38px; place-items: center; border-radius: 10px; background: #ffffffa8; }
+.role-welcome-label { font-size: 12px; font-weight: 750; }
+.role-welcome h2 { color: var(--text); margin: 2px 0 4px; font-size: clamp(20px, 4vw, 28px); line-height: 1.2; overflow-wrap: anywhere; }
+.role-welcome p { margin: 0; }
+.sidebar-job-function { font-weight: 700; }
+
+.role-welcome-label { display: inline-flex; align-items: center; gap: 5px; }
+.role-welcome-label .ui-icon { width: 15px; height: 15px; }
+@media (prefers-reduced-motion: no-preference) {
+  .role-welcome-label .ui-icon { animation: role-greeting-spark .65s ease-out both; }
+  @keyframes role-greeting-spark {
+    from { opacity: .55; transform: scale(.75) rotate(-15deg); }
+    60% { opacity: 1; transform: scale(1.18) rotate(8deg); }
+    to { opacity: 1; transform: none; }
+  }
+}
+
+.executive-client-directory .panel-head h2 { margin: 3px 0 5px; overflow-wrap: anywhere; }
+.executive-client-directory .panel-head .primary { display: inline-flex; align-items: center; gap: 6px; }
+.client-directory-form { margin-bottom: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.client-directory-form h3, .client-directory-form .row-actions { margin: 0; }
+.client-directory-form fieldset { min-width: 0; border: 0; margin: 0; padding: 0; }

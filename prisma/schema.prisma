@@ -129,6 +129,7 @@ model Organisation {
   joinTokenExpiresAt        DateTime?
   joinRequests              OrganisationJoinRequest[]
   clientProfile             ClientProfile?
+  clients                   ClientDirectoryEntry[]
   memberships               Membership[]
   products                  Product[]
   feedback                  Feedback[]
@@ -175,6 +176,39 @@ model Organisation {
   conversationMessages      ConversationMessage[]
   conversationParticipants  ConversationParticipant[]
   notificationPreferences   NotificationPreference[]
+}
+
+model ClientDirectoryEntry {
+  id                    String       @id @default(cuid())
+  organisationId        String
+  name                  String
+  nameKey               String
+  contactName           String       @default("")
+  email                 String       @default("")
+  phone                 String       @default("")
+  website               String       @default("")
+  relationshipStartedAt DateTime?
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  organisation          Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  opportunities         ClientOpportunity[]
+
+  @@unique([organisationId, nameKey])
+  @@unique([organisationId, id])
+}
+
+model ClientOpportunity {
+  id             String               @id @default(cuid())
+  organisationId String
+  clientId       String
+  name           String
+  summary        String               @default("") @db.Text
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  client         ClientDirectoryEntry @relation(fields: [organisationId, clientId], references: [organisationId, id], onDelete: Cascade)
+
+  @@index([organisationId, clientId, createdAt, id])
 }
 
 model ClientProfile {
@@ -693,6 +727,7 @@ model Notification {
   entityType     String?
   entityId       String?
   readAt         DateTime?
+  acknowledgedAt DateTime?
   createdAt      DateTime     @default(now())
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
