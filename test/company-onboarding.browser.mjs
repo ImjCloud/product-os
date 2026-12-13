@@ -289,7 +289,7 @@ try {
   const executiveTiles = approvedCeoHome.locator('.executive-overview-tiles');
   await executiveTiles.getByRole('button',{name:/Active projects 1/}).waitFor();
   const executiveNav = approvedCeoHome.getByRole('navigation',{name:'Executive workspace',exact:true});
-  check((await executiveNav.getByRole('button').allTextContents()).join('|')==='Overview|Clients|Opportunities|Updates|Private chat','Executive sidebar contains only executive destinations.');
+  check((await executiveNav.getByRole('button').allTextContents()).join('|')==='Overview|Clients|Opportunities|Updates|Private chat|Shared opportunities','Executive sidebar contains only executive destinations.');
   check(await executiveNav.getByRole('button',{name:'Overview',exact:true}).getAttribute('aria-current')==='page','Overview is selected at executive sign-in.');
   check((await request('/executive/delivery-overview','GET',undefined,staff.accessToken,companyId)).status===403,'Staff cannot read executive decision data.');
   const attention=approvedCeoHome.getByRole('region',{name:'Needs attention',exact:true});

@@ -147,7 +147,13 @@ function cellValue(cell: ExcelJS.Cell, header: string): string | number | undefi
 }
 
 export async function parseWorkbook(buffer: Buffer): Promise<ParsedWorkbook> {
-  const rows: WorkbookRow[] = [];
+  return parseWorkbookSheets(buffer, HEADERS, requiredHeaders, 'Include Requirements, Action Points or Comments & Feedback from the template.');
+}
+
+export async function parseWorkbookSheets<T extends string>(
+  buffer: Buffer, allowed: Record<T, readonly string[]>, required: Record<T, readonly string[]>, missing: string,
+): Promise<{ rows: Array<Omit<WorkbookRow, 'sheet'> & { sheet: T }>; issues: WorkbookIssue[] }> {
+  const rows: Array<Omit<WorkbookRow, 'sheet'> & { sheet: T }> = [];
   const issues: WorkbookIssue[] = [];
   const workbook = new ExcelJS.Workbook();
   try {
@@ -161,24 +167,24 @@ export async function parseWorkbook(buffer: Buffer): Promise<ParsedWorkbook> {
   let found = false;
   for (const sheet of workbook.worksheets) {
     if (sheet.name === 'Instructions') continue;
-    if (!Object.prototype.hasOwnProperty.call(HEADERS, sheet.name)) {
+    if (!Object.prototype.hasOwnProperty.call(allowed, sheet.name)) {
       if (sheet.actualRowCount) issues.push({ sheet: sheet.name, row: 1, column: '', message: 'Unknown sheet. Use the downloaded template sheet names.' });
       continue;
     }
     found = true;
-    const name = sheet.name as WorkbookSheet;
+    const name = sheet.name as T;
     const headers = new Map<number, string>();
     const seen = new Set<string>();
     sheet.getRow(1).eachCell((cell, col) => {
       try {
         const header = String(cellValue(cell, '') ?? '').trim();
         if (!header) return;
-        if (!(HEADERS[name] as readonly string[]).includes(header)) throw new Error(`Unknown column "${header}". Use the downloaded template headers.`);
+        if (!allowed[name].includes(header)) throw new Error(`Unknown column "${header}". Use the downloaded template headers.`);
         if (seen.has(header)) throw new Error(`Column "${header}" appears more than once.`);
         headers.set(col, header); seen.add(header);
       } catch (error) { issues.push({ sheet: name, row: 1, column: cell.address, message: (error as Error).message }); }
     });
-    for (const header of requiredHeaders[name]) if (!seen.has(header)) issues.push({ sheet: name, row: 1, column: header, message: `Missing required column "${header}".` });
+    for (const header of required[name]) if (!seen.has(header)) issues.push({ sheet: name, row: 1, column: header, message: `Missing required column "${header}".` });
     sheet.eachRow((row, rowNumber) => {
       if (rowNumber === 1 || !row.hasValues) return;
       // Preserve explicit blanks so an exported optional value can be cleared;
@@ -199,7 +205,7 @@ export async function parseWorkbook(buffer: Buffer): Promise<ParsedWorkbook> {
       if (hasValue) rows.push({ sheet: name, row: rowNumber, values });
     });
   }
-  if (!found) issues.push({ sheet: 'Workbook', row: 0, column: '', message: 'Include Requirements, Action Points or Comments & Feedback from the template.' });
+  if (!found) issues.push({ sheet: 'Workbook', row: 0, column: '', message: missing });
   if (rows.length > MAX_WORKBOOK_ROWS) issues.push({ sheet: 'Workbook', row: 0, column: '', message: `Import at most ${MAX_WORKBOOK_ROWS} populated rows across all data sheets at a time.` });
   return { rows, issues };
 }

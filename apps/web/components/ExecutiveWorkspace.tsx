@@ -12,6 +12,7 @@ import MicrosoftButton from './MicrosoftButton';
 import ExecutiveProjectConversations from './ExecutiveProjectConversations';
 import ExecutiveProjectTeam from './ExecutiveProjectTeam';
 import NotificationsPanel from './NotificationsPanel';
+import PrivateOpportunitiesPanel from './PrivateOpportunitiesPanel';
 import PrivateChatPanel from './PrivateChatPanel';
 
 const functions = new Set(['CEO', 'CIO', 'EXECUTIVE']);
@@ -22,9 +23,10 @@ export function hasExecutiveWorkspace(membership?: OrganisationMembership) {
 const executiveNav = [
   ['overview', 'Overview', 'grid'], ['clients', 'Clients', 'users'],
   ['opportunities', 'Opportunities', 'spark'], ['updates', 'Updates', 'bell'], ['private-chat', 'Private chat', 'message'],
+  ['shared-opportunities', 'Shared opportunities', 'file'],
 ] as const satisfies ReadonlyArray<readonly [string, string, IconName]>;
 type View =
-  | { kind: 'overview' | 'clients' | 'opportunities' | 'updates' | 'private-chat' }
+  | { kind: 'overview' | 'clients' | 'opportunities' | 'updates' | 'private-chat' | 'shared-opportunities' }
   | { kind: 'client' | 'delivery'; organisationId: string }
   | { kind: 'documents' | 'team'; organisationId: string; projectId: string; projectName: string; archived: boolean; documentId?: string }
   | { kind: 'conversation'; organisationId: string; projectId: string; projectName: string; conversationId?: string };
@@ -59,7 +61,7 @@ export default function ExecutiveWorkspace({ user, token, organisationId, member
       <div className="executive-brand"><span className="brand-mark" aria-hidden="true">✦</span>Product OS</div>
       <div className="executive-workspace-name"><small>Executive workspace</small><strong>{selectedMembership?.organisation.name ?? 'Workspace'}</strong></div>
       <nav aria-label="Executive workspace" className="nav executive-rail-links">
-        {executiveNav.filter(([kind]) => kind !== 'private-chat' || selectedMembership?.organisation.isPersonal === false).map(([kind, label, icon]) => <button type="button" key={kind}
+        {executiveNav.filter(([kind]) => !['private-chat','shared-opportunities'].includes(kind) || selectedMembership?.organisation.isPersonal === false).map(([kind, label, icon]) => <button type="button" key={kind}
           aria-current={view.kind === kind ? 'page' : undefined} onClick={() => setView({ kind })}>
           <Icon name={icon} />{label}
         </button>)}
@@ -87,7 +89,9 @@ export default function ExecutiveWorkspace({ user, token, organisationId, member
     <main id="executive-main" tabIndex={-1} className="executive-content">
       {approvalNotice}
       {notice && <p className="alert success" role="status">{notice}</p>}
-      {view.kind === 'private-chat'
+      {view.kind === 'shared-opportunities'
+        ? <PrivateOpportunitiesPanel key={organisationId+':'+token} organisationId={organisationId} token={token} canManage={false}/>
+        : view.kind === 'private-chat'
         ? <PrivateChatPanel key={organisationId+':'+token} organisationId={organisationId} token={token} userId={user.id}
             canWrite={['OWNER', 'ADMIN', 'PRODUCT_MANAGER', 'CONTRIBUTOR'].includes(selectedMembership?.role ?? '')}/>
         : view.kind === 'updates'

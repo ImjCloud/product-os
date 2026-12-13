@@ -119,6 +119,7 @@ enum MilestoneStatus {
 }
 
 model Organisation {
+  privateOpportunities      PrivateOpportunity[]
   id                        String                     @id @default(cuid())
   name                      String
   slug                      String                     @unique
@@ -227,6 +228,7 @@ model ClientProfile {
 }
 
 model User {
+  privateOpportunities     PrivateOpportunity[]
   id                       String                 @id @default(cuid())
   email                    String                 @unique
   name                     String?
@@ -1557,4 +1559,35 @@ model PrivateChatMessage {
 
   @@unique([chatId, senderId, clientId])
   @@index([chatId, createdAt, id])
+}
+
+model PrivateOpportunity {
+  id             String                       @id @default(cuid())
+  organisationId String
+  ownerUserId  String
+  reference      String
+  title          String
+  client         String                       @default("")
+  notes          String                       @default("")
+  viewerMemberIds String[]                    @default([])
+  createdAt      DateTime                     @default(now())
+  updatedAt      DateTime                     @updatedAt
+  organisation   Organisation                 @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  owner          User                         @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  feedback       PrivateOpportunityFeedback[]
+
+  @@unique([organisationId, ownerUserId, reference], map: "PrivateOpportunity_owner_reference_key")
+  @@index([organisationId, updatedAt, id], map: "PrivateOpportunity_workspace_updated_idx")
+}
+
+model PrivateOpportunityFeedback {
+  id            String             @id @default(cuid())
+  opportunityId String
+  reference     String
+  text          String
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  opportunity   PrivateOpportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+
+  @@unique([opportunityId, reference], map: "PrivateOpportunityFeedback_record_reference_key")
 }
