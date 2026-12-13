@@ -132,7 +132,7 @@ export class ClientDirectoryController {
         await tx.notification.createMany({ data: team.map(person => ({
           organisationId, userId: person.userId, entityType: 'Product', entityId: project.id,
           type: person.businessRole === 'PROJECT_MANAGER' ? 'PROJECT_MANAGER_ASSIGNED' : 'PROJECT_ANALYSIS_ASSIGNED',
-          title: person.businessRole === 'PROJECT_MANAGER' ? 'Project assigned to you' : 'Project worksheet ready',
+          title: person.businessRole === 'PROJECT_MANAGER' ? 'Project assigned to you' : 'Project requirements ready',
           body: source.name,
         })) });
         return { productId: project.id, created: true };

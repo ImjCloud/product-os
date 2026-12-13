@@ -261,10 +261,18 @@ try {
   await pmPage.getByText('No task completion is awaiting review.', { exact: true }).waitFor();
   const reviewerFeedback = await prisma.actionItemComment.findFirst({ where: { actionItemId: managedTask.id, kind: 'REVIEW_FEEDBACK' } });
   check(reviewerFeedback.body === 'Attach the test evidence.', 'Manager return feedback stays with the task');
-  await navigate(staffPage, 'Home', 'Overview');
-  await navigate(staffPage, 'My Work', 'Tasks');
+  await navigate(staffPage, 'My Work', 'My Work');
+  const myAction = staffPage.getByRole('region', { name: 'Needs my action', exact: true });
+  await myAction.getByText('Attach the test evidence.', { exact: false }).waitFor();
+  check(await myAction.getByText(managedTask.title, { exact: true }).isVisible(), 'Staff My Work names the exact returned task and shows the reviewer’s reason');
+  await myAction.getByRole('button', { name: 'Open returned task', exact: true }).click();
+  await staffPage.locator(`#action-record-${managedTask.id}.task-card-focused`).waitFor();
+  check(await staffPage.locator(`#action-record-${managedTask.id}`).isVisible(), 'Returned task opens the exact record from My Work');
   await staffPage.getByRole('button', { name: 'Submit completed work', exact: true }).click();
   await staffPage.getByText('Awaiting project manager review', { exact: true }).waitFor();
+  await navigate(staffPage, 'My Work', 'My Work');
+  await staffPage.locator('#my-work-actions').getByRole('button', { name: /^Review my completed handoff/ }).waitFor();
+  check(await myAction.count() === 0, 'Submitting again clears the returned-task cue');
   await navigate(pmPage, 'Home', 'Overview');
   await navigate(pmPage, 'My Work', 'Tasks');
   await pmPage.getByRole('button', { name: 'Review', exact: true }).click();
@@ -371,14 +379,14 @@ try {
   await page.getByRole('button', { name: 'Hide completed / cancelled (2)' }).click();
   check(await page.getByText('Delivered browser initiative', { exact: true }).count() === 0, 'Finished initiative history collapses again');
   await navigate(page, 'Home', 'Overview');
-  for (const [label, target] of [['Requests', 'Intake'], ['Requirements', 'Requirements'], ['Tasks', 'Tasks'], ['Releases', 'Sign-off']]) {
+  for (const [label, target] of [['Requests', 'Client requests & feedback'], ['Requirements', 'Requirements'], ['Tasks', 'Tasks'], ['Releases', 'Sign-off']]) {
     await page.locator('button.stat-card').filter({ hasText: label }).click();
     await page.getByRole('heading', { name: target, exact: true }).first().waitFor(); checks += 1;
     await navigate(page, 'Home', 'Overview');
   }
   await navigate(page, 'Requirements', 'Requirements'); console.log('Browser check: Overview links verified.');
   const pathButtons=await page.getByRole('navigation',{name:'Project workflow'}).getByRole('button').evaluateAll(buttons=>buttons.map(button=>button.getAttribute('aria-label')));
-  check(pathButtons.join('|')==='Intake|Requirements|Tasks|Sign-off','Project workflow keeps the four everyday destinations within reach.');
+  check(pathButtons.join('|')==='Client requests & feedback|Requirements|Tasks|Sign-off','Project workflow keeps the four everyday destinations within reach.');
   await page.getByRole('button',{name:'Add standalone action point',exact:true}).click();
   const standaloneForm=page.locator('#create-action-item');
   await standaloneForm.getByLabel('Task title',{exact:true}).waitFor();
@@ -397,7 +405,7 @@ try {
   await page.getByRole('button', { name: 'Show prioritisation', exact: true }).click();
   check(await page.getByRole('columnheader', { name: 'RICE', exact: true }).isVisible(), 'RICE prioritisation remains available on demand');
   await page.getByRole('button', { name: 'Hide prioritisation', exact: true }).click();
-  await page.getByRole('button', { name: 'Import / export workbook' }).click();
+  await page.getByRole('button', { name: 'Open workbook' }).click();
   const dialog = page.getByRole('dialog');
   const downloadPromise = page.waitForEvent('download'); await dialog.getByRole('button', { name: 'Download template' }).click();
   const template = await downloadPromise; const templatePath = resolve(work, 'template.xlsx'); await template.saveAs(templatePath);
@@ -461,7 +469,7 @@ try {
   await page.getByText('Review acceptance results', { exact: true }).waitFor(); checks += 1;
   const manualTask = await prisma.actionItem.findFirst({ where: { productId: product.id, title: 'Review acceptance results' } });
   check(manualTask.requirementId === taskRow.requirementId, 'Manually created action point retains its requirement link');
-  await page.getByRole('button', { name: 'Import / export workbook' }).click();
+  await page.getByRole('button', { name: 'Open workbook' }).click();
   await dialog.locator('input[type=file]').setInputFiles(goodFile);
   await dialog.getByRole('button', { name: 'Preview import', exact: true }).click();
   await dialog.getByText('This workbook has already been imported. No duplicate records will be created.').waitFor();
@@ -485,6 +493,19 @@ try {
   const releaseCard = page.locator(`#release-record-${completed.releaseDrafts[0].id}`);
   await releaseCard.getByRole('heading', { name: completed.releaseDrafts[0].version, exact: true }).waitFor();
   check(await releaseCard.locator('.check-row input:checked').count() === 0 && await releaseCard.locator('.check-row input').count() === 8, 'Release navigation shows all eight readiness checks still open');
+  await releaseCard.locator('summary[aria-label="Add evidence for UAT signed off"]').click();
+  await releaseCard.getByLabel('Evidence for UAT signed off', { exact: true }).fill('https://example.test/uat-signoff');
+  await releaseCard.getByRole('button', { name: 'Save evidence', exact: true }).click();
+  await releaseCard.getByRole('link', { name: 'https://example.test/uat-signoff', exact: true }).waitFor();
+  const uatCheck = releaseCard.getByRole('checkbox', { name: 'UAT signed off', exact: true });
+  check(!await uatCheck.isChecked(), 'Saving readiness evidence does not mark the check complete');
+  await uatCheck.click();
+  const verifier = releaseCard.locator('small', { hasText: 'Verified by' });
+  await verifier.waitFor();
+  check((await verifier.innerText()).includes(owner.user.name) && !!await verifier.locator('time').getAttribute('datetime'), 'Release shows who verified the check and when');
+  await uatCheck.click();
+  await verifier.waitFor({ state: 'hidden' });
+  check(await releaseCard.getByRole('link', { name: 'https://example.test/uat-signoff', exact: true }).isVisible(), 'Reopening keeps evidence but removes current verification');
   const requirementAfter = await prisma.requirement.findUnique({ where: { id: taskRow.requirementId } });
   check(requirementAfter.status === 'IN_BUILD' && requirementAfter.releaseId === completed.releaseDrafts[0].id, 'Draft is linked without marking the requirement shipped');
   await navigate(page, 'Requirements', 'Requirements');
@@ -537,10 +558,10 @@ try {
 
   // A request becomes a requirement and keeps its source and release navigation.
   const requestText = 'Customers cannot find the onboarding checklist after signing in';
-  await navigate(page, 'Requirements', 'Intake');
-  const intakeButton = page.getByRole('button', { name: 'Add intake item', exact: true });
+  await navigate(page, 'Requirements', 'Client requests & feedback');
+  const intakeButton = page.getByRole('button', { name: 'Add request or feedback', exact: true });
   await intakeButton.click();
-  const intakeDialog = page.getByRole('dialog', { name: 'Add intake item' });
+  const intakeDialog = page.getByRole('dialog', { name: 'Add request or feedback' });
   await intakeDialog.waitFor();
   await page.keyboard.press('Escape');
   await intakeDialog.waitFor({ state: 'hidden' });
@@ -549,19 +570,35 @@ try {
   await feedbackForm.getByLabel('Request or feedback', { exact: true }).fill(requestText);
   await feedbackForm.getByLabel('Source', { exact: true }).fill('Browser customer interview');
   const feedbackResponse = page.waitForResponse(response => response.url().endsWith(`/api/products/${product.id}/feedback`) && response.request().method() === 'POST');
-  await feedbackForm.getByRole('button', { name: 'Save intake item', exact: true }).click();
+  await feedbackForm.getByRole('button', { name: 'Save request or feedback', exact: true }).click();
   const sourceFeedback = await (await feedbackResponse).json();
   const feedbackDetail = page.locator('.feedback-detail');
   await feedbackDetail.getByRole('heading', { name: 'Request details', exact: true }).waitFor();
   check(await page.locator('#feedback-form textarea[name=text]').inputValue() === '', 'Feedback creation resets the form and opens the saved request');
-  await feedbackDetail.getByRole('button',{name:'Create action point from intake',exact:true}).click();
+  for (const method of ['Cancel', 'Escape']) {
+    await feedbackDetail.getByRole('button',{name:'Create action point from this request',exact:true}).click();
+    const creation=page.getByRole('dialog',{name:'Create task',exact:true});
+    await creation.getByLabel('Task title',{exact:true}).waitFor();
+    if(method==='Escape')await page.keyboard.press('Escape');
+    else await creation.getByRole('button',{name:'Cancel',exact:true}).click();
+    await page.getByRole('button',{name:'New task',exact:true}).click();
+    check(await creation.getByLabel('Task title',{exact:true}).inputValue()==='' &&
+      await creation.locator('select[name=requirementId]').inputValue()==='' &&
+      await creation.locator('select[name=visibility]').inputValue()==='PRIVATE' &&
+      !await creation.getByText('This task stays linked',{exact:false}).count(),
+      method+' discards the linked draft; ordinary tasks reopen empty and private.');
+    await page.keyboard.press('Escape');
+    await navigate(page, 'Requirements', 'Client requests & feedback');
+    await page.getByRole('button',{name:requestText,exact:true}).click();
+  }
+  await feedbackDetail.getByRole('button',{name:'Create action point from this request',exact:true}).click();
   const intakeTask=page.locator('#create-action-item');
   check(await intakeTask.getByLabel('Task title',{exact:true}).inputValue()===requestText,'Intake text is carried into a task without retyping.');
   const intakeTaskResponse=page.waitForResponse(r=>r.url().endsWith('/api/products/'+product.id+'/action-items')&&r.request().method()==='POST');
   await intakeTask.getByRole('button',{name:'Create task',exact:true}).click();
   const savedIntakeTask=await (await intakeTaskResponse).json();
   check(savedIntakeTask.feedbackId===sourceFeedback.id&&savedIntakeTask.requirementId===null,'Standalone task is saved with the original intake reference.');
-  await page.locator('#action-record-'+savedIntakeTask.id).getByRole('button',{name:'Original intake item',exact:true}).click();
+  await page.locator('#action-record-'+savedIntakeTask.id).getByRole('button',{name:'Original client request or feedback',exact:true}).click();
   await feedbackDetail.getByRole('heading',{name:'Request details',exact:true}).waitFor();
   await feedbackDetail.getByRole('button', { name: 'Create requirement from request', exact: true }).click();
   await feedbackDetail.getByLabel('Requirement title', { exact: true }).fill('Make onboarding checklist discoverable');
@@ -671,7 +708,7 @@ try {
 
   // Hold the second product’s feedback response while switching away, then release it late.
   const secondaryFeedback = await api(`/products/${secondary.id}/feedback`, 'POST', { text: 'Secondary browser signal', source: 'Browser test' }, owner.accessToken, organisation.id);
-  await navigate(page, 'Requirements', 'Intake');
+  await navigate(page, 'Requirements', 'Client requests & feedback');
   await page.getByRole('button', { name: requestText, exact: true }).waitFor();
   let releaseFeedback, feedbackStarted, feedbackDone, delayedFeedback = false;
   const feedbackGate = new Promise(resolve => { releaseFeedback = resolve; delayedReleases.push(resolve); });
@@ -748,7 +785,7 @@ try {
   check(await viewerQueue.getByRole('button', { name: /^Review browser onboarding requirement/ }).count() === 0, 'Decided approval leaves the My Work queue immediately');
   console.log('Browser check: assigned approval decision and private follow-up boundary verified.');
   await navigate(viewerPage, 'Requirements', 'Requirements');
-  await viewerPage.getByRole('button', { name: 'Import / export workbook' }).click();
+  await viewerPage.getByRole('button', { name: 'Open workbook' }).click();
   const viewerDialog = viewerPage.getByRole('dialog');
   check(await viewerDialog.locator('input[type=file]').count() === 0, 'Viewer cannot submit an import');
   check(await viewerDialog.getByRole('button', { name: 'Download template' }).isEnabled(), 'Viewer can download the template');

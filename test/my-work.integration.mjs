@@ -84,6 +84,23 @@ try {
   check(work.summary.followUpCount === 33 && work.followUps.length === 25 && work.summary.dueFollowUpCount === 2, 'Personal followup totals and due counts are exact');
   check(work.summary.unreadNotificationCount === 46 && work.notifications.length === 25, 'Unread total includes accessible organisation-wide notifications beyond first page');
   check(work.summary.overdueActionCount === 1 && work.summary.overdueApprovalCount === 1, 'Calendar work due today is not overdue at midnight');
+  const returnedOther = await prisma.approvalRequest.create({ data: {
+    organisationId: org, productId: otherProduct.id, targetType: 'TASK_COMPLETION', targetId: otherTask.id,
+    title: otherTask.title, rationale: 'Review completed work', requesterUserId: owner.user.id, approverUserId: colleague.user.id,
+    status: 'REJECTED', decisionNote: 'Add the approved receipt.', decidedAt: new Date(),
+  } });
+  const otherWork = await ok(`/products/${otherProduct.id}/my-work?actionPage=2`);
+  check(otherWork.returnedTask?.id === otherTask.id && otherWork.returnedTask.reason === 'Add the approved receipt.', 'Returned-task cue names the exact task and reviewer’s reason independently of action pagination or notifications');
+  check(work.returnedTask === null && (await ok(`/products/${otherProduct.id}/my-work`, { auth: colleague.accessToken })).returnedTask === null, 'Other projects and users do not show another person’s returned task');
+  await prisma.actionItem.update({ where: { id: otherTask.id }, data: { assigneeId: colleague.user.id } });
+  check((await ok(`/products/${otherProduct.id}/my-work`, { auth: colleague.accessToken })).returnedTask === null, 'Reassigning a task does not expose the former assignee’s returned-task cue');
+  await prisma.actionItem.update({ where: { id: otherTask.id }, data: { assigneeId: owner.user.id } });
+  await prisma.approvalRequest.create({ data: {
+    organisationId: org, productId: otherProduct.id, targetType: 'TASK_COMPLETION', targetId: otherTask.id,
+    title: otherTask.title, rationale: 'Revised for review', requesterUserId: owner.user.id, approverUserId: colleague.user.id,
+    status: 'PENDING', createdAt: new Date(returnedOther.createdAt.valueOf() + 1000),
+  } });
+  check((await ok(`/products/${otherProduct.id}/my-work`)).returnedTask === null, 'New review submissions clear historical returned-task cues');
   const linkedAction = work.actions.find(row => row.id === tasks[0].id);
   check(linkedAction && !linkedAction.overdue && linkedAction.startAt && linkedAction.requirement.id === requirement.id && linkedAction.requirement.release.id === release.id && linkedAction.release.id === release.id, 'Assigned work includes scheduling and scoped requirement/release links');
   check(!JSON.stringify(work).includes('PRIVATE TASK MARKER') && !JSON.stringify(work).includes('PRIVATE TRACKER TITLE') && !JSON.stringify(work).includes('PRIVATE PERSONAL ACTION'), 'My Work does not expose inaccessible work or private parent labels');

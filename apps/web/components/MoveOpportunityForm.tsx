@@ -46,7 +46,7 @@ export default function MoveOpportunityForm({ opportunity, organisationId, token
       finally { setBusy(false); }
     }}>
       <div><h2 id={heading}>Move to work</h2><p>{opportunity.name} · {opportunity.client.name}</p>
-        <p className="muted">Create one delivery project and open its requirements worksheet for the assigned analysts.</p></div>
+        <p className="muted">Create one delivery project and send the assigned analysts a link to its requirements. They can open the workbook when needed.</p></div>
       {error && <p role="alert" className="alert error">{error}</p>}
       {!people && !error && <p role="status">Loading eligible teammates…</p>}
       {people && !analysts.length && <p role="status">Assign someone the Business Analyst role before moving this opportunity.</p>}

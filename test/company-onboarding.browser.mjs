@@ -289,7 +289,7 @@ try {
   const executiveTiles = approvedCeoHome.locator('.executive-overview-tiles');
   await executiveTiles.getByRole('button',{name:/Active projects 1/}).waitFor();
   const executiveNav = approvedCeoHome.getByRole('navigation',{name:'Executive workspace',exact:true});
-  check((await executiveNav.getByRole('button').allTextContents()).join('|')==='Overview|Clients|Opportunities|Updates','Executive sidebar contains only executive destinations.');
+  check((await executiveNav.getByRole('button').allTextContents()).join('|')==='Overview|Clients|Opportunities|Updates|Private chat','Executive sidebar contains only executive destinations.');
   check(await executiveNav.getByRole('button',{name:'Overview',exact:true}).getAttribute('aria-current')==='page','Overview is selected at executive sign-in.');
   check((await request('/executive/delivery-overview','GET',undefined,staff.accessToken,companyId)).status===403,'Staff cannot read executive decision data.');
   const attention=approvedCeoHome.getByRole('region',{name:'Needs attention',exact:true});
@@ -393,8 +393,15 @@ try {
   check((await request('/products/'+project.id+'/project-manager','PATCH',{projectManagerId:manager.id},assistantLogin.accessToken,companyId)).status===403,'Assistant BA cannot change the manager.');
   const analystHome=await homeSignIn('analyst');
   const openedWorkbook=analystHome.getByRole('dialog',{name:'One workbook, connected work',exact:true});
-  await openedWorkbook.waitFor({state:'visible',timeout:18000});
-  check(await openedWorkbook.getByText('New client opportunity top-form test',{exact:true}).isVisible(),'Lead BA sign-in opens the requirements workbook for the new project automatically.');
+  await analystHome.getByRole('heading',{name:'Requirements and prioritised backlog',exact:true}).waitFor({timeout:18000});
+  check(await analystHome.getByLabel('Active project or product',{exact:true}).inputValue()===project.id,'Lead BA sign-in lands on the assigned project requirements.');
+  check(!await openedWorkbook.isVisible(),'The workbook does not interrupt the initial Requirements view.');
+  await analystHome.getByRole('button',{name:'Open workbook',exact:true}).click();
+  check(await openedWorkbook.getByText('New client opportunity top-form test',{exact:true}).isVisible(),'Opening the workbook is an explicit action for the right project.');
+  await openedWorkbook.getByRole('button',{name:'Close workbook import',exact:true}).click();
+  await analystHome.reload();
+  await analystHome.getByRole('heading',{name:'Requirements and prioritised backlog',exact:true}).waitFor();
+  check(!await openedWorkbook.isVisible(),'A returning BA is not interrupted by the workbook on reload.');
 
   const sampleDocument = await prisma.projectDocument.create({data:{
     organisationId:companyId,productId:project.id,uploadedById:analyst.id,title:'Sample signed document',documentType:'NDA',

@@ -92,6 +92,16 @@ describe('notification email transport boundaries', () => {
     expect(dispatch).not.toHaveBeenCalled();
   });
 
+  it('keeps private-chat request traffic out of the email dispatcher', async () => {
+    const dispatch = jest.fn();
+    const interceptor = new NotificationDeliveryInterceptor({ dispatch } as any, { configuration: () => ({}) } as any);
+    for (const [method, path] of [['POST', '/api/private-chats'], ['POST', '/api/private-chats/id/messages'], ['PATCH', '/api/private-chats/id/read'], ['PATCH', '/api/private-chats/id/follow']]) {
+      const context = { switchToHttp: () => ({ getRequest: () => ({ method, path, organisationMembership: { organisationId: 'org1' } }) }) } as any;
+      expect(await firstValueFrom(interceptor.intercept(context, { handle: () => of('saved') }))).toBe('saved');
+    }
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
   it('requires a separate job secret before scanning all organisations', async () => {
     const dispatch = jest.fn().mockResolvedValue({ ready: false });
     const controller = new NotificationJobsController({ dispatch } as any);

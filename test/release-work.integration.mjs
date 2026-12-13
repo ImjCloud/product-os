@@ -191,12 +191,33 @@ try {
   await ok(`/requirements/${unlinked.id}`, { method: 'PATCH', body: { releaseId: alternative.id } });
   check((await requirementRow(unlinked.id)).releaseId === alternative.id && (await ok(`/releases/${alternative.id}/work`)).delivery.requirements === 2, 'A planned release accepts a requirement and updates its linked-work view');
 
+  const evidencedCheck = release.checks[0];
+  const checkPath = `/releases/${release.id}/checks/${evidencedCheck.id}`;
+  const changeCheck = (body, token = ownerToken) => ({ method: 'PATCH', body, token });
+  check(release.checks.length === 8 && release.checks.every(item => !item.completed && !item.verifiedAt), 'A fresh release still has eight unverified checks');
+  const noted = await ok(checkPath, changeCheck({ evidence: '  UAT report QA-42  ' }));
+  check(noted.evidence === 'UAT report QA-42' && !noted.completed && noted.verifiedAt === null, 'Saving optional evidence does not mark an open check complete');
+  const verified = await ok(checkPath, changeCheck({ completed: true }));
+  check(verified.completed && verified.evidence === noted.evidence && verified.verifiedById === owner.id && verified.verifiedByName === 'Owner' && !!Date.parse(verified.verifiedAt), 'Completion records the authenticated verifier and timestamp without replacing evidence');
+  check((await request(checkPath, changeCheck({ verifiedById: contributor.id }))).status === 400, 'Verification metadata cannot be provided by the client');
+  check((await request(checkPath, changeCheck({ evidence: 'Changed without review' }))).status === 400, 'Signed evidence cannot change without explicit reverification');
+  const reverified = await ok(checkPath, changeCheck({ evidence: 'UAT report QA-43', completed: true }, tokens.Contributor));
+  check(reverified.evidence === 'UAT report QA-43' && reverified.verifiedById === contributor.id, 'Changing evidence with confirmation records the new authenticated verifier');
+  const reopenedCheck = await ok(checkPath, changeCheck({ completed: false }));
+  check(!reopenedCheck.completed && reopenedCheck.verifiedAt === null && reopenedCheck.verifiedById === null && reopenedCheck.evidence === reverified.evidence, 'Unchecking clears current attribution but preserves the evidence');
+  await prisma.releaseCheck.update({ where: { id: evidencedCheck.id }, data: { completed: true } });
+  const legacy = (await ok(`/products/${product.id}/releases`)).find(item => item.id === release.id).checks.find(item => item.id === evidencedCheck.id);
+  check(legacy.completed && legacy.verifiedAt === null, 'Legacy completion is displayed without claiming a historical verifier');
+  check((await ok(checkPath, changeCheck({ completed: true }))).verifiedById === owner.id, 'A legacy completed check can be verified without reopening it first');
+  check((await request(checkPath, changeCheck({ evidence: 'Viewer edit' }, tokens.Viewer))).status === 403, 'Viewer cannot edit or verify check evidence');
+
   await completeChecks(release);
   const blockedReadyAudits = await auditCount();
   check((await request(`/releases/${release.id}`, { method: 'PATCH', body: { status: 'READY' } })).status === 400 && (await prisma.release.findUniqueOrThrow({ where: { id: release.id } })).status === 'PLANNING' && await auditCount() === blockedReadyAudits, 'Completed checklists cannot bypass unfinished shared work');
   await patchTask(indirect.id, { status: 'DONE' }); await patchTask(direct.id, { status: 'DONE' });
   check((await ok(`/releases/${release.id}/readiness`)).canMarkReady === true, 'Only completed shared delivery and all checklist checks permit Ready');
   await ok(`/releases/${release.id}`, { method: 'PATCH', body: { status: 'READY' } });
+  check((await request(checkPath, changeCheck({ evidence: 'Changed after readiness', completed: true }))).status === 400, 'Ready status also locks evidence edits');
   check((await prisma.actionItem.findUniqueOrThrow({ where: { id: privateOwner.id } })).status === 'TODO', 'Unfinished private work does not block or change when a release becomes Ready');
   const beforeLockedLinks = await auditCount();
   for (const releaseId of [alternative.id, null]) {

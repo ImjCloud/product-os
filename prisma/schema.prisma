@@ -131,6 +131,7 @@ model Organisation {
   clientProfile             ClientProfile?
   clients                   ClientDirectoryEntry[]
   memberships               Membership[]
+  privateChats              PrivateChat[]
   products                  Product[]
   feedback                  Feedback[]
   requirements              Requirement[]
@@ -252,6 +253,9 @@ model User {
   personalActionsCreated   PersonalActionItem[]   @relation("PersonalActionCreator")
   personalActionShares     PersonalActionShare[]
   personalActionUpdates    PersonalActionUpdate[]
+  privateChatsA            PrivateChat[] @relation("PrivateChatA")
+  privateChatsB            PrivateChat[] @relation("PrivateChatB")
+  privateChatMessages      PrivateChatMessage[]
   conversationsCreated     Conversation[]
   conversationMessages     ConversationMessage[]
   conversationParticipants ConversationParticipant[]
@@ -457,6 +461,10 @@ model ReleaseCheck {
   key       String
   label     String
   completed Boolean  @default(false)
+  evidence       String?
+  verifiedById   String?
+  verifiedByName String?
+  verifiedAt     DateTime?
   updatedAt DateTime @updatedAt
   release   Release  @relation(fields: [releaseId], references: [id], onDelete: Cascade)
 
@@ -1514,4 +1522,39 @@ model NotificationDelivery {
 
   @@index([status, nextAttemptAt])
   @@index([leaseUntil])
+}
+
+model PrivateChat {
+  id             String   @id @default(cuid())
+  organisationId String
+  peerAId        String
+  peerBId        String
+  updatedAt      DateTime @updatedAt
+  lastMessageId  String?
+  unreadA        Boolean  @default(false)
+  unreadB        Boolean  @default(false)
+  followingA     Boolean  @default(true)
+  followingB     Boolean  @default(true)
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  peerA          User @relation("PrivateChatA", fields: [peerAId], references: [id], onDelete: Cascade)
+  peerB          User @relation("PrivateChatB", fields: [peerBId], references: [id], onDelete: Cascade)
+  messages       PrivateChatMessage[]
+
+  @@unique([organisationId, peerAId, peerBId])
+  @@index([organisationId, peerAId, updatedAt])
+  @@index([organisationId, peerBId, updatedAt])
+}
+
+model PrivateChatMessage {
+  id        String      @id @default(cuid())
+  chatId    String
+  senderId  String
+  clientId  String
+  body      String
+  createdAt DateTime    @default(now())
+  chat      PrivateChat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  sender    User        @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@unique([chatId, senderId, clientId])
+  @@index([chatId, createdAt, id])
 }

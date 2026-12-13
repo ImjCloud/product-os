@@ -26,8 +26,7 @@ function CountTable({ counts }: { counts: Counts }) {
   </tbody></table></div>;
 }
 
-export default function WorkbookPanel({ productId, productName, organisationId, token, canWrite, onImported, onOpenRelease, openOnMount, onAutoOpened }: {
-  openOnMount?: boolean; onAutoOpened?: () => void;
+export default function WorkbookPanel({ productId, productName, organisationId, token, canWrite, onImported, onOpenRelease }: {
   productId: string; productName: string; organisationId: string; token: string; canWrite: boolean; onImported: () => Promise<void>; onOpenRelease: (id: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -47,13 +46,6 @@ export default function WorkbookPanel({ productId, productName, organisationId, 
     requestVersion.current++;
     return () => { requestVersion.current++; };
   }, [productId, organisationId, token]);
-
-  useEffect(() => {
-    if (openOnMount && dialog.current && !dialog.current.open) {
-      dialog.current.showModal();
-      onAutoOpened?.();
-    }
-  }, [openOnMount, onAutoOpened]);
 
   function chooseFile(next: File | null) {
     requestVersion.current++;
@@ -101,7 +93,7 @@ export default function WorkbookPanel({ productId, productName, organisationId, 
   }
 
   return <>
-    <button type="button" className="secondary" onClick={() => dialog.current?.showModal()}>Import / export workbook</button>
+    <button type="button" className="secondary" onClick={() => dialog.current?.showModal()}>Open workbook</button>
     <dialog ref={dialog} className="workbook-dialog" aria-labelledby={`${id}-title`} onCancel={e => { if (busy) e.preventDefault(); }}>
       <div className="workbook-heading"><div><div className="eyebrow">REQUIREMENTS & ACTION POINTS</div><h2 id={`${id}-title`}>One workbook, connected work</h2></div><button type="button" className="secondary" disabled={!!busy} onClick={() => dialog.current?.close()} aria-label="Close workbook import">Close</button></div>
       <p className="muted">Start with a title and reference. Add the problem, acceptance criteria and an owner where useful, set task start and due dates, then link the action points needed to deliver the requirement. Records will be saved to <strong>{productName}</strong>.</p>

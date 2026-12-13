@@ -10,6 +10,7 @@ import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.gu
 const page = z.string().regex(/^[1-9]\d{0,5}$/).transform(Number).refine(value => value <= 100000).default('1');
 export const myWorkQuerySchema = z.object({ actionPage: page, approvalPage: page, followUpPage: page, notificationPage: page }).strict();
 const PAGE_SIZE = 25;
+type ReturnedTask = { id: string; productId: string; title: string; reason: string };
 
 @Controller()
 @UseGuards(OrganisationGuard)
@@ -41,7 +42,7 @@ export class WorkspaceIntelligenceController {
         followUpAt: { not: null }, status: { notIn: ['DONE', 'CANCELLED'] },
       };
       const releaseSelect = { id: true, version: true, status: true, organisationId: true, productId: true } as const;
-      const [actions, actionCount, overdueActionCount, approvals, approvalCount, overdueApprovalCount, followUps, followUpCount, dueFollowUpCount, inbox] = await Promise.all([
+      const [actions, actionCount, overdueActionCount, approvals, approvalCount, overdueApprovalCount, followUps, followUpCount, dueFollowUpCount, inbox, returnedTasks] = await Promise.all([
         tx.actionItem.findMany({
           where: actionWhere,
           select: { id: true, productId: true, title: true, description: true, status: true, priority: true, visibility: true, startAt: true, dueAt: true, followUpAt: true, updatedAt: true,
@@ -67,10 +68,36 @@ export class WorkspaceIntelligenceController {
         }),
         tx.personalActionItem.count({ where: followUpWhere }), tx.personalActionItem.count({ where: { ...followUpWhere, followUpAt: { lte: now } } }),
         notificationPage(tx, organisationId, userId, pages.notificationPage, PAGE_SIZE, true),
+        // The latest review, not an unread notification, determines whether work still needs a response.
+        // Scope the task and polymorphic review separately, and never surface feedback from a former assignee.
+        tx.$queryRaw<ReturnedTask[]>`
+          SELECT task.id, task."productId", task.title, review."decisionNote" AS reason
+          FROM "ActionItem" AS task
+          JOIN LATERAL (
+            SELECT approval.id, approval."requesterUserId", approval.status, approval."decisionNote", approval."decidedAt"
+            FROM "ApprovalRequest" AS approval
+            WHERE approval."organisationId" = task."organisationId"
+              AND approval."productId" = task."productId"
+              AND approval."targetType" = 'TASK_COMPLETION'
+              AND approval."targetId" = task.id
+            ORDER BY approval."createdAt" DESC, approval.id DESC
+            LIMIT 1
+          ) AS review ON true
+          WHERE task."organisationId" = ${organisationId}
+            AND task."productId" = ${productId}
+            AND task."assigneeId" = ${userId}
+            AND task.visibility = 'SHARED'
+            AND task.status <> 'DONE'
+            AND review."requesterUserId" = ${userId}
+            AND review.status = 'REJECTED'
+          ORDER BY review."decidedAt" DESC NULLS LAST, review.id DESC
+          LIMIT 1
+        `,
       ]);
       const scopedRelease = (release: typeof actions[number]['release']) => release?.organisationId === organisationId && release.productId === productId ? { id: release.id, version: release.version, status: release.status } : null;
       return {
         generatedAt: now.toISOString(),
+        returnedTask: returnedTasks[0] ?? null,
         summary: { actionCount, overdueActionCount, approvalCount, overdueApprovalCount, unreadNotificationCount: inbox.unreadCount, followUpCount, dueFollowUpCount },
         actions: actions.map(action => ({ ...action, kind: 'ACTION', overdue: overdue(action.dueAt),
           initiative: action.initiative?.organisationId === organisationId && action.initiative.productId === productId ? { id: action.initiative.id, name: action.initiative.name } : null,

@@ -10,6 +10,7 @@ type Approval = { id:string; productId:string; title:string; targetType:string; 
 type FollowUp = { id:string; productId:string; title:string; status:string; priority:string; dueAt:string|null; followUpAt:string; due:boolean; tracker:{id:string;title:string} };
 type Notification = { id:string; title:string; body:string; entityType:string|null; entityId:string|null; createdAt:string };
 type Queue = {
+ returnedTask?:{id:string;productId:string;title:string;reason:string}|null;
  summary:{actionCount:number;overdueActionCount:number;approvalCount:number;overdueApprovalCount:number;unreadNotificationCount:number;followUpCount:number;dueFollowUpCount:number};
  actions:Action[]; approvals:Approval[]; followUps:FollowUp[]; notifications:Notification[];
  pagination:{actions:Page;approvals:Page;followUps:Page;notifications:Page};
@@ -36,6 +37,7 @@ export default function MyWorkPanel({productId,organisationId,token,revision=0,o
  const key=`${scope}:${revision}:${pages.actions}:${pages.approvals}:${pages.followUps}:${pages.notifications}:${retry}`;
  const data=snapshot?.key===key?snapshot.data:undefined;
  const error=snapshot?.key===key?snapshot.error:undefined;
+ const returnedTask=data?.returnedTask;
  const operationError=operation?.scope===scope?operation.error:undefined;
  const busy=operation?.scope===scope&&operation.id?operation.id:'';
  const loading=!data&&!error;
@@ -78,6 +80,13 @@ export default function MyWorkPanel({productId,organisationId,token,revision=0,o
   {(error||operationError)&&<div className="alert error" role="alert"><span>{error||operationError}</span>{error&&<button type="button" className="secondary" onClick={refresh}>Try again</button>}</div>}
   {loading&&<p role="status">Loading your work…</p>}
   {data&&<>
+   {returnedTask&&<section className="panel" aria-labelledby="my-work-needs-action">
+    <div className="panel-head"><div><h3 id="my-work-needs-action">Needs my action</h3><p>Returned for changes</p></div></div>
+    <div className="compact-item"><span className="priority-dot high" aria-hidden="true"/>
+     <div className="work-item-copy"><strong>{returnedTask.title}</strong><p><b>Reviewer’s reason:</b> {returnedTask.reason}</p></div>
+     <div className="row-actions"><button type="button" className="primary" onClick={()=>onNavigate('Action items',returnedTask.id,returnedTask.productId)}>Open returned task</button></div>
+    </div>
+   </section>}
    <div className="stats-grid">
     <button type="button" className="stat-card stat-link" onClick={()=>document.getElementById('my-work-actions')?.scrollIntoView({block:'start'})}><span className="stat-top">Open actions</span><strong>{data.summary.actionCount}</strong><small>{data.summary.overdueActionCount} overdue</small></button>
     <button type="button" className="stat-card stat-link" onClick={()=>document.getElementById('my-work-approvals')?.scrollIntoView({block:'start'})}><span className="stat-top">Approvals to review</span><strong>{data.summary.approvalCount}</strong><small>{data.summary.overdueApprovalCount} overdue</small></button>

@@ -15,6 +15,7 @@ export class NotificationDeliveryInterceptor implements NestInterceptor {
   constructor(private readonly delivery: NotificationDeliveryService, private readonly email: NotificationEmailService) {}
   intercept(context: ExecutionContext, next: CallHandler) {
     const req = context.switchToHttp().getRequest<AuthenticatedRequest & { method?: string; path?: string }>();
+    if (/(?:^|\/)private-chats(?:\/|$)/.test(req.path || '')) return next.handle();
     return next.handle().pipe(tap(() => {
       const org = req.organisationMembership?.organisationId;
       const relevant = ['POST', 'PATCH', 'DELETE'].includes(req.method || '') || req.path === '/api/notifications/inbox';

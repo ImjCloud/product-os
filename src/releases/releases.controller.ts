@@ -130,7 +130,9 @@ export class ReleasesController {
   @Patch('releases/:releaseId/checks/:checkId') async updateCheck(@Req() req: AuthenticatedRequest, @Param('releaseId') releaseId: string, @Param('checkId') checkId: string, @Body() body: unknown) {
     assertCanWrite(req);
     const { organisationId: org, userId } = req.organisationMembership!;
-    const data = parse(checkSchema, body);
+    const parsed = checkSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
+    const data = parsed.data;
     const located = await this.prisma.release.findFirst({ where: { id: releaseId, organisationId: org }, select: { productId: true } });
     if (!located) throw new NotFoundException('Release not found.');
     return this.prisma.$transaction(async tx => {
@@ -140,7 +142,24 @@ export class ReleasesController {
       if (release.status !== 'PLANNING') throw new BadRequestException('Checklist is locked once a release reaches READY. Return the release to PLANNING before changing checks.');
       const check = await tx.releaseCheck.findFirst({ where: { id: checkId, releaseId } });
       if (!check) throw new NotFoundException('Release check not found.');
-      const updated = await tx.releaseCheck.update({ where: { id: checkId }, data: { completed: data.completed } });
+      const evidence = data.evidence === undefined ? check.evidence : data.evidence || null;
+      const evidenceChanged = evidence !== check.evidence;
+      if (check.completed && evidenceChanged && data.completed === undefined) {
+        throw new BadRequestException('Verify the check again when changing its evidence.');
+      }
+      const completed = data.completed ?? check.completed;
+      const shouldVerify = completed && data.completed === true && (!check.completed || !check.verifiedAt || evidenceChanged);
+      if (!shouldVerify && !evidenceChanged && completed === check.completed) return check;
+      let verification: Prisma.ReleaseCheckUpdateInput = {};
+      if (!completed) {
+        verification = { verifiedById: null, verifiedByName: null, verifiedAt: null };
+      } else if (shouldVerify) {
+        const verifier = await tx.user.findUnique({ where: { id: userId }, select: { name: true, email: true } });
+        verification = { verifiedById: userId, verifiedByName: verifier?.name || verifier?.email || null, verifiedAt: new Date() };
+      }
+      const updated = await tx.releaseCheck.update({
+        where: { id: checkId }, data: { completed, evidence, ...verification },
+      });
       await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'ReleaseCheck', entityId: checkId, action: 'UPDATED', before: check as unknown as Prisma.InputJsonValue, after: updated as unknown as Prisma.InputJsonValue } });
       return updated;
     });
