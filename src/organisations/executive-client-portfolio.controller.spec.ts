@@ -70,4 +70,21 @@ describe('Cross-organisation executive clients', () => {
     expect(db.organisation.findMany).not.toHaveBeenCalled();
     expect(db.actionItem.groupBy).not.toHaveBeenCalled();
   });
+  it('resolves project managers only from an eligible membership in that project workspace', async () => {
+    db.product = { findMany: jest.fn().mockResolvedValue([
+      { id: 'one', name: 'First', organisation: { id: 'org-a', name: 'A' }, projectManagerId: 'manager-a' },
+      { id: 'two', name: 'Second', organisation: { id: 'org-b', name: 'B' }, projectManagerId: 'manager-a' },
+    ]) };
+    db.release = { findMany: jest.fn().mockResolvedValue([]) };
+    db.membership.findMany
+      .mockResolvedValueOnce([{ organisationId: 'org-a' }, { organisationId: 'org-b' }])
+      .mockResolvedValueOnce([{ organisationId: 'org-a', userId: 'manager-a', user: { name: 'Lead A', email: 'a@example.test' } }]);
+    const result = await controller.deliveryOverview(request);
+    expect(result.projects.map(project => project.projectManager)).toEqual(['Lead A', null]);
+    expect(result.projects[0]).not.toHaveProperty('projectManagerId');
+    expect(db.product.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { organisationId: { in: ['org-a', 'org-b'] }, archivedAt: null },
+    }));
+  });
+
 });

@@ -11,8 +11,9 @@ const tiles = ['Clients', 'Active projects', 'Released versions', 'Opportunities
 type Tile = typeof tiles[number];
 const tileIcons: Record<Tile, IconName> = { Clients: 'users', 'Active projects': 'layers', 'Released versions': 'release', Opportunities: 'spark' };
 type Workspace = { id: string; name: string };
+type DeliveryProject = { id: string; name: string; organisation: Workspace; projectManager: string | null };
 type Delivery = {
-  projects: { id: string; name: string; organisation: Workspace }[];
+  projects: DeliveryProject[];
   releases: { id: string; version: string; project: string; organisation: Workspace }[];
 };
 type Opportunity = { id: string; name: string; summary: string; client: Workspace; productId: string | null };
@@ -28,15 +29,17 @@ type Portfolio = { generatedAt: string; clients: ClientRow[]; totals: {
   clients: number; activeProjects: number; releasedVersions: number;
 } };
 
-export default function ExecutiveClientsPanel({ token, company, canWrite, onOpenClient, onOpenProjects }: {
-  token: string; company?: Workspace; canWrite: boolean;
+export default function ExecutiveClientsPanel({ token, section, organisationId, company, canWrite, onOpenClient, onOpenProjects, onOpenTeam }: {
+  token: string; section: 'overview' | 'clients' | 'opportunities'; organisationId: string; company?: Workspace; canWrite: boolean;
+  onOpenTeam: (project: DeliveryProject) => void;
   onOpenClient: (organisationId: string) => void; onOpenProjects: (organisationId: string) => void;
 }) {
   const [create, setCreate] = useState<'client' | 'opportunity' | null>(null);
   const [movingId, setMovingId] = useState('');
   const [notice, setNotice] = useState('');
   const [directoryVersion, setDirectoryVersion] = useState(0);
-  const [tile, setTile] = useState<Tile>('Clients');
+  const [overviewTile, setTile] = useState<Tile>('Clients');
+  const tile = section === 'clients' ? 'Clients' : section === 'opportunities' ? 'Opportunities' : overviewTile;
   const [clientId, setClientId] = useState('');
   const [delivery, setDelivery] = useState<Delivery | null>(null);
   const [directory, setDirectory] = useState<Directory | null>(null);
@@ -72,12 +75,16 @@ export default function ExecutiveClientsPanel({ token, company, canWrite, onOpen
     'Opportunities': directory?.opportunities.length ?? (company ? undefined : 0),
   };
   const rows = (data?.clients || []).filter(item => [item.name, item.profile?.contactName, item.profile?.email, item.profile?.phone].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const workspaceProjects = delivery?.projects.filter(project => project.organisation.id === organisationId);
+  const missingManager = (workspaceProjects ?? []).filter(project => !project.projectManager);
+  const spotlight = workspaceProjects?.[0];
   return <section className="workspace-section">
-    <div className="toolbar"><div><div className="eyebrow">EXECUTIVE / CLIENT RELATIONSHIPS</div><h2>Portfolio overview</h2><p>Select a tile to explore your authorised workspaces.</p></div>
+    <div className="toolbar"><div><div className="eyebrow">EXECUTIVE / CLIENT RELATIONSHIPS</div><h2>{section === 'overview' ? 'Portfolio overview' : section === 'clients' ? 'Clients' : 'Opportunities'}</h2>
+      <p>{section === 'overview' ? 'Select a tile to explore your authorised workspaces.' : section === 'clients' ? 'View your client relationships and delivery records.' : 'Review potential work and move it into delivery.'}</p></div>
       <div className="row-actions">
         {company && canWrite && <>
-          <button className="primary" type="button" onClick={() => { setCreate('client'); setNotice(''); }}>Add client</button>
-          <button className="secondary" type="button" disabled={!directory} onClick={() => { setCreate('opportunity'); setNotice(''); }}>Add opportunity</button>
+          {section !== 'opportunities' && <button className="primary" type="button" onClick={() => { setCreate('client'); setNotice(''); }}>Add client</button>}
+          {section !== 'clients' && <button className={section === 'opportunities' ? 'primary' : 'secondary'} type="button" disabled={!directory} onClick={() => { setCreate('opportunity'); setNotice(''); }}>Add opportunity</button>}
         </>}
         <button className="text-button" type="button" onClick={refresh}>Refresh</button>
       </div>
@@ -91,17 +98,18 @@ export default function ExecutiveClientsPanel({ token, company, canWrite, onOpen
     {notice && <p className="alert success" role="status">{notice}</p>}
     {error && <p className="alert error" role="alert">{error}</p>}
     {!error && !data && <p className="panel" role="status">Loading clients…</p>}
-    <div className="stats-grid executive-overview-tiles" aria-label="Executive overview">
+    {section === 'overview' && <div className="stats-grid executive-overview-tiles" aria-label="Executive overview">
       {tiles.map(label => <button key={label} type="button" className="stat-card" aria-pressed={tile === label}
         aria-label={label + ' ' + (counts[label] ?? '—')} aria-controls="executive-overview-list" onClick={() => setTile(label)}>
         <span className="stat-top">{label}<i><Icon name={tileIcons[label]}/></i></span><strong>{counts[label] ?? '—'}</strong><small>{{ Clients: 'Client relationships', 'Active projects': 'In delivery', 'Released versions': 'Shipped to clients', Opportunities: 'In the pipeline' }[label]}</small>
       </button>)}
-    </div>
+    </div>}
     {company && canWrite && directory?.opportunities.some(row => row.id === movingId && !row.productId) &&
       <MoveOpportunityForm key={movingId} opportunity={directory.opportunities.find(row => row.id === movingId)!}
         organisationId={company.id} token={token} onClose={() => setMovingId('')} onSaved={() => {
           setMovingId(''); setNotice('Moved to work. The assigned team has been notified.'); refresh();
         }}/>}
+    <div className={section === 'overview' ? 'executive-overview-columns' : undefined}>
     <div id="executive-overview-list" className="studio-arrival" key={tile}>
     {tile === 'Clients' && <>
       {company && <ExecutiveClientDirectory key={directoryVersion} organisationId={company.id} organisationName={company.name}
@@ -160,6 +168,31 @@ export default function ExecutiveClientsPanel({ token, company, canWrite, onOpen
         path={directoryPath + '/' + encodeURIComponent(selectedClient.id) + '/opportunities'}
         organisationId={company.id} token={token} canWrite={canWrite} onChanged={refresh}/>}
     </section>}
+    </div>
+    {section === 'overview' && <aside aria-label="Executive decision support" className="executive-decision-panels">
+      <section className="panel" aria-labelledby="executive-attention">
+        <div className="eyebrow"><Icon name="alert"/> Decision cues</div>
+        <h3 id="executive-attention">Needs attention</h3>
+        {error ? <p>Decision cues are unavailable. Refresh to try again.</p> : !workspaceProjects ? <p role="status">Checking active projects…</p> :
+          !canWrite ? <p>This workspace is read-only for your account.</p> :
+          !missingManager.length ? <p>No active projects need a project manager.</p> :
+          <><p>{missingManager.length} active {missingManager.length === 1 ? 'project needs' : 'projects need'} a project manager.</p>
+            <ul className="compact-list">{missingManager.slice(0, 3).map(project => <li key={project.id}>
+              <button type="button" className="text-button" onClick={() => onOpenTeam(project)}>Assign manager for {project.name}</button>
+            </li>)}</ul>
+            {missingManager.length > 3 && <button type="button" className="text-button" onClick={() => setTile('Active projects')}>View all active projects</button>}
+          </>}
+      </section>
+      <section className="panel executive-spotlight" aria-labelledby="executive-spotlight">
+        <div className="eyebrow"><Icon name="spark"/> Latest active project</div>
+        <h3 id="executive-spotlight">Project spotlight</h3>
+        {error ? <p>Project details are unavailable.</p> : !workspaceProjects ? <p role="status">Loading project…</p> :
+          !spotlight ? <p>Your newest active project will appear here.</p> :
+          <><strong>{spotlight.name}</strong>
+            <p>{spotlight.projectManager ? 'Project manager: ' + spotlight.projectManager : 'Next step: assign a project manager.'}</p>
+            <button type="button" className="text-button" onClick={() => onOpenTeam(spotlight)}>Open project team →</button></>}
+      </section>
+    </aside>}
     </div>
   </section>;
 }

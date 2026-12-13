@@ -28,7 +28,7 @@ export class ExecutiveClientPortfolioController {
       this.prisma.product.findMany({
         where: { organisationId: { in: ids }, archivedAt: null },
         orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-        select: { id: true, name: true, organisation: { select: { id: true, name: true } } },
+        select: { id: true, name: true, projectManagerId: true, organisation: { select: { id: true, name: true } } },
       }),
       this.prisma.release.findMany({
         where: { organisationId: { in: ids }, status: 'RELEASED', product: { organisationId: { in: ids } } },
@@ -36,8 +36,17 @@ export class ExecutiveClientPortfolioController {
         select: { id: true, version: true, organisationId: true, product: { select: { organisationId: true, name: true, organisation: { select: { id: true, name: true } } } } },
       }),
     ]);
+    const managerIds = [...new Set(projects.flatMap(project => project.projectManagerId ? [project.projectManagerId] : []))];
+    const managers = managerIds.length ? await this.prisma.membership.findMany({
+      where: { organisationId: { in: ids }, userId: { in: managerIds }, companySetupOnly: false, role: { not: 'ROLE_ADMIN' }, businessRole: 'PROJECT_MANAGER' },
+      select: { organisationId: true, userId: true, user: { select: { name: true, email: true } } },
+    }) : [];
+    const names = new Map(managers.map(({ organisationId, userId, user }) =>
+      [organisationId + ':' + userId, user.name || user.email]));
     return {
-      projects,
+      projects: projects.map(({ projectManagerId, ...project }) => ({
+        ...project, projectManager: names.get(project.organisation.id + ':' + projectManagerId) ?? null,
+      })),
       releases: releases.filter(row => row.organisationId === row.product.organisationId).map(({ id, version, product }) => ({
         id, version, project: product.name, organisation: product.organisation,
       })),

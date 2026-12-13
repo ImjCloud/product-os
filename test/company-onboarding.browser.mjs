@@ -288,6 +288,24 @@ try {
   await approvedCeoHome.getByRole('button',{name:'Refresh',exact:true}).click();
   const executiveTiles = approvedCeoHome.locator('.executive-overview-tiles');
   await executiveTiles.getByRole('button',{name:/Active projects 1/}).waitFor();
+  const executiveNav = approvedCeoHome.getByRole('navigation',{name:'Executive workspace',exact:true});
+  check((await executiveNav.getByRole('button').allTextContents()).join('|')==='Overview|Clients|Opportunities|Updates','Executive sidebar contains only executive destinations.');
+  check(await executiveNav.getByRole('button',{name:'Overview',exact:true}).getAttribute('aria-current')==='page','Overview is selected at executive sign-in.');
+  check((await request('/executive/delivery-overview','GET',undefined,staff.accessToken,companyId)).status===403,'Staff cannot read executive decision data.');
+  const attention=approvedCeoHome.getByRole('region',{name:'Needs attention',exact:true});
+  const spotlight=approvedCeoHome.getByRole('region',{name:'Project spotlight',exact:true});
+  check(await spotlight.getByText(activeProject.name,{exact:true}).isVisible() && !await spotlight.getByText(archivedProject.name,{exact:true}).count(),'Spotlight shows the newest active project, not an archived one.');
+  await attention.getByRole('button',{name:'Assign manager for '+activeProject.name,exact:true}).click();
+  await approvedCeoHome.getByRole('heading',{name:'Project team',exact:true}).waitFor();
+  check(await approvedCeoHome.getByText(activeProject.name,{exact:true}).isVisible(),'Decision cue opens the exact project team.');
+  await executiveNav.getByRole('button',{name:'Opportunities',exact:true}).click();
+  await approvedCeoHome.getByRole('region',{name:'Opportunities list',exact:true}).waitFor();
+  check(!await executiveTiles.count(),'Sidebar Opportunities displays the dedicated list.');
+  await executiveNav.getByRole('button',{name:'Clients',exact:true}).click();
+  await directory.getByText('Sample Noma Services',{exact:true}).waitFor();
+  await executiveNav.getByRole('button',{name:'Overview',exact:true}).click();
+  await executiveTiles.getByRole('button',{name:/Active projects 1/}).waitFor();
+
   check((await executiveTiles.locator('.stat-top').allTextContents()).join('|')==='Clients|Active projects|Released versions|Opportunities','Four overview tiles appear in the requested order.');
   await executiveTiles.getByRole('button',{name:/^Active projects/}).click();
   const projectList=approvedCeoHome.getByRole('region',{name:'Active projects list'});
@@ -357,6 +375,13 @@ try {
   const movedOpportunity = await prisma.clientOpportunity.findUniqueOrThrow({where:{id:combined.id},include:{product:true}});
   const project = movedOpportunity.product;
   check(project?.leadAnalystId===analyst.id && project.assistantAnalystId===assistantBa.id && project.projectManagerId===manager.id,'Conversion links one project to the client and all selected roles.');
+  await spotlight.getByText('New client opportunity top-form test',{exact:true}).waitFor();
+  check(await spotlight.getByText(/Project manager:/).isVisible() && !await attention.getByRole('button',{name:'Assign manager for New client opportunity top-form test',exact:true}).count(),'Spotlight shows the assigned lead and does not raise an already-resolved cue.');
+  await approvedCeoHome.setViewportSize({width:390,height:844});
+  check(await executiveNav.getByRole('button',{name:'Overview',exact:true}).isVisible() &&
+    await approvedCeoHome.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Executive navigation fits a phone screen.');
+  await approvedCeoHome.setViewportSize({width:1280,height:720});
+
   const retried = await request(movePath,'POST',{leadAnalystId:analyst.id},ceoLogin.accessToken,companyId);
   check(retried.status===201 && retried.data.productId===project.id && retried.data.created===false,'Retry returns the existing project without duplicating it.');
   check(await prisma.notification.count({where:{organisationId:companyId,entityType:'Product',entityId:project.id}})===3,'Exactly the assigned lead BA, assistant BA and manager receive an in-app handoff.');

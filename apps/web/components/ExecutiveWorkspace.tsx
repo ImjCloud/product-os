@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import type { OrganisationMembership, User } from '@/lib/types';
+import Icon, { type IconName } from './Icon';
 import { api, json } from '@/lib/api';
 import ExecutiveClientsPanel from './ExecutiveClientsPanel';
 import ExecutiveOverviewPanel from './ExecutiveOverviewPanel';
@@ -17,8 +18,12 @@ export function hasExecutiveWorkspace(membership?: OrganisationMembership) {
   return !!membership && membership.role !== 'ROLE_ADMIN' && functions.has(membership.businessRole ?? '');
 }
 
+const executiveNav = [
+  ['overview', 'Overview', 'grid'], ['clients', 'Clients', 'users'],
+  ['opportunities', 'Opportunities', 'spark'], ['updates', 'Updates', 'bell'],
+] as const satisfies ReadonlyArray<readonly [string, string, IconName]>;
 type View =
-  | { kind: 'clients' | 'updates' }
+  | { kind: 'overview' | 'clients' | 'opportunities' | 'updates' }
   | { kind: 'client' | 'delivery'; organisationId: string }
   | { kind: 'documents' | 'team'; organisationId: string; projectId: string; projectName: string; archived: boolean; documentId?: string }
   | { kind: 'conversation'; organisationId: string; projectId: string; projectName: string };
@@ -32,7 +37,7 @@ export default function ExecutiveWorkspace({ user, token, organisationId, member
   onSignOut: () => void;
   onSwitch: (id: string) => void;
 }) {
-  const [view, setView] = useState<View>({ kind: 'clients' });
+  const [view, setView] = useState<View>({ kind: 'overview' });
   const [notice, setNotice] = useState('');
   const [updatesRevision, setUpdatesRevision] = useState(0);
   const selectedMembership=memberships.find(member=>member.organisation.id===organisationId);
@@ -49,13 +54,20 @@ export default function ExecutiveWorkspace({ user, token, organisationId, member
 
   return <div className="executive-shell">
     <a className="skip-link" href="#executive-main">Skip to executive workspace</a>
+    <aside className="executive-rail">
+      <div className="executive-brand"><span className="brand-mark" aria-hidden="true">✦</span>Product OS</div>
+      <div className="executive-workspace-name"><small>Executive workspace</small><strong>{selectedMembership?.organisation.name ?? 'Workspace'}</strong></div>
+      <nav aria-label="Executive workspace" className="nav executive-rail-links">
+        {executiveNav.map(([kind, label, icon]) => <button type="button" key={kind}
+          aria-current={view.kind === kind ? 'page' : undefined} onClick={() => setView({ kind })}>
+          <Icon name={icon} />{label}
+        </button>)}
+      </nav>
+    </aside>
+    <div className="executive-stage">
     <header className="executive-header">
       <div><div className="eyebrow">Product OS</div><h1>Executive dashboard</h1><div className="studio-title">Portfolio at a glance.</div><p>See what’s moving and what’s next for your clients.</p></div>
       <div className="executive-account">
-        <button type="button" className="secondary"
-          onClick={() => setView({ kind: view.kind === 'updates' ? 'clients' : 'updates' })}>
-          {view.kind === 'updates' ? 'Back to clients' : 'Updates'}
-        </button>
         <span>{user.name || user.email}</span>
         <details>
           <summary>Account</summary>
@@ -82,8 +94,13 @@ export default function ExecutiveWorkspace({ user, token, organisationId, member
                 setView({ kind:'documents', organisationId, projectId, projectName:'Project documents', archived:false, documentId });
               }
             }}/>
-        : view.kind === 'clients'
-        ? <ExecutiveClientsPanel key={organisationId} token={token}
+        : view.kind === 'overview' || view.kind === 'clients' || view.kind === 'opportunities'
+        ? <ExecutiveClientsPanel key={organisationId} token={token} section={view.kind} organisationId={organisationId}
+            onOpenTeam={project => {
+              if (memberships.some(m => m.organisation.id === project.organisation.id && hasExecutiveWorkspace(m))) {
+                setView({ kind: 'team', organisationId: project.organisation.id, projectId: project.id, projectName: project.name, archived: false });
+              }
+            }}
             company={selectedMembership?.organisation.isPersonal === false ? selectedMembership.organisation : undefined}
             canWrite={['OWNER', 'ADMIN', 'PRODUCT_MANAGER', 'CONTRIBUTOR'].includes(selectedMembership?.role ?? '')}
             onOpenClient={id => openClient('client', id)} onOpenProjects={id => openClient('delivery', id)} />
@@ -106,5 +123,6 @@ export default function ExecutiveWorkspace({ user, token, organisationId, member
             : view.kind === 'documents' && <><p className="muted">{view.projectName}{view.archived ? " · Archived" : ""}</p><ProjectDocumentsPanel key={view.projectId} productId={view.projectId} organisationId={client.id} token={token} readOnly={view.archived||!canWrite} focusDocumentId={view.documentId}/></>}
         </>}
     </main>
+    </div>
   </div>;
 }

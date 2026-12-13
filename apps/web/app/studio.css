@@ -87,3 +87,52 @@
 .studio-dialog-wide { width: min(43rem, calc(100% - 2rem)); }
 .studio-dialog .panel-head h3 { font: 400 30px/1.1 var(--font-display); }
 .auth-landing .auth-story h1 { font-family: var(--font-display); font-weight: 400; }
+
+/* Executive navigation stays separate from operational role menus. */
+.executive-shell {
+  width: min(1700px, 100%);
+  padding: 0;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: clamp(165px, 17vw, 224px) minmax(0, 1fr);
+}
+.executive-rail {
+  background: var(--nav);
+  color: #edf1e6;
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  padding: 25px 14px;
+  overflow: auto;
+}
+.executive-brand { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 700; }
+.executive-workspace-name { padding: 14px 0; margin: 24px 0 14px; border-block: 1px solid #466452; overflow-wrap: anywhere; }
+.executive-workspace-name small { display: block; color: #d6e0d4; margin-bottom: 2px; }
+.executive-stage { min-width: 0; padding: clamp(14px, 2.6vw, 34px); }
+.executive-overview-columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(220px, 1fr); gap: 16px; }
+.executive-overview-columns > * { min-width: 0; }
+.executive-decision-panels .panel { margin: 0 0 12px; overflow-wrap: anywhere; }
+.executive-decision-panels .eyebrow { display: flex; align-items: center; gap: 6px; }
+.executive-decision-panels .eyebrow .ui-icon { width: 16px; height: 16px; }
+.executive-decision-panels h3 { margin: 8px 0; font: 400 23px/1.12 var(--font-display); }
+.executive-decision-panels p { margin: 7px 0; color: var(--muted); }
+.executive-decision-panels ul { list-style: none; padding: 0; }
+.executive-decision-panels .text-button { text-align: start; }
+.executive-decision-panels .executive-spotlight { background: #edf2e8; border-color: #c4d4bb; }
+@media (max-width: 1100px) {
+  .executive-overview-columns { grid-template-columns: minmax(0, 1fr); }
+  .executive-decision-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+}
+@media (max-width: 760px) {
+  .executive-shell { display: block; }
+  .executive-rail { position: static; height: auto; padding: 12px 16px; }
+  .executive-brand { font-size: 17px; }
+  .executive-workspace-name { margin: 8px 0; padding: 6px 0; }
+  .executive-rail-links { display: flex; flex-wrap: wrap; gap: 4px; }
+  .executive-rail-links button { width: auto; padding: 7px 9px; }
+  .executive-rail-links .ui-icon { display: none; }
+}
+@media (max-width: 480px) {
+  .executive-decision-panels { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
+@media print { .executive-rail { display: none; } .executive-shell { display: block; } }
