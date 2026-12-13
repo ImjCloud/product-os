@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -408,6 +408,38 @@ try {
   await approvedCeoHome.getByRole('row',{name:/Sample signed document/}).waitFor();
   check(await approvedCeoHome.locator('#project-document-'+sampleDocument.id).evaluate(row=>document.activeElement===row),'Executive inbox alert opens and focuses the project document.');
   await approvedCeoHome.getByRole('button',{name:'All clients',exact:true}).click();
+
+  const chatPath = '/products/'+project.id+'/conversations';
+  const signedOutStaffRecipients = (await request(chatPath+'/members','GET',undefined,ceoLogin.accessToken,companyId)).data;
+  check(!signedOutStaffRecipients.some(row=>row.userId===staff.user.id),'An unassigned staff member is not offered as a project conversation recipient.');
+  await prisma.actionItem.create({data:{organisationId:companyId,productId:project.id,createdById:manager.id,assigneeId:staff.user.id,visibility:'SHARED',title:'Sample staff conversation task'}});
+  await executiveNav.getByRole('button',{name:'Overview',exact:true}).click();
+  await executiveTiles.getByRole('button',{name:/^Active projects/}).click();
+  await approvedCeoHome.getByRole('listitem').filter({hasText:project.name}).getByRole('button',{name:'Delivery summary',exact:true}).click();
+  await approvedCeoHome.getByRole('button',{name:'Team conversations for '+project.name,exact:true}).click();
+  await approvedCeoHome.getByRole('button',{name:/^New (group )?conversation$/i}).click();
+  const threadForm=approvedCeoHome.locator('.conversation-new');
+  const threadTitle='Executive and staff test conversation';
+  await threadForm.getByLabel('Conversation title',{exact:true}).fill(threadTitle);
+  await threadForm.getByLabel('First message',{exact:true}).fill('Please confirm the sample handoff.');
+  await threadForm.locator('.conversation-mentions summary').click();
+  await threadForm.getByLabel('Choose a teammate',{exact:false}).selectOption(staff.user.id);
+  await threadForm.getByLabel('Choose a teammate',{exact:false}).selectOption(analyst.id);
+  await threadForm.getByRole('button',{name:'Start conversation',exact:true}).click();
+  await approvedCeoHome.getByRole('region',{name:'Conversation messages'}).getByRole('heading',{name:threadTitle,exact:true}).waitFor();
+  const thread=await prisma.conversation.findFirstOrThrow({where:{productId:project.id,title:threadTitle}});
+  check(await prisma.notification.count({where:{organisationId:companyId,userId:{in:[staff.user.id,analyst.id]},entityId:thread.id,type:'CONVERSATION_MENTION'}})===2,'Executive can start a group conversation and notify both assigned teammates.');
+  const reply='Staff confirms the sample handoff.';
+  check((await request('/conversations/'+thread.id+'/messages','POST',{clientId:randomUUID(),body:reply},staff.accessToken,companyId)).status===201,'Assigned staff can reply to the Executive.');
+  await executiveNav.getByRole('button',{name:'Updates',exact:true}).click();
+  await approvedCeoHome.getByRole('article').filter({hasText:threadTitle}).getByRole('button',{name:'Open record',exact:true}).click();
+  await approvedCeoHome.locator('.conversation-messages').getByText(reply,{exact:true}).waitFor();
+  check(await approvedCeoHome.getByRole('heading',{name:threadTitle,exact:true}).isVisible(),'Executive update opens the exact project thread and reply.');
+  const execReply='Thanks for confirming.';
+  await approvedCeoHome.locator('.conversation-composer').getByRole('textbox',{name:/Reply/}).fill(execReply);
+  await approvedCeoHome.getByRole('button',{name:'Send message',exact:true}).click();
+  await approvedCeoHome.locator('.conversation-messages').getByText(execReply,{exact:true}).waitFor();
+  check(true,'Executive can reply from the project thread.');
 
   console.log('Separate CEO and staff screens verified.');
   check((await request('/organisations','GET',undefined,staff.accessToken)).data.length===1,'The staff account belongs only to the approved company workspace.');

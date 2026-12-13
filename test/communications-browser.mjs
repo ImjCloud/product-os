@@ -112,7 +112,7 @@ try {
   browser = await chromium.launch(launch);
   const { context, page } = await newContext(); await login(page, owner.user.email, product.id);
   await navigate(page, 'My Work', 'Conversations'); await page.getByRole('heading', { name: 'Team conversations', exact: true }).waitFor();
-  check(await page.getByText('Conversations are visible to everyone in this workspace.', { exact: false }).isVisible(), 'Conversation scope is explained before posting');
+  check(await page.getByText('Conversations are visible to people with access to this project.', { exact: false }).isVisible(), 'Conversation scope is explained before posting');
   await page.getByRole('button', { name: 'New conversation', exact: true }).click();
   const newForm = page.locator('.conversation-new'), title = 'Delivery discussion', firstBody = 'Discuss the requirement. <script>window.__conversationXss = true</script>';
   await newForm.getByLabel('Conversation title', { exact: true }).fill(title); await newForm.getByLabel('First message', { exact: true }).fill(firstBody);

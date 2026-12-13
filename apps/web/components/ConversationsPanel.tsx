@@ -19,7 +19,7 @@ type TopicPage = { conversations: Summary[]; pagination: { page: number; pageSiz
 type Draft = { body: string; mentionedUserIds: string[] };
 type Props = {
   productId: string; organisationId: string; token: string; userId: string; canWrite: boolean; members: Member[];
-  recordOptions?: ConversationRecordOption[]; focusRecordId?: string; revision?: number;
+  recordOptions?: ConversationRecordOption[]; newConversationLabel?: string; focusRecordId?: string; revision?: number;
   onChanged?: () => Promise<void> | void; onOpenTarget?: (entityType: string, entityId: string, productId?: string) => void;
 };
 const emptyDraft = (): Draft => ({ body: '', mentionedUserIds: [] });
@@ -44,7 +44,7 @@ function Mentions({ members, currentUserId, selected, onChange, disabled }: {
   </details>;
 }
 
-export default function ConversationsPanel({ productId, organisationId, token, userId, canWrite, members, recordOptions = [], focusRecordId, revision = 0, onChanged, onOpenTarget }: Props) {
+export default function ConversationsPanel({ productId, organisationId, token, userId, canWrite, members, recordOptions = [], newConversationLabel = 'New conversation', focusRecordId, revision = 0, onChanged, onOpenTarget }: Props) {
   const scope = `${organisationId}:${productId}:${token}`, scopeRef = useRef(scope); scopeRef.current = scope;
   const [page, setPage] = useState(1), [status, setStatus] = useState('open');
   const [selectedId, setSelectedId] = useState(focusRecordId || '');
@@ -285,14 +285,14 @@ export default function ConversationsPanel({ productId, organisationId, token, u
   const pages = list ? Math.max(1, Math.ceil(list.pagination.total / list.pagination.pageSize)) : 1;
 
   return <section className="conversations-workspace">
-    <div className="toolbar"><div><h2>Team conversations</h2><p>Keep decisions and discussion beside the work. Conversations are visible to everyone in this workspace.</p></div><div className="row-actions"><button type="button" className="secondary" disabled={!!busy} onClick={refresh}>Refresh conversations</button>{canWrite && <button type="button" className="primary" disabled={!!busy} aria-expanded={creating} onClick={() => setCreating(value => !value)}>{creating ? 'Close new conversation' : 'New conversation'}</button>}</div></div>
+    <div className="toolbar"><div><h2>Team conversations</h2><p>Keep decisions and discussion beside the work. Conversations are visible to people with access to this project.</p></div><div className="row-actions"><button type="button" className="secondary" disabled={!!busy} onClick={refresh}>Refresh conversations</button>{canWrite && <button type="button" className="primary" disabled={!!busy} aria-expanded={creating} onClick={() => setCreating(value => !value)}>{creating ? 'Close new conversation' : newConversationLabel}</button>}</div></div>
     {error && <p className="alert error" role="alert">{error}</p>}{notice && <p className="alert success" role="status">{notice}</p>}
     {creating && canWrite && <form className="panel stack conversation-new" onSubmit={createConversation}>
       <h3>Start a conversation</h3><label>Conversation title<input value={title} onChange={event => setTitle(event.target.value)} maxLength={180} required disabled={!!busy} /></label>
       <label>First message<textarea value={newDraft.body} onChange={event => setNewDraft(current => ({ ...current, body: event.target.value }))} maxLength={5000} required disabled={!!busy} rows={4} /></label>
       {recordOptions.length > 0 && <label>Linked record (optional)<select value={contextKey} onChange={event => setContextKey(event.target.value)} disabled={!!busy}><option value="">General team discussion</option>{recordOptions.map(option => <option key={`${option.entityType}:${option.entityId}`} value={`${option.entityType}:${option.entityId}`}>{option.title}</option>)}</select></label>}
       <Mentions members={members} currentUserId={userId} selected={newDraft.mentionedUserIds} onChange={mentionedUserIds => setNewDraft(current => ({ ...current, mentionedUserIds }))} disabled={!!busy} />
-      <p className="muted small-text">Visible to workspace members. Keep private notes out of shared conversations.</p>
+      <p className="muted small-text">Visible to people with access to this project. Keep private notes out of shared conversations.</p>
       <div><button className="primary" disabled={!!busy || !title.trim() || !newDraft.body.trim()}>{busy === 'create' ? 'Starting…' : 'Start conversation'}</button></div>
     </form>}
     <div className="conversation-layout">
@@ -327,7 +327,7 @@ export default function ConversationsPanel({ productId, organisationId, token, u
           {detail.conversation.resolvedAt ? <p className="alert">This conversation is resolved.{canWrite && detail.conversation.canManage ? ' Reopen it to continue the discussion.' : ''}</p> : canWrite ? <form className="stack conversation-composer" onSubmit={sendMessage}>
             <label>Reply<textarea value={draft.body} onChange={event => { const body = event.target.value; setDrafts(current => ({ ...current, [selectedId]: { ...(current[selectedId] || emptyDraft()), body } })); }} required maxLength={5000} rows={3} disabled={!!busy} placeholder="Write a message for the team…" /></label>
             <Mentions members={members} currentUserId={userId} selected={draft.mentionedUserIds} onChange={mentionedUserIds => setDrafts(current => ({ ...current, [selectedId]: { ...(current[selectedId] || emptyDraft()), mentionedUserIds } }))} disabled={!!busy} />
-            <div className="row-actions"><button className="primary" disabled={!!busy || !draft.body.trim()}>{busy === 'send' ? 'Sending…' : 'Send message'}</button><span className="muted small-text">Visible to workspace members.</span></div>
+            <div className="row-actions"><button className="primary" disabled={!!busy || !draft.body.trim()}>{busy === 'send' ? 'Sending…' : 'Send message'}</button><span className="muted small-text">Visible to people with access to this project.</span></div>
           </form> : <p className="small-text muted">Your workspace role can read conversations and follow replies.</p>}
           <p className="muted small-text">Messages refresh while this page is open.</p>
         </>}

@@ -26,7 +26,7 @@ type View =
   | { kind: 'overview' | 'clients' | 'opportunities' | 'updates' }
   | { kind: 'client' | 'delivery'; organisationId: string }
   | { kind: 'documents' | 'team'; organisationId: string; projectId: string; projectName: string; archived: boolean; documentId?: string }
-  | { kind: 'conversation'; organisationId: string; projectId: string; projectName: string };
+  | { kind: 'conversation'; organisationId: string; projectId: string; projectName: string; conversationId?: string };
 
 export default function ExecutiveWorkspace({ user, token, organisationId, memberships, approvalNotice, onSignOut, onSwitch }: {
   user: User;
@@ -87,11 +87,13 @@ export default function ExecutiveWorkspace({ user, token, organisationId, member
       {approvalNotice}
       {notice && <p className="alert success" role="status">{notice}</p>}
       {view.kind === 'updates'
-        ? <NotificationsPanel organisationId={organisationId} token={token} revision={updatesRevision} openOnly="ProjectDocument"
+        ? <NotificationsPanel organisationId={organisationId} token={token} revision={updatesRevision} openOnly={['ProjectDocument', 'Conversation']}
             onChanged={() => setUpdatesRevision(value => value + 1)}
             onNavigate={(tab, documentId, projectId) => {
               if (tab==='Project documents' && documentId && projectId) {
                 setView({ kind:'documents', organisationId, projectId, projectName:'Project documents', archived:false, documentId });
+              } else if (tab==='Conversations' && documentId && projectId) {
+                setView({ kind:'conversation', organisationId, projectId, projectName:'Project', conversationId:documentId });
               }
             }}/>
         : view.kind === 'overview' || view.kind === 'clients' || view.kind === 'opportunities'
@@ -119,7 +121,7 @@ export default function ExecutiveWorkspace({ user, token, organisationId, member
               onOpenConversation={(projectId, projectName) => setView({ kind: 'conversation', organisationId: client.id, projectId, projectName })}/>
             : view.kind === 'team' ? <ExecutiveProjectTeam key={view.projectId} organisationId={client.id} token={token} projectId={view.projectId} projectName={view.projectName} archived={view.archived}/>
             : view.kind === 'conversation' ? <><p className="muted">{view.projectName} · Internal project discussion</p><ExecutiveProjectConversations
-              key={view.projectId} productId={view.projectId} organisationId={client.id} token={token} userId={user.id} canWrite={canWrite}/></>
+              key={view.projectId} productId={view.projectId} organisationId={client.id} token={token} userId={user.id} canWrite={canWrite} focusRecordId={view.conversationId}/></>
             : view.kind === 'documents' && <><p className="muted">{view.projectName}{view.archived ? " · Archived" : ""}</p><ProjectDocumentsPanel key={view.projectId} productId={view.projectId} organisationId={client.id} token={token} readOnly={view.archived||!canWrite} focusDocumentId={view.documentId}/></>}
         </>}
     </main>

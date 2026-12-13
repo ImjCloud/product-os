@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
 import { assertCanWrite } from '../auth/roles';
+import { isExecutive } from '../auth/project-scope';
 import { PrismaService } from '../database/prisma.service';
 import { NOTIFICATION_TARGET_TYPES, resolveNotificationTarget } from '../notifications/notification-access';
 import { lockProductForMutation } from '../releases/release-completion';
@@ -73,6 +74,13 @@ export class ConversationsController {
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
+  @Get('products/:productId/conversations/members')
+  async members(@Req() req: AuthenticatedRequest, @Param('productId') productId: string) {
+    const { organisationId } = req.organisationMembership!;
+    return (await this.projectMembers(this.prisma, organisationId, productId))
+      .map(({ userId, user }) => ({ userId, user }));
+  }
+
   @Post('products/:productId/conversations')
   async create(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Body() body: unknown) {
     assertCanWrite(req);
@@ -87,7 +95,7 @@ export class ConversationsController {
         const message = await tx.conversationMessage.findFirstOrThrow({ where: { conversationId: existing.id, organisationId: scope.organisationId, authorId: scope.userId, clientId: data.clientId }, include: messageInclude });
         return this.sendResult(tx, scope, message, false);
       }
-      await this.assertMentions(tx, scope.organisationId, data.mentionedUserIds);
+      await this.assertMentions(tx, scope.organisationId, productId, data.mentionedUserIds);
       const context = data.contextType ? await this.sharedContext(tx, scope.organisationId, productId, data.contextType, data.contextId!) : null;
       if (data.contextType && !context) throw new BadRequestException('Choose a shared record from this product. Private or unavailable records cannot be linked to a team conversation.');
       const conversation = await tx.conversation.create({ data: {
@@ -126,7 +134,7 @@ export class ConversationsController {
         return this.sendResult(tx, scope, existing, false);
       }
       if (conversation.resolvedAt) throw new ConflictException('This conversation is resolved. Reopen it before sending another message.');
-      await this.assertMentions(tx, scope.organisationId, data.mentionedUserIds);
+      await this.assertMentions(tx, scope.organisationId, conversation.productId, data.mentionedUserIds);
       const message = await this.saveMessage(tx, conversation, scope, data);
       await tx.auditLog.create({ data: {
         organisationId: scope.organisationId, actorUserId: scope.userId, entityType: 'Conversation', entityId: id,
@@ -242,10 +250,33 @@ export class ConversationsController {
     if (existing !== incoming) throw new ConflictException('This send request was already used for different content. Refresh before sending again.');
   }
 
-  private async assertMentions(tx: Db, organisationId: string, ids: string[]) {
+  private async projectMembers(tx: Db, organisationId: string, productId: string, ids?: string[]) {
+    const product = await tx.product.findFirst({
+      where: { id: productId, ...activeProduct(organisationId) },
+      select: { leadAnalystId: true, assistantAnalystId: true, projectManagerId: true },
+    });
+    if (!product) throw new NotFoundException('Project not found.');
+    const members = await tx.membership.findMany({
+      where: { organisationId, companySetupOnly: false, role: { not: 'ROLE_ADMIN' },
+        ...(ids ? { userId: { in: ids } } : {}) },
+      select: { userId: true, businessRole: true, user: { select: { ...authorSelect, email: true } } },
+    });
+    if (!product.leadAnalystId || !members.length) return members;
+    const staff = await tx.actionItem.findMany({
+      where: { organisationId, productId, visibility: 'SHARED', assigneeId: { in: members.map(m => m.userId) } },
+      distinct: ['assigneeId'], select: { assigneeId: true },
+    });
+    const assignees = new Set(staff.map(row => row.assigneeId));
+    return members.filter(m => isExecutive(m.businessRole)
+      || (m.businessRole === 'BUSINESS_ANALYST' && [product.leadAnalystId, product.assistantAnalystId].includes(m.userId))
+      || (m.businessRole === 'PROJECT_MANAGER' && product.projectManagerId === m.userId)
+      || assignees.has(m.userId));
+  }
+
+  private async assertMentions(tx: Db, organisationId: string, productId: string, ids: string[]) {
     if (!ids.length) return;
-    const count = await tx.membership.count({ where: { organisationId, userId: { in: ids } } });
-    if (count !== ids.length) throw new BadRequestException('Mention only current members of this workspace.');
+    const members = await this.projectMembers(tx, organisationId, productId, ids);
+    if (members.length !== ids.length) throw new BadRequestException('Mention only current members of this workspace who can access this project.');
   }
 
   private async saveMessage(tx: Db, conversation: Conversation, scope: Scope, data: MessageInput, firstMessage = false) {
@@ -266,7 +297,7 @@ export class ConversationsController {
     if (firstMessage) await this.markReadThrough(tx, conversation.id, scope, message);
     const followers = await tx.conversationParticipant.findMany({ where: { organisationId: scope.organisationId, conversationId: conversation.id, following: true }, select: { userId: true } });
     const candidateIds = [...new Set([...followers.map(row => row.userId), ...data.mentionedUserIds])].filter(id => id !== scope.userId);
-    const members = candidateIds.length ? await tx.membership.findMany({ where: { organisationId: scope.organisationId, userId: { in: candidateIds } }, select: { userId: true } }) : [];
+    const members = candidateIds.length ? await this.projectMembers(tx, scope.organisationId, conversation.productId, candidateIds) : [];
     if (members.length) await tx.notification.createMany({ data: members.map(({ userId }) => {
       const mentioned = data.mentionedUserIds.includes(userId);
       return {

@@ -79,8 +79,11 @@ export class OrganisationGuard implements CanActivate {
           where: { id: productId, organisationId, ...visibleProjectScope(membership) }, select: { id: true },
         })) throw new ForbiddenException('You are not assigned to this project.');
         const writes = req.method && !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
-        if (writes && executive && !/\/products\/:productId\/(?:project-manager|documents)(?:\/|$)/.test(path)) {
-          throw new ForbiddenException('Executive access covers oversight, project-manager assignment and documents, not project work.');
+        const executiveConversationWrite =
+          (req.method === 'POST' && /\/(?:products\/:productId\/conversations|conversations\/:id\/messages)$/.test(path))
+          || (req.method === 'PATCH' && /\/conversations\/:id(?:\/(?:read|follow))?$/.test(path));
+        if (writes && executive && !executiveConversationWrite && !/\/products\/:productId\/(?:project-manager|documents)(?:\/|$)/.test(path)) {
+          throw new ForbiddenException('Executive access covers oversight, project-manager assignment, project conversations and documents, not project work.');
         }
         if (writes && membership.businessRole === 'BUSINESS_ANALYST' && project.leadAnalystId !== userId
           && /\/products\/:productId(?:$|\/(?:archive|restore|project-manager)(?:\/|$))/.test(path)) {
