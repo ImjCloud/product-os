@@ -37,6 +37,10 @@ export class ProductsFeedbackController {
 
   @Get('products')
   listProducts(@Req() req: AuthenticatedRequest) {
+    if (req.organisationMembership!.businessRole === 'STAFF') return this.prisma.product.findMany({
+      where: { organisationId: req.organisationMembership!.organisationId, ...visibleProjectScope(req.organisationMembership!), archivedAt: null },
+      select: { id: true, name: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }],
+    });
     return this.prisma.product.findMany({
       where: { organisationId: req.organisationMembership!.organisationId, ...visibleProjectScope(req.organisationMembership!), archivedAt: null },
       orderBy: { createdAt: 'desc' },

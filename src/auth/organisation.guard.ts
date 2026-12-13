@@ -1,5 +1,6 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException, ForbiddenException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { staffWorkspaceAllows } from './staff-workspace';
 import { isExecutive, visibleProjectScope } from './project-scope';
 import { PrismaService } from '../database/prisma.service';
 import { BearerAuthGuard } from './bearer-auth.guard';
@@ -46,6 +47,10 @@ export class OrganisationGuard implements CanActivate {
     }
     const params = req.params ?? {};
     const path = req.route?.path ?? '';
+    const staff = membership.businessRole === 'STAFF';
+    if (staff && !staffWorkspaceAllows(req.method, path)) {
+      throw new ForbiddenException('Staff access is limited to assigned work and team communications.');
+    }
     let productId: string | undefined = params.productId;
     if (!productId) {
       const record = Object.entries(recordProjectTables).find(([key]) => params[key]);
@@ -73,7 +78,7 @@ export class OrganisationGuard implements CanActivate {
         where: { id: productId, organisationId },
         select: { leadAnalystId: true, assistantAnalystId: true },
       });
-      if (project?.leadAnalystId) {
+      if (project?.leadAnalystId || (staff && project)) {
         const executive = isExecutive(membership.businessRole);
         if (!executive && !await this.prisma.product.findFirst({
           where: { id: productId, organisationId, ...visibleProjectScope(membership) }, select: { id: true },

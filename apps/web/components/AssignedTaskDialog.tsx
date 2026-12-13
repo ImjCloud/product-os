@@ -1,0 +1,96 @@
+'use client';
+
+import { useEffect, useId, useRef, useState } from 'react';
+import { api, json } from '@/lib/api';
+
+type Detail = {
+  id: string; title: string; status: string; description: string; dueAt: string | null; projectName: string; hasReviewer: boolean;
+  requirement: { title: string; problem: string; userStory: string; acceptance: string } | null;
+  review: { status: string; decisionNote: string | null } | null;
+};
+const label = (value: string) => ({ TODO: 'To do', IN_PROGRESS: 'In progress', BLOCKED: 'Blocked', DONE: 'Done' }[value] || value);
+const message = (error: unknown) => error instanceof Error ? error.message : 'The assigned task is unavailable.';
+export default function AssignedTaskDialog({ taskId, organisationId, token, canWrite, onClose, onChanged }: {
+  taskId: string; organisationId: string; token: string; canWrite: boolean; onClose: () => void; onChanged: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null), heading = useId();
+  const [detail, setDetail] = useState<Detail | null>(null), [error, setError] = useState(''), [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false), [mode, setMode] = useState<'review' | 'blocker' | null>(null);
+  const path = '/action-items/' + encodeURIComponent(taskId);
+
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    api<Detail>(path + '/assigned-detail', { signal: controller.signal }, organisationId, token)
+      .then(value => { if (!controller.signal.aborted) setDetail(value); })
+      .catch(cause => { if (!controller.signal.aborted) setError(message(cause)); });
+    return () => controller.abort();
+  }, [path, organisationId, token]);
+
+  async function update(suffix: string, method: string, body: unknown, success: string) {
+    if (busy || !canWrite) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await api(path + suffix, json(method, body), organisationId, token);
+      setDetail(await api<Detail>(path + '/assigned-detail', {}, organisationId, token));
+      setNotice(success); setMode(null); onChanged();
+    } catch (cause) { setError(message(cause)); }
+    finally { setBusy(false); }
+  }
+  const pending = detail?.review?.status === 'PENDING';
+  return <dialog ref={dialog} className="studio-dialog" aria-labelledby={heading}
+    onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
+    <div className="stack">
+      <div className="panel-head"><div>
+        <h2 id={heading}>{detail?.title || 'Assigned task'}</h2>
+        {detail && <p>{detail.projectName} · {pending ? 'Awaiting review' : label(detail.status)}
+          {detail.dueAt && ' · Due ' + new Date(detail.dueAt).toLocaleDateString(undefined,{timeZone:'UTC'})}</p>}
+      </div><button className="secondary" type="button" disabled={busy} onClick={onClose}>Close task</button></div>
+      {error && <p role="alert" className="alert error">{error}</p>}
+      {notice && <p role="status" className="alert success">{notice}</p>}
+      {!detail && !error && <p role="status">Loading your task…</p>}
+      {detail && <>
+        {detail.review?.status === 'REJECTED' && detail.review.decisionNote && <p className="alert"><strong>Returned for changes:</strong> {detail.review.decisionNote}</p>}
+        <section>
+          <h3>Task instructions</h3>
+          <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{detail.description || 'No extra instructions were added.'}</p>
+        </section>
+        <section>
+          <h3>Linked requirement</h3>
+          {detail.requirement ? <>
+            <h4>{detail.requirement.title}</h4>
+            {([['Background', detail.requirement.problem], ['User story', detail.requirement.userStory], ['Acceptance criteria', detail.requirement.acceptance]] as const)
+              .filter(([, value]) => Boolean(value)).map(([name, value]) => <div key={name}><b>{name}</b>
+                <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{value}</p></div>)}
+          </> : <p>This is a standalone task. Follow the instructions above.</p>}
+        </section>
+        {canWrite && detail.status !== 'DONE' && !pending && <>
+          {!detail.hasReviewer && <p>A project manager must be assigned before you can request approval or report a blocker.</p>}
+          <div className="row-actions">
+            {detail.status !== 'IN_PROGRESS' && <button type="button" className="secondary" disabled={busy}
+              onClick={() => void update('', 'PATCH', { status: 'IN_PROGRESS' }, 'Task is in progress.')}>{detail.status === 'BLOCKED' ? 'Resume work' : 'Start work'}</button>}
+            {detail.hasReviewer && detail.status !== 'BLOCKED' && <>
+              <button type="button" className="primary" disabled={busy} onClick={() => setMode('review')}>Submit for review</button>
+              <button type="button" className="secondary" disabled={busy} onClick={() => setMode('blocker')}>Report blocker</button>
+            </>}
+          </div>
+          {mode && <form key={mode} className="stack" onSubmit={event => {
+            event.preventDefault();
+            const data = new FormData(event.currentTarget);
+            void update(mode === 'review' ? '/submit-review' : '/escalate-blocker', 'POST',
+              { note: data.get('note') }, mode === 'review' ? 'Submitted to your project manager.' : 'Blocker sent to your project manager.');
+          }}>
+            <label>{mode === 'review' ? 'Note for your reviewer (optional)' : 'What is blocking you?'}
+              <textarea name="note" rows={3} maxLength={2000} required={mode === 'blocker'} minLength={mode === 'blocker' ? 3 : undefined} disabled={busy}/></label>
+            <div className="row-actions"><button className="primary" disabled={busy}>{busy ? 'Sending…' : 'Send to project manager'}</button>
+              <button type="button" className="secondary" onClick={() => setMode(null)} disabled={busy}>Cancel</button></div>
+          </form>}
+        </>}
+      </>}
+    </div>
+  </dialog>;
+}

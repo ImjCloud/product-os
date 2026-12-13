@@ -28,6 +28,19 @@ export function visibleNotificationSql(organisationId: string, userId: string) {
       AND p."organisationId" = ${organisationId} AND p."archivedAt" IS NULL
   ))`);
   return Prisma.sql`n."organisationId" = ${organisationId} AND n."userId" = ${userId} AND (
+    NOT EXISTS (SELECT 1 FROM "Membership" staff WHERE staff."organisationId" = ${organisationId}
+      AND staff."userId" = ${userId} AND staff."businessRole" = 'STAFF')
+    OR (n."entityType" IS NULL AND n.type = 'COMPANY_JOIN_APPROVED')
+    OR (n."entityType" = 'ActionItem' AND EXISTS (
+      SELECT 1 FROM "ActionItem" a WHERE a.id = n."entityId" AND a."organisationId" = ${organisationId}
+        AND a."assigneeId" = ${userId} AND a.visibility = 'SHARED'
+    ))
+    OR (n."entityType" = 'Conversation' AND EXISTS (
+      SELECT 1 FROM "Conversation" c JOIN "ActionItem" a ON a."productId" = c."productId"
+      WHERE c.id = n."entityId" AND c."organisationId" = ${organisationId} AND a."organisationId" = ${organisationId}
+        AND a."assigneeId" = ${userId} AND a.visibility = 'SHARED'
+    ))
+  ) AND (
     n."entityType" IS NULL OR n."entityType" NOT IN (${Prisma.join(NOTIFICATION_TARGET_TYPES)})
     OR (n."entityType" = 'Product' AND EXISTS (
       SELECT 1 FROM "Product" p WHERE p.id = n."entityId" AND p."organisationId" = ${organisationId} AND p."archivedAt" IS NULL

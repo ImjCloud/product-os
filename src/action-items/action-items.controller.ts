@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Header, NotFoundException, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
@@ -81,12 +81,42 @@ export class ActionItemsController {
     });
   }
 
+  @Get('action-items/:actionItemId/assigned-detail')
+  @Header('Cache-Control', 'private, no-store')
+  async assignedDetail(@Req() req: AuthenticatedRequest, @Param('actionItemId') id: string) {
+    const { organisationId, userId } = req.organisationMembership!;
+    return this.prisma.$transaction(async tx => {
+      const task = await tx.actionItem.findFirst({
+        where: { id, organisationId, assigneeId: userId, visibility: 'SHARED', product: { organisationId, archivedAt: null } },
+        select: { id: true, title: true, status: true, priority: true, description: true, dueAt: true, productId: true,
+          product: { select: { name: true, projectManagerId: true } },
+          requirement: { select: { title: true, problem: true, userStory: true, acceptance: true, organisationId: true, productId: true } } },
+      });
+      if (!task) throw new NotFoundException('Assigned task not found.');
+      const review = await tx.approvalRequest.findFirst({
+        where: { organisationId, productId: task.productId, targetType: 'TASK_COMPLETION', targetId: id, requesterUserId: userId },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { status: true, decisionNote: true },
+      });
+      const { product, requirement, ...details } = task;
+      const allowedRequirement = requirement?.organisationId === organisationId && requirement.productId === task.productId
+        ? { title: requirement.title, problem: requirement.problem, userStory: requirement.userStory, acceptance: requirement.acceptance } : null;
+      return { ...details, projectName: product.name, hasReviewer: !!product.projectManagerId,
+        requirement: allowedRequirement, review };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
   @Patch('action-items/:actionItemId')
   async update(@Req() req: AuthenticatedRequest, @Param('actionItemId') id: string, @Body() body: unknown) {
     assertCanWrite(req);
-    const { organisationId: org, userId } = req.organisationMembership!;
+    const { organisationId: org, userId, businessRole } = req.organisationMembership!;
     const d = parse(updateActionItemSchema, body);
-    const where = { id, organisationId: org, OR: [{ visibility: 'SHARED' as const }, { createdById: userId }] };
+    const staff = businessRole === 'STAFF';
+    if (staff && (Object.keys(d).length !== 1 || !['TODO', 'IN_PROGRESS'].includes(d.status))) {
+      throw new ForbiddenException('Staff can update assigned progress, report blockers, or submit the task for review.');
+    }
+    const where: Prisma.ActionItemWhereInput = { id, organisationId: org, ...(staff
+      ? { assigneeId: userId, visibility: 'SHARED', product: { organisationId: org, archivedAt: null } }
+      : { OR: [{ visibility: 'SHARED' }, { createdById: userId }] }) };
     const located = await this.prisma.actionItem.findFirst({ where, select: { productId: true } });
     if (!located) throw new NotFoundException('Action item not found.');
     return this.prisma.$transaction(async tx => {
@@ -94,6 +124,7 @@ export class ActionItemsController {
       // Reread after taking the lock: another member may have changed status, links or visibility.
       const before = await tx.actionItem.findFirst({ where });
       if (!before) throw new NotFoundException('Action item not found.');
+      if (staff && before.status === 'DONE') throw new ForbiddenException('Only the project manager can reopen a completed task.');
       const project = await tx.product.findFirst({ where: { id: before.productId, organisationId: org }, select: { projectManagerId: true } });
       if (project?.projectManagerId && (before.visibility === 'SHARED' || d.visibility === 'SHARED')) {
         const pending = await tx.approvalRequest.findFirst({ where: { organisationId: org, productId: before.productId, targetType: 'TASK_COMPLETION', targetId: id, status: 'PENDING' }, select: { id: true } });
@@ -128,7 +159,7 @@ export class ActionItemsController {
         await tx.notification.create({ data: { organisationId: org, userId: d.assigneeId, type: 'ACTION_ASSIGNED', title: 'An action item was assigned to you', body: result.title, entityType: 'ActionItem', entityId: id } });
       }
       const releaseDrafts = await createReleasesForCompletedRequirements(tx, { organisationId: org, productId: before.productId, userId }, isCompletionTransition(before, result) ? [result.requirementId!] : []);
-      return { ...result, releaseDrafts };
+      return staff ? { id: result.id, status: result.status } : { ...result, releaseDrafts };
     });
   }
   @Get('action-items/:actionItemId/comments') async listComments(@Req() req: AuthenticatedRequest, @Param('actionItemId') id: string) { const org = req.organisationMembership!.organisationId; const item = await this.prisma.actionItem.findFirst({ where: { id, organisationId: org, OR: [{ visibility: 'SHARED' }, { createdById: req.organisationMembership!.userId }] }, select: { id: true } }); if (!item) throw new NotFoundException('Action item not found.'); return this.prisma.actionItemComment.findMany({ where: { organisationId: org, actionItemId: id }, include: { author: { select: { id: true, name: true, email: true } } }, orderBy: { createdAt: 'asc' } }); }

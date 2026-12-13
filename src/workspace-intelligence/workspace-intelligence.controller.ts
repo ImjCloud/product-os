@@ -25,7 +25,8 @@ export class WorkspaceIntelligenceController {
 
   @Get('products/:productId/my-work')
   async myWork(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Query() query: unknown = {}) {
-    const { organisationId, userId } = req.organisationMembership!;
+    const { organisationId, userId, businessRole } = req.organisationMembership!;
+    const staff = businessRole === 'STAFF';
     const parsed = myWorkQuerySchema.safeParse(query);
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
     const pages = parsed.data;
@@ -35,7 +36,7 @@ export class WorkspaceIntelligenceController {
     const overdue = (dueAt: Date | null) => !!dueAt && dueAt < today;
     return this.prisma.$transaction(async tx => {
       await this.assertProduct(productId, organisationId, tx);
-      const actionWhere: Prisma.ActionItemWhereInput = { organisationId, productId, ...visibleActionItemFilter(userId), assigneeId: userId, status: { not: 'DONE' } };
+      const actionWhere: Prisma.ActionItemWhereInput = { organisationId, productId, ...(staff ? { visibility: 'SHARED' as const } : visibleActionItemFilter(userId)), assigneeId: userId, status: { not: 'DONE' } };
       const approvalWhere: Prisma.ApprovalRequestWhereInput = { organisationId, productId, approverUserId: userId, status: 'PENDING' };
       const followUpWhere: Prisma.PersonalActionItemWhereInput = {
         ...visiblePersonalActionFilter(organisationId, userId), tracker: { organisationId, productId },
@@ -53,20 +54,20 @@ export class WorkspaceIntelligenceController {
           orderBy: [{ dueAt: 'asc' }, { updatedAt: 'desc' }, { id: 'asc' }], skip: (pages.actionPage - 1) * PAGE_SIZE, take: PAGE_SIZE,
         }),
         tx.actionItem.count({ where: actionWhere }), tx.actionItem.count({ where: { ...actionWhere, dueAt: { lt: today } } }),
-        tx.approvalRequest.findMany({
+        staff ? Promise.resolve([]) : tx.approvalRequest.findMany({
           where: approvalWhere,
           select: { id: true, productId: true, title: true, targetType: true, targetId: true, rationale: true, dueAt: true, createdAt: true, requester: { select: { name: true, email: true } } },
           orderBy: [{ dueAt: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }], skip: (pages.approvalPage - 1) * PAGE_SIZE, take: PAGE_SIZE,
         }),
-        tx.approvalRequest.count({ where: approvalWhere }), tx.approvalRequest.count({ where: { ...approvalWhere, dueAt: { lt: today } } }),
-        tx.personalActionItem.findMany({
+        staff ? 0 : tx.approvalRequest.count({ where: approvalWhere }), staff ? 0 : tx.approvalRequest.count({ where: { ...approvalWhere, dueAt: { lt: today } } }),
+        staff ? Promise.resolve([]) : tx.personalActionItem.findMany({
           where: followUpWhere,
           select: { id: true, title: true, status: true, priority: true, dueAt: true, followUpAt: true,
             tracker: { select: { id: true, title: true, ownerId: true, shares: { where: { organisationId, userId }, select: { access: true } } } },
           },
           orderBy: [{ followUpAt: 'asc' }, { id: 'asc' }], skip: (pages.followUpPage - 1) * PAGE_SIZE, take: PAGE_SIZE,
         }),
-        tx.personalActionItem.count({ where: followUpWhere }), tx.personalActionItem.count({ where: { ...followUpWhere, followUpAt: { lte: now } } }),
+        staff ? 0 : tx.personalActionItem.count({ where: followUpWhere }), staff ? 0 : tx.personalActionItem.count({ where: { ...followUpWhere, followUpAt: { lte: now } } }),
         notificationPage(tx, organisationId, userId, pages.notificationPage, PAGE_SIZE, true),
         // The latest review, not an unread notification, determines whether work still needs a response.
         // Scope the task and polymorphic review separately, and never surface feedback from a former assignee.
@@ -100,9 +101,9 @@ export class WorkspaceIntelligenceController {
         returnedTask: returnedTasks[0] ?? null,
         summary: { actionCount, overdueActionCount, approvalCount, overdueApprovalCount, unreadNotificationCount: inbox.unreadCount, followUpCount, dueFollowUpCount },
         actions: actions.map(action => ({ ...action, kind: 'ACTION', overdue: overdue(action.dueAt),
-          initiative: action.initiative?.organisationId === organisationId && action.initiative.productId === productId ? { id: action.initiative.id, name: action.initiative.name } : null,
-          requirement: action.requirement?.organisationId === organisationId && action.requirement.productId === productId ? { id: action.requirement.id, title: action.requirement.title, release: scopedRelease(action.requirement.release) } : null,
-          release: scopedRelease(action.release),
+          initiative: !staff && action.initiative?.organisationId === organisationId && action.initiative.productId === productId ? { id: action.initiative.id, name: action.initiative.name } : null,
+          requirement: !staff && action.requirement?.organisationId === organisationId && action.requirement.productId === productId ? { id: action.requirement.id, title: action.requirement.title, release: staff ? null : scopedRelease(action.requirement.release) } : null,
+          release: staff ? null : scopedRelease(action.release),
         })),
         approvals: approvals.map(approval => ({ ...approval, kind: 'APPROVAL', overdue: overdue(approval.dueAt) })),
         followUps: followUps.map(action => ({ ...action, productId, due: !!action.followUpAt && action.followUpAt <= now, tracker: { id: action.tracker.id, title: personalTrackerTitle(action.tracker, userId) } })),

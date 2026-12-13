@@ -7,6 +7,9 @@ export const isExecutive = (businessRole?: string | null) => ['CEO', 'CIO', 'EXE
 export function visibleProjectScope(member: Membership): Prisma.ProductWhereInput {
   if (isExecutive(member.businessRole)) return {};
   const userId = member.userId;
+  if (member.businessRole === 'STAFF') return {
+    actionItems: { some: { organisationId: member.organisationId, assigneeId: userId, visibility: 'SHARED' } },
+  };
   return { OR: [
     { leadAnalystId: null },
     ...(member.businessRole === 'BUSINESS_ANALYST' ? [{ leadAnalystId: userId }, { assistantAnalystId: userId }] : []),

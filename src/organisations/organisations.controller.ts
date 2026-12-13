@@ -36,7 +36,7 @@ export class OrganisationsController {
     const membership = await this.prisma.membership.findUnique({ where: { organisationId_userId: { organisationId, userId } }, select: { organisationId: true, role: true, companySetupOnly: true, businessRole: true } });
     if (!membership) throw new ForbiddenException('Organisation membership is required.');
     if (membership.companySetupOnly) throw new ForbiddenException('Company setup owners cannot access project portfolios.');
-    if (membership.role === 'ROLE_ADMIN') throw new ForbiddenException('Role administrators cannot access project portfolios.');
+    if (membership.role === 'ROLE_ADMIN' || membership.businessRole === 'STAFF') throw new ForbiddenException('This role cannot access project portfolios.');
     const products = await this.prisma.product.findMany({ where: { organisationId, archivedAt: null, ...visibleProjectScope({ ...membership, organisationId, userId }) }, select: { id: true, name: true, description: true, updatedAt: true }, orderBy: { updatedAt: 'desc' } });
     const ids = products.map(p => p.id);
     if (!ids.length) return { generatedAt: new Date().toISOString(), totals: { products: 0, initiatives: 0, actionsOpen: 0, actionsDone: 0, actionsOverdue: 0, risksOpen: 0, issuesOpen: 0, decisionsPending: 0, dependenciesOpen: 0, changesPending: 0 }, products: [], attentionItems: [] };

@@ -96,6 +96,9 @@ export class ConversationsController {
         return this.sendResult(tx, scope, message, false);
       }
       await this.assertMentions(tx, scope.organisationId, productId, data.mentionedUserIds);
+      if (scope.businessRole === 'STAFF' && data.contextType && !await this.staffCanLinkTask(tx, scope, productId, data.contextType, data.contextId!)) {
+        throw new ForbiddenException('Staff can only link a task assigned to them.');
+      }
       const context = data.contextType ? await this.sharedContext(tx, scope.organisationId, productId, data.contextType, data.contextId!) : null;
       if (data.contextType && !context) throw new BadRequestException('Choose a shared record from this product. Private or unavailable records cannot be linked to a team conversation.');
       const conversation = await tx.conversation.create({ data: {
@@ -226,7 +229,9 @@ export class ConversationsController {
   }
 
   private async summary(tx: Db, row: SummaryRow, scope: Scope, unread: boolean) {
-    const context = row.contextType && row.contextId ? await this.sharedContext(tx, scope.organisationId, row.productId, row.contextType, row.contextId) : null;
+    const context = row.contextType && row.contextId
+      && (scope.businessRole !== 'STAFF' || await this.staffCanLinkTask(tx, scope, row.productId, row.contextType, row.contextId))
+      ? await this.sharedContext(tx, scope.organisationId, row.productId, row.contextType, row.contextId) : null;
     const participant = row.participants[0], latest = row.messages[0];
     return {
       id: row.id, productId: row.productId, title: row.title, createdBy: row.createdBy,
@@ -235,6 +240,12 @@ export class ConversationsController {
       messageCount: row._count.messages, lastMessage: latest ? { id: latest.id, body: latest.body.slice(0, 280), createdAt: latest.createdAt, author: latest.author } : null,
       context, contextUnavailable: Boolean(row.contextType || row.contextId) && !context, canManage: this.canManage(row, scope),
     };
+  }
+
+  private async staffCanLinkTask(tx: Db, scope: Scope, productId: string, entityType: string, id: string) {
+    return entityType === 'ActionItem' && !!await tx.actionItem.findFirst({ where: {
+      id, organisationId: scope.organisationId, productId, assigneeId: scope.userId, visibility: 'SHARED',
+    }, select: { id: true } });
   }
 
   private async sharedContext(tx: Db, organisationId: string, productId: string, entityType: string, entityId: string) {
