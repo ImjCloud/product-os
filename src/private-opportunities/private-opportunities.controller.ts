@@ -61,6 +61,17 @@ export class PrivateOpportunitiesController {
       next: rows.length > 30 ? rows[29].id : null };
   }
 
+  @Get('shared-status')
+  @Header('Cache-Control', 'private, no-store')
+  async sharedStatus(@Req() req: AuthenticatedRequest) {
+    const { organisationId, memberId, userId } = await this.scope(req);
+    const shared = await this.prisma.privateOpportunity.findFirst({
+      where: { organisationId, ownerUserId: { not: userId }, viewerMemberIds: { has: memberId } },
+      select: { id: true },
+    });
+    return { available: !!shared };
+  }
+
   @Get('people')
   @Header('Cache-Control', 'private, no-store')
   async people(@Req() req: AuthenticatedRequest) {

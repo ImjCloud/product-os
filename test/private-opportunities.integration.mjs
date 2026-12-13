@@ -62,17 +62,18 @@ async function upload(user, org, workbook, preview = false) {
 }
 
 try {
-  const [ba, analyst, ceo, staff, admin, outsider, blocked] = await Promise.all(
-    ['Taylor Analyst', 'Casey Analyst', 'Robin Executive', 'Jamie Staff', 'Lee Admin', 'Morgan Other', 'Riley Role Admin'].map(account),
+  const [ba, analyst, ceo, staff, admin, outsider, blocked, manager] = await Promise.all(
+    ['Taylor Analyst', 'Casey Analyst', 'Robin Executive', 'Jamie Staff', 'Lee Admin', 'Morgan Other', 'Riley Role Admin', 'Sam Manager'].map(account),
   );
   const [company, other] = await Promise.all([
     db.organisation.create({ data: { name: 'Private opportunity fictional pilot', slug: 'private-opp-' + tag } }),
     db.organisation.create({ data: { name: 'Other company', slug: 'private-opp-other-' + tag } }),
   ]);
-  const [baMember, analystMember, ceoMember, staffMember, , otherMember, blockedMember] = await Promise.all([
+  const [baMember, analystMember, ceoMember, staffMember, , otherMember, blockedMember, managerMember] = await Promise.all([
     membership(company, ba, 'CONTRIBUTOR', 'BUSINESS_ANALYST'), membership(company, analyst, 'CONTRIBUTOR', 'BUSINESS_ANALYST'),
     membership(company, ceo, 'CONTRIBUTOR', 'CEO'), membership(company, staff, 'CONTRIBUTOR', 'STAFF'), membership(company, admin, 'ADMIN'),
     membership(other, outsider, 'CONTRIBUTOR', 'BUSINESS_ANALYST'), membership(company, blocked, 'ROLE_ADMIN'),
+    membership(company, manager, 'PRODUCT_MANAGER', 'PROJECT_MANAGER'),
   ]);
   const initial = await makeBook([['opp-001', title, 'Synthetic client', 'Fictional notes']], [['OPP-001', 'FB-001', 'Original feedback']]);
   ok((await call(route, null, company)).status, 401, 'requires sign-in');
@@ -88,6 +89,15 @@ try {
   const opportunities = (await call(route, ba, company)).data.rows;
   ok(opportunities.length, 1, 'owner sees imported opportunity');
   const record = route + '/' + opportunities[0].id;
+  const statusRoute = route + '/shared-status';
+  const emptyStatus = await call(statusRoute, manager, company);
+  ok(emptyStatus.data, { available: false }, 'a manager with no grants has no shared destination');
+  ok(emptyStatus.cache, 'private, no-store', 'availability is not cached');
+  ok((await call(statusRoute, manager, other)).status, 403, 'manager cannot inspect a different workspace indicator');
+  ok((await call(record + '/viewers', ba, company, method('PATCH', { viewers: [managerMember.id] }))).status, 200, 'BA can share explicitly with manager');
+  ok((await call(statusRoute, manager, company)).data, { available: true }, 'named grant enables availability');
+  ok((await call(record + '/viewers', ba, company, method('PATCH', { viewers: [] }))).status, 200, 'BA can remove manager access');
+  ok((await call(statusRoute, manager, company)).data, { available: false }, 'revocation removes availability');
   for (const viewer of [analyst, ceo, staff, admin]) {
     ok((await call(route + '?search=' + encodeURIComponent(title), viewer, company)).data.rows, [], 'unselected member search returns nothing');
     ok((await call(record, viewer, company)).status, 404, 'unselected member detail unavailable');
@@ -153,6 +163,13 @@ try {
       return page;
     }
 
+    const managerPage = await signIn(manager);
+    await managerPage.getByRole('heading', { name: 'Overview', exact: true, level: 1 }).waitFor();
+    const managerNav = managerPage.locator('#workspace-navigation');
+    await managerNav.getByRole('button', { name: 'My Work', exact: true }).first().click();
+    const managerLink = managerNav.getByRole('button', { name: 'Shared opportunities', exact: true });
+    ok(await managerLink.count(), 0, 'manager menu is hidden without a share');
+
     const baPage = await signIn(ba);
     const privateLink = baPage.getByRole('button', { name: 'Private opportunities', exact: true });
     await baPage.getByRole('heading', { name: 'Overview', exact: true, level: 1 }).waitFor();
@@ -162,8 +179,24 @@ try {
     await baPage.getByText('Edited manual follow-up', { exact: true }).waitFor();
     await baPage.getByRole('button', { name: /Manage access/ }).click();
     await baPage.getByRole('checkbox', { name: /Robin Executive/ }).check();
+    await baPage.getByRole('checkbox', { name: /Sam Manager/ }).check();
     await baPage.getByRole('button', { name: 'Save access', exact: true }).click();
     await baPage.getByText('Access updated. Nothing was added to the executive pipeline.', { exact: true }).waitFor();
+    await managerPage.bringToFront();
+    await managerPage.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await managerLink.click();
+    await managerPage.getByRole('button', { name: new RegExp(title) }).click();
+    await managerPage.getByText('Edited manual follow-up', { exact: true }).waitFor();
+    ok(await managerPage.getByRole('button', { name: /Manage access|Edit opportunity|Add feedback/ }).count(), 0, 'manager is a reader, not an owner');
+    await baPage.getByRole('button', { name: /Manage access/ }).click();
+    await baPage.getByRole('checkbox', { name: /Sam Manager/ }).uncheck();
+    await baPage.getByRole('button', { name: 'Save access', exact: true }).click();
+    await baPage.getByRole('dialog').waitFor({ state: 'hidden' });
+    await managerPage.bringToFront();
+    await managerPage.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await managerPage.getByRole('heading', { name: 'My Work', exact: true, level: 1 }).waitFor();
+    ok(await managerLink.count(), 0, 'removing access hides the destination');
+    ok(await managerPage.getByText('Edited manual follow-up', { exact: true }).count(), 0, 'revocation closes expired detail in the manager browser');
     const ceoPage = await signIn(ceo);
     await ceoPage.getByRole('button', { name: 'Shared opportunities', exact: true }).click();
     await ceoPage.getByRole('button', { name: new RegExp(title) }).click();
