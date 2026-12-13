@@ -4,6 +4,7 @@ import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
 import { assertCanWrite } from '../auth/roles';
 import { createActionItemSchema, updateActionItemSchema } from './action-items.schemas';
+import { needsStaffResume, STAFF_WORK_STARTED } from './staff-review-progress';
 import { buildActionItemActivity } from './action-item-activity';
 import { createReleasesForCompletedRequirements, isCompletionTransition, lockProductForMutation } from '../releases/release-completion';
 import { assertActionReleaseScopeChange } from '../releases/release-work';
@@ -95,13 +96,13 @@ export class ActionItemsController {
       if (!task) throw new NotFoundException('Assigned task not found.');
       const review = await tx.approvalRequest.findFirst({
         where: { organisationId, productId: task.productId, targetType: 'TASK_COMPLETION', targetId: id, requesterUserId: userId },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { status: true, decisionNote: true },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { status: true, decisionNote: true, decidedAt: true },
       });
       const { product, requirement, ...details } = task;
       const allowedRequirement = requirement?.organisationId === organisationId && requirement.productId === task.productId
         ? { title: requirement.title, problem: requirement.problem, userStory: requirement.userStory, acceptance: requirement.acceptance } : null;
       return { ...details, projectName: product.name, hasReviewer: !!product.projectManagerId,
-        requirement: allowedRequirement, review };
+        requirement: allowedRequirement, review, needsResume: await needsStaffResume(tx, { organisationId, productId: task.productId, userId }, id, review) };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
@@ -154,7 +155,7 @@ export class ActionItemsController {
         followUpAt: d.followUpAt === undefined ? undefined : d.followUpAt ? new Date(d.followUpAt) : null,
         dueAt: d.dueAt === undefined ? undefined : d.dueAt ? new Date(d.dueAt) : null,
       }, include: { assignee: { select: { id: true, name: true, email: true } } } });
-      await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'ActionItem', entityId: id, action: 'UPDATED', before: before as unknown as Prisma.InputJsonValue, after: result as unknown as Prisma.InputJsonValue } });
+      await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'ActionItem', entityId: id, action: staff && d.status === 'IN_PROGRESS' ? STAFF_WORK_STARTED : 'UPDATED', before: before as unknown as Prisma.InputJsonValue, after: result as unknown as Prisma.InputJsonValue } });
       if (result.visibility === 'SHARED' && d.assigneeId && d.assigneeId !== before.assigneeId && d.assigneeId !== userId) {
         await tx.notification.create({ data: { organisationId: org, userId: d.assigneeId, type: 'ACTION_ASSIGNED', title: 'An action item was assigned to you', body: result.title, entityType: 'ActionItem', entityId: id } });
       }

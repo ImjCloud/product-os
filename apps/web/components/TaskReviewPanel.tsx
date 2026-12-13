@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { api, json } from '@/lib/api';
 
 type AssignedTask = { id: string; title: string; status: string; pendingReview: boolean };
-type PendingReview = { id: string; targetId: string; title: string; requesterUserId: string; createdAt: string };
+type PendingReview = { id: string; targetId: string; title: string; requesterUserId: string; createdAt: string; rationale?: string | null };
 type ReviewList = { enabled: boolean; manager?: boolean; assigned: AssignedTask[]; pending: PendingReview[] };
 type Overview = {
   blocked: { id: string; title: string }[];
@@ -11,6 +11,20 @@ type Overview = {
   openReview: (id: string) => void;
   openBlocker: (id: string) => void;
 };
+
+function ReviewSubmission({ rationale }: { rationale: string }) {
+  const match = rationale.match(/\n\nEvidence link: (https?:[^\s]+)$/i);
+  let evidence: URL | undefined;
+  try {
+    if (match) {
+      const candidate = new URL(match[1]);
+      if (['https:', 'http:'].includes(candidate.protocol) && !candidate.username && !candidate.password) evidence = candidate;
+    }
+  } catch { /* Render an invalid link as plain text. */ }
+  return <><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+    {evidence && match ? rationale.slice(0, match.index) : rationale}</p>
+    {evidence && <a href={evidence.href} target="_blank" rel="noopener noreferrer">Open submitted evidence</a>}</>;
+}
 
 export default function TaskReviewPanel({
   productId, organisationId, token, canWrite, recordRevision, onChanged, overview, focusReviewId,
@@ -93,7 +107,7 @@ export default function TaskReviewPanel({
         <p className="muted small-text">{pending.length ? `${pending.length} task(s) awaiting your decision.` : 'No task completion is awaiting review.'}</p>
         <div className="compact-list">{pending.map(review => <div className="compact-item" key={review.id}>
           <div className="work-item-copy"><b>{review.title}</b><small>Completion submitted for review</small>
-            {reviewing === review.targetId && <label>Review note<textarea autoFocus={focusReviewId === review.targetId} value={note} minLength={3} maxLength={3000} required onChange={event => setNote(event.target.value)} placeholder="Approval confirmation or changes required" /></label>}
+            {reviewing === review.targetId && <>{review.rationale && <ReviewSubmission rationale={review.rationale}/>}<label>Review note<textarea autoFocus={focusReviewId === review.targetId} value={note} minLength={3} maxLength={3000} required onChange={event => setNote(event.target.value)} placeholder="Approval confirmation or changes required" /></label></>}
           </div>
           <div className="row-actions">
             {reviewing !== review.targetId

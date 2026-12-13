@@ -3,11 +3,17 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
+import { needsStaffResume } from './staff-review-progress';
 import { assertCanWrite } from '../auth/roles';
 import { lockProductForMutation, isCompletionTransition, createReleasesForCompletedRequirements } from '../releases/release-completion';
 
 const TASK_REVIEW = 'TASK_COMPLETION';
-const submitSchema = z.object({ note: z.string().trim().max(2000).default('') }).strict();
+const safeEvidenceUrl = z.string().trim().max(1000).refine(value => {
+  if (/[\r\n\t]/.test(value)) return false;
+  try { const url = new URL(value); return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password; }
+  catch { return false; }
+}, 'Enter a complete web link without a username or password.');
+const submitSchema = z.object({ note: z.string().trim().max(2000).default(''), evidenceUrl: safeEvidenceUrl.optional() }).strict();
 const blockerSchema = z.object({ note: z.string().trim().min(3).max(2000) }).strict();
 const decisionSchema = z.object({ decision: z.enum(['APPROVED', 'RETURNED']), note: z.string().trim().min(3).max(3000) }).strict();
 
@@ -32,7 +38,7 @@ export class TaskReviewController {
       }),
       this.prisma.approvalRequest.findMany({
         where: { organisationId, productId, targetType: TASK_REVIEW, status: 'PENDING', ...(manager ? {} : { requesterUserId: userId }) },
-        select: { id: true, targetId: true, title: true, requesterUserId: true, createdAt: true },
+        select: { id: true, targetId: true, title: true, requesterUserId: true, createdAt: true, rationale: true },
         orderBy: { createdAt: 'asc' },
         take: 100,
       }),
@@ -105,7 +111,7 @@ export class TaskReviewController {
     assertCanWrite(req);
     const parsed = submitSchema.safeParse(body || {});
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
-    const { organisationId, userId } = req.organisationMembership!;
+    const { organisationId, userId, businessRole } = req.organisationMembership!;
     const located = await this.prisma.actionItem.findFirst({ where: { id: taskId, organisationId, visibility: 'SHARED', assigneeId: userId }, select: { productId: true } });
     if (!located) throw new NotFoundException('Assigned shared task not found.');
     return this.prisma.$transaction(async tx => {
@@ -121,9 +127,22 @@ export class TaskReviewController {
       const pending = await tx.approvalRequest.findFirst({ where: { organisationId, productId: located.productId, targetType: TASK_REVIEW, targetId: taskId, status: 'PENDING' } });
       if (pending) return { submitted: false, reviewId: pending.id, status: pending.status };
       if (task.status === 'BLOCKED') throw new BadRequestException('Resolve the blocker and move the task back to In progress before submitting.');
+      if (businessRole === 'STAFF') {
+        if (task.status !== 'IN_PROGRESS') throw new BadRequestException('Start work before submitting for review.');
+        const latest = await tx.approvalRequest.findFirst({
+          where: { organisationId, productId: located.productId, targetType: TASK_REVIEW, targetId: taskId, requesterUserId: userId },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { status: true, decidedAt: true },
+        });
+        if (await needsStaffResume(tx, { organisationId, productId: located.productId, userId }, taskId, latest)) {
+          throw new BadRequestException('Continue work on the returned task before submitting it again.');
+        }
+        if (parsed.data.note.length < 3) throw new BadRequestException('Tell your reviewer what you completed or changed.');
+      }
+      const summary = parsed.data.note || 'Task completion submitted for review.';
+      const rationale = parsed.data.evidenceUrl ? summary + '\n\nEvidence link: ' + parsed.data.evidenceUrl : summary;
       const row = await tx.approvalRequest.create({ data: {
         organisationId, productId: located.productId, targetType: TASK_REVIEW, targetId: taskId,
-        title: task.title, rationale: parsed.data.note || 'Task completion submitted for review.',
+        title: task.title, rationale,
         requesterUserId: userId, approverUserId: project.projectManagerId,
       } });
       await tx.auditLog.create({ data: { organisationId, actorUserId: userId, entityType: 'ApprovalRequest', entityId: row.id, action: 'TASK_SUBMITTED', after: { taskId, projectId: located.productId } } });

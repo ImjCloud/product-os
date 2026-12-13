@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { api, json } from '@/lib/api';
 
 type Detail = {
-  id: string; title: string; status: string; description: string; dueAt: string | null; projectName: string; hasReviewer: boolean;
+  id: string; title: string; status: string; description: string; dueAt: string | null; projectName: string; hasReviewer: boolean; needsResume: boolean;
   requirement: { title: string; problem: string; userStory: string; acceptance: string } | null;
   review: { status: string; decisionNote: string | null } | null;
 };
@@ -42,6 +42,7 @@ export default function AssignedTaskDialog({ taskId, organisationId, token, canW
     finally { setBusy(false); }
   }
   const pending = detail?.review?.status === 'PENDING';
+  const working = detail?.status === 'IN_PROGRESS' && !detail.needsResume;
   return <dialog ref={dialog} className="studio-dialog" aria-labelledby={heading}
     onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
     <div className="stack">
@@ -71,9 +72,10 @@ export default function AssignedTaskDialog({ taskId, organisationId, token, canW
         {canWrite && detail.status !== 'DONE' && !pending && <>
           {!detail.hasReviewer && <p>A project manager must be assigned before you can request approval or report a blocker.</p>}
           <div className="row-actions">
-            {detail.status !== 'IN_PROGRESS' && <button type="button" className="secondary" disabled={busy}
-              onClick={() => void update('', 'PATCH', { status: 'IN_PROGRESS' }, 'Task is in progress.')}>{detail.status === 'BLOCKED' ? 'Resume work' : 'Start work'}</button>}
-            {detail.hasReviewer && detail.status !== 'BLOCKED' && <>
+            {!working && <button type="button" className="primary" disabled={busy}
+              onClick={() => void update('', 'PATCH', { status: 'IN_PROGRESS' }, detail.needsResume ? 'Continue with the requested changes.' : 'Task is in progress.')}>
+              {detail.status === 'BLOCKED' ? 'Resume work' : detail.needsResume ? 'Continue work' : 'Start work'}</button>}
+            {detail.hasReviewer && working && <>
               <button type="button" className="primary" disabled={busy} onClick={() => setMode('review')}>Submit for review</button>
               <button type="button" className="secondary" disabled={busy} onClick={() => setMode('blocker')}>Report blocker</button>
             </>}
@@ -81,11 +83,15 @@ export default function AssignedTaskDialog({ taskId, organisationId, token, canW
           {mode && <form key={mode} className="stack" onSubmit={event => {
             event.preventDefault();
             const data = new FormData(event.currentTarget);
+            const note = String(data.get('note') || '').trim(), evidenceUrl = String(data.get('evidenceUrl') || '').trim();
+            if (note.length < 3) { setError(mode === 'review' ? 'Tell your reviewer what you completed or changed.' : 'Describe what is blocking you.'); return; }
             void update(mode === 'review' ? '/submit-review' : '/escalate-blocker', 'POST',
-              { note: data.get('note') }, mode === 'review' ? 'Submitted to your project manager.' : 'Blocker sent to your project manager.');
+              { note, ...(mode === 'review' && evidenceUrl ? { evidenceUrl } : {}) },
+              mode === 'review' ? 'Submitted to your project manager.' : 'Blocker sent to your project manager.');
           }}>
-            <label>{mode === 'review' ? 'Note for your reviewer (optional)' : 'What is blocking you?'}
-              <textarea name="note" rows={3} maxLength={2000} required={mode === 'blocker'} minLength={mode === 'blocker' ? 3 : undefined} disabled={busy}/></label>
+            <label>{mode === 'review' ? 'What did you complete or change?' : 'What is blocking you?'}
+              <textarea name="note" rows={3} maxLength={2000} required minLength={3} disabled={busy}/></label>
+            {mode === 'review' && <label>Evidence link (optional)<input name="evidenceUrl" type="url" maxLength={1000} disabled={busy} placeholder="https://"/></label>}
             <div className="row-actions"><button className="primary" disabled={busy}>{busy ? 'Sending…' : 'Send to project manager'}</button>
               <button type="button" className="secondary" onClick={() => setMode(null)} disabled={busy}>Cancel</button></div>
           </form>}

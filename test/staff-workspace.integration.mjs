@@ -89,6 +89,11 @@ try {
   ok((await call('/action-items/' + otherTask.id + '/assigned-detail', staff, company)).status, 404, 'another person’s task cannot be read');
   ok((await call(t, staff, company, method('PATCH', { title: 'Unapproved edit' }))).status, 403, 'cannot edit task instructions');
   ok((await call(t, staff, company, method('PATCH', { status: 'DONE' }))).status, 403, 'cannot self-approve completion');
+  ok((await call(t + '/submit-review', staff, company, method('POST', { note: 'Not started yet' }))).status, 400, 'new task cannot be submitted before start');
+  ok((await call('/action-items/' + standalone.id, staff, company, method('PATCH', { status: 'IN_PROGRESS' }))).status, 200, 'staff can start assigned work');
+  ok((await call('/action-items/' + standalone.id + '/submit-review', staff, company, method('POST', { note: '  ' }))).status, 400, 'review requires a substantive note');
+  ok((await call('/action-items/' + standalone.id + '/submit-review', staff, company, method('POST', { note: 'Sample complete', evidenceUrl: 'file:///tmp/x' }))).status, 400, 'evidence must be an ordinary web link');
+
   ok((await call('/action-items/' + otherTask.id, staff, company, method('PATCH', { status: 'IN_PROGRESS' }))).status, 404, 'cannot update unassigned task');
   await db.notification.create({ data: { organisationId, userId: staff.user.id, type: 'ACTION_ASSIGNED',
     title: 'Unassigned task alert should not leak', body: 'Unrelated sample text', entityType: 'ActionItem', entityId: otherTask.id } });
@@ -131,19 +136,46 @@ try {
     await dialog.getByText(requirement.acceptance, { exact: true }).waitFor();
     ok(await dialog.getByText(unlinkedRequirement.title, { exact: true }).count(), 0, 'unlinked requirement not displayed');
     ok(await dialog.getByRole('button', { name: /import|sign-off|workbook/i }).count(), 0, 'no elevated tools in task popup');
+    ok(await dialog.getByRole('button', { name: 'Submit for review', exact: true }).count(), 0, 'new task shows no submit before start');
     await dialog.getByRole('button', { name: 'Start work', exact: true }).click();
     await dialog.getByText('Task is in progress.', { exact: true }).waitFor();
     await dialog.getByRole('button', { name: 'Submit for review' }).click();
-    await dialog.getByLabel('Note for your reviewer (optional)').fill('Fictional task ready for review.');
+    await dialog.getByLabel('What did you complete or change?').fill('Fictional task ready for review.');
+    await dialog.getByLabel('Evidence link (optional)').fill('https://example.test/receipt-evidence');
     await dialog.getByRole('button', { name: 'Send to project manager' }).click();
     await dialog.getByText('Submitted to your project manager.', { exact: true }).waitFor();
     await dialog.getByText(/Awaiting review/).waitFor();
-    ok((await call(p + '/task-reviews', manager, company)).data.pending[0].targetId, task.id, 'manager receives staff submission');
+    const pending = (await call(p + '/task-reviews', manager, company)).data.pending[0];
+    ok(pending.targetId, task.id, 'manager receives staff submission');
+    ok(pending.rationale, 'Fictional task ready for review.\n\nEvidence link: https://example.test/receipt-evidence', 'manager can see the submitted note and evidence');
+    const managerPage = await signIn(manager);
+    await managerPage.getByRole('heading', { name: 'Overview', exact: true, level: 1 }).waitFor();
+    const managerNav = managerPage.locator('#workspace-navigation');
+    await managerNav.getByRole('button', { name: 'My Work', exact: true }).first().click();
+    await managerNav.getByRole('button', { name: 'Tasks', exact: true }).click();
+    try {
+      await managerPage.getByLabel('Active project or product').selectOption(productId);
+      await managerPage.getByRole('button', { name: 'Review', exact: true }).click();
+    } catch (error) {
+      console.error((await managerPage.locator('body').innerText()).slice(0, 2800));
+      throw error;
+    }
+    await managerPage.getByText('Fictional task ready for review.', { exact: true }).waitFor();
+    ok(await managerPage.getByRole('link', { name: 'Open submitted evidence' }).getAttribute('href'), 'https://example.test/receipt-evidence', 'manager evidence link rendered safely');
     ok((await call(t + '/review', manager, company, method('PATCH', { decision: 'RETURNED', note: 'Attach an example receipt.' }))).status, 200, 'manager returns work');
     await dialog.getByRole('button', { name: 'Close task' }).click();
     await page.getByRole('button', { name: 'Refresh', exact: true }).click();
     await page.getByRole('button', { name: 'Open returned task' }).click();
     await dialog.getByText('Attach an example receipt.').waitFor();
+    ok(await dialog.getByRole('button', { name: 'Submit for review' }).count(), 0, 'returned task shows no submit before continuing');
+    ok((await call(t + '/submit-review', staff, company, method('POST', { note: 'Skipping the requested changes' }))).status, 400, 'server blocks resubmission until staff continue');
+    await dialog.getByRole('button', { name: 'Continue work' }).click();
+    await dialog.getByText('Continue with the requested changes.', { exact: true }).waitFor();
+    await dialog.getByRole('button', { name: 'Submit for review' }).click();
+    await dialog.getByLabel('What did you complete or change?').fill('Added an example receipt with the owner and next action.');
+    await dialog.getByRole('button', { name: 'Send to project manager', exact: true }).click();
+    await dialog.getByText('Submitted to your project manager.', { exact: true }).waitFor();
+    ok((await call(p + '/task-reviews', manager, company)).data.pending[0].rationale, 'Added an example receipt with the owner and next action.', 'updated note reaches manager without evidence when omitted');
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: /Standalone sample task/ }).click();
