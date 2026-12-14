@@ -10,9 +10,9 @@ type Detail = { requirement: Requirement; actionItems: ActionItem[]; comments: C
 const label = (value: string) => value.replaceAll('_', ' ').toLowerCase();
 const date = (value?: string | null) => value ? new Date(value).toLocaleDateString(undefined, { timeZone: 'UTC' }) : 'Not set';
 
-export default function RequirementDetail({ requirementId, organisationId, token, canWrite, revision, releases, onChanged, onClose, onOpenTask, onAddTask, onOpenRelease, onOpenFeedback, onOpenTest }: {
+export default function RequirementDetail({ requirementId, organisationId, token, canWrite, revision, releases, onChanged, onClose, onOpenTask, onAddTask, onOpenRelease, releaseActionLabel, onOpenFeedback, onOpenTest }: {
   requirementId: string; organisationId: string; token: string; canWrite: boolean; revision: number; releases: Release[]; onChanged: () => Promise<void>;
-  onClose: () => void; onOpenTask: (id: string) => void; onAddTask: (id: string) => void; onOpenRelease: (id: string) => void; onOpenFeedback: (id: string) => void; onOpenTest: (id: string) => void;
+  onClose: () => void; onOpenTask: (id: string) => void; onAddTask: (id: string) => void; onOpenRelease: (release?: Release | null, requirementId?: string) => void; releaseActionLabel: (release?: Release | null) => string; onOpenFeedback: (id: string) => void; onOpenTest: (id: string) => void;
 }) {
   const [data, setData] = useState<Detail | null>(null);
   const [error, setError] = useState('');
@@ -62,7 +62,9 @@ export default function RequirementDetail({ requirementId, organisationId, token
   }
 
   const completed = data?.actionItems.filter(task => task.status === 'DONE').length || 0;
-  const currentRelease = data?.requirement.release;
+  const shared = data?.actionItems.filter(task => task.visibility !== 'PRIVATE') || [];
+  const eligible = shared.length > 0 && shared.every(task => task.status === 'DONE');
+  const currentRelease = releases.find(release => release.id === data?.requirement.releaseId) || data?.requirement.release;
   const releaseLocked = !!currentRelease && currentRelease.status !== 'PLANNING';
   const releaseOptions = releases.filter(release => release.status === 'PLANNING' || release.id === currentRelease?.id);
   if (currentRelease && !releaseOptions.some(release => release.id === currentRelease.id)) releaseOptions.push(currentRelease);
@@ -83,7 +85,7 @@ export default function RequirementDetail({ requirementId, organisationId, token
       {linkNotice && <p className="small-text" role="status">{linkNotice}</p>}
       <div className="workbook-heading"><div><h4>Linked action points</h4><p className="muted small-text">{completed} of {data.actionItems.length} visible action points complete.</p></div>{canWrite && <button type="button" className="secondary" onClick={() => onAddTask(requirementId)}>Add linked action point</button>}</div>
       <p className="muted small-text">Completing the last shared action point prepares a release draft, or keeps the release already linked here. Private tasks are personal work and do not affect this trigger. Readiness checks and the shipped status are reviewed separately.</p>
-      {data.requirement.release && <div className="row-actions"><span>Release: <strong>{data.requirement.release.version}</strong> · {data.requirement.release.status === 'PLANNING' ? 'Draft' : label(data.requirement.release.status)}</span><button type="button" className="secondary" onClick={() => onOpenRelease(data.requirement.release!.id)}>{data.requirement.release.status === 'PLANNING' ? 'Review release draft' : 'View release'}</button></div>}
+      <div className="requirement-release-action"><span>Release{currentRelease && <>: <strong>{currentRelease.version}</strong></>}</span><button type="button" className={eligible?'primary':'secondary'} disabled={!eligible||(!currentRelease&&!canWrite)} onClick={() => onOpenRelease(currentRelease,requirementId)}>{eligible ? releaseActionLabel(currentRelease) : 'Release'}</button>{!eligible && <small className="muted">Finish all linked shared tasks first.</small>}</div>
       {data.actionItems.length > 0 ? <><progress max={data.actionItems.length} value={completed} aria-label={`${completed} of ${data.actionItems.length} visible action points complete`} /><div className="compact-list">{data.actionItems.map(task => <button type="button" className="compact-item linked-task" key={task.id} onClick={() => onOpenTask(task.id)}><span className={`priority-dot ${task.priority.toLowerCase()}`} /><div><b>{task.title}</b><small>{label(task.status)} · {task.assignee?.name || task.assignee?.email || task.assigneeLabel || 'Unassigned'} · {task.startAt ? `Start ${date(task.startAt)} · ` : ''}Due {date(task.dueAt)}</small></div><span aria-hidden="true">→</span></button>)}</div></> : <p className="muted">No linked action points are visible to you yet.</p>}
       <details className="requirement-tests">
         <summary>Linked tests{data.linkedTests?.length ? ' · ' + data.linkedTests.length + (data.linkedTests.length === 15 ? '+' : '') : ''}</summary>

@@ -83,10 +83,19 @@ export async function getReleaseDelivery(db: Prisma.TransactionClient, release: 
   return { requirements, total, completed, outstanding: total - completed, blocked };
 }
 
+export function countRequirementsWithoutTasks(db: Prisma.TransactionClient, release: ReleaseScope) {
+  return db.requirement.count({ where: { ...requirementWhere(release), status: { not: 'SHIPPED' }, actionItems: { none: {
+    organisationId: release.organisationId, productId: release.productId, visibility: 'SHARED',
+  } } } });
+}
+
 /** Gate against current work, not a previously checked box or a stale browser snapshot. */
 export async function assertReleaseWorkComplete(db: Prisma.TransactionClient, release: ReleaseScope, action: string) {
   const outstanding = await db.actionItem.count({ where: { ...actionWhere(release), status: { not: 'DONE' } } });
   if (outstanding) throw new BadRequestException(`Complete the ${outstanding} outstanding shared action point${outstanding === 1 ? '' : 's'} linked to this release before ${action}.`);
+  const unplanned = await countRequirementsWithoutTasks(db, release);
+  if (unplanned) throw new BadRequestException(`Finish the work for ${unplanned} linked requirement${unplanned === 1 ? '' : 's'} without shared tasks before ${action}.`);
+
 }
 
 export async function getReleaseWork(db: Prisma.TransactionClient, release: ReleaseScope & { version: string; status: string }, pages: ReleaseWorkPages) {

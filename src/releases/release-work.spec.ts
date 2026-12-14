@@ -92,8 +92,13 @@ describe('release work status gate', () => {
   const release = { id: 'release', organisationId: 'organisation', productId: 'product' };
 
   it('allows releases with no unfinished shared work, including empty manual releases', async () => {
-    const db: any = { actionItem: { count: jest.fn().mockResolvedValue(0) } };
+    const db: any = { actionItem: { count: jest.fn().mockResolvedValue(0) }, requirement: { count: jest.fn().mockResolvedValue(0) } };
     await expect(assertReleaseWorkComplete(db, release, 'releasing it')).resolves.toBeUndefined();
+  });
+
+  it('blocks a linked requirement that has no shared tasks yet', async () => {
+    const db: any = { actionItem: { count: jest.fn().mockResolvedValue(0) }, requirement: { count: jest.fn().mockResolvedValue(1) } };
+    await expect(assertReleaseWorkComplete(db, release, 'recording sign-off')).rejects.toThrow('1 linked requirement without shared tasks');
   });
 
   it('blocks a release or deployment with a useful outstanding-work message', async () => {

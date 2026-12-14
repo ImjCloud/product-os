@@ -414,6 +414,9 @@ model Release {
   productId      String
   version        String
   targetDate     DateTime?
+  uatRequired    Boolean        @default(false)
+  uatCycleId     String?
+  uatCycle       UatCycle?      @relation(fields: [uatCycleId], references: [id], onDelete: SetNull)
   status         ReleaseStatus  @default(PLANNING)
   decisionLog    Json           @default("[]")
   createdAt      DateTime       @default(now())
@@ -428,6 +431,7 @@ model Release {
   actionItems    ActionItem[]
   deployments    Deployment[]
 
+  @@index([uatCycleId])
   @@unique([productId, version])
   @@index([organisationId, targetDate, status])
 }
@@ -1355,6 +1359,7 @@ model UatCycle {
   organisation       Organisation    @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   product            Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
   executions         TestExecution[]
+  releases           Release[]
 
   @@index([organisationId, productId, status])
 }

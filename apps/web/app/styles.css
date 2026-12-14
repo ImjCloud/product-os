@@ -5246,3 +5246,17 @@ textarea {
   border-color: currentColor;
 }
 .requirement-tests > summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
+
+/* Release planning uses the same modal shell as task review. */
+.release-plan-dialog { padding: 0; overflow: auto; }
+.release-plan-dialog form { padding: clamp(1.15rem, 4vw, 2rem); gap: 1.25rem; }
+.release-plan-header { padding: 1.25rem; background: #e8f0e8; color: #173e2d; border-radius: 1rem; }
+.release-plan-header h2 { margin: .35rem 0 .5rem; }
+.release-plan-header p { margin-bottom: 0; }
+.release-plan-fields label, .release-plan-uat label { display: grid; align-content: start; gap: .4rem; }
+.release-plan-uat { display: grid; gap: .65rem; padding: 1rem; border: 1px solid #d8e3d8; border-radius: .85rem; }
+.release-plan-uat h3, .release-plan-uat p { margin: 0; }
+.release-plan-uat label.release-uat-toggle { display: flex; align-items: center; }
+.release-uat-toggle input { width: auto; }
+.release-plan-footer { padding-top: .85rem; border-top: 1px solid #d8e3d8; }
+.requirement-release-action { display: grid; justify-items: start; gap: .35rem; }

@@ -45,22 +45,44 @@ export default function TaskReviewPanel({
     const dialog = reviewDialog.current;
     if (dialog && !dialog.open) dialog.showModal();
     return () => { if (dialog?.open) dialog.close(); };
-  }, [activeReview]);
+  }, [activeReview?.id]);
 
   useEffect(() => {
-    const controller = new AbortController();
     setData(null); setError(''); setReviewing(null); setEscalating(null); setNote('');
-    api<ReviewList>(`/products/${productId}/task-reviews`, { signal: controller.signal }, organisationId, token)
-      .then(result => { if (!controller.signal.aborted) setData(result); })
-      .catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load task reviews.'); });
-    return () => controller.abort();
+  }, [productId, organisationId, token]);
+  useEffect(() => {
+    if (!productId) return;
+    const controller = new AbortController();
+    let inFlight = false, manager = false;
+    async function load(first = false) {
+      if (controller.signal.aborted || inFlight || (!first && (!manager || document.visibilityState !== 'visible'))) return;
+      inFlight = true;
+      try {
+        const result = await api<ReviewList>(`/products/${productId}/task-reviews`, { signal: controller.signal }, organisationId, token);
+        if (!controller.signal.aborted) {
+          manager = !!result.manager;
+          setData(result);
+          if (first) setError('');
+        }
+      } catch (cause) {
+        if (first && !controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load task reviews.');
+      } finally { inFlight = false; }
+    }
+    void load(true);
+    const refreshWhenVisible = () => { void load(); };
+    const timer = window.setInterval(refreshWhenVisible, 12000);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    window.addEventListener('focus', refreshWhenVisible);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+      window.removeEventListener('focus', refreshWhenVisible);
+    };
   }, [productId, organisationId, token, revision, recordRevision]);
 
-  useEffect(() => {
-    if (focusReviewId && data?.manager && data.pending.some(review => review.targetId === focusReviewId)) {
-      setReviewing(focusReviewId);
-    }
-  }, [data, focusReviewId]);
+  const focusAvailable = !!(focusReviewId && data?.manager && data.pending.some(review => review.targetId === focusReviewId));
+  useEffect(() => { if (focusAvailable && focusReviewId) setReviewing(focusReviewId); }, [focusAvailable, focusReviewId]);
 
   async function act(path: string, method: 'POST' | 'PATCH', payload: unknown) {
     if (!canWrite || busy) return;

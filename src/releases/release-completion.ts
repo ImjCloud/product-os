@@ -45,7 +45,7 @@ export function nextDraftVersion(existingVersions: Iterable<string>): string {
 
 /** Caller holds the product lock. Manual and automatic releases start with identical unchecked gates. */
 export async function createPlanningRelease(tx: Prisma.TransactionClient, scope: Scope, data: {
-  version: string; targetDate?: Date | null; sourceRequirementId?: string;
+  version: string; targetDate?: Date | null; sourceRequirementId?: string; uatRequired?: boolean; uatCycleId?: string | null;
 }) {
   const release = await tx.release.create({ data: {
     organisationId: scope.organisationId, productId: scope.productId, status: 'PLANNING', ...data,
