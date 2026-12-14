@@ -55,7 +55,7 @@ export default function ExecutiveWorkspace({ user, token, organisationId, member
     setView({ kind, organisationId: id });
   }
 
-  return <div className="executive-shell">
+  return <div className="executive-shell studio-executive">
     <a className="skip-link" href="#executive-main">Skip to executive workspace</a>
     <aside className="executive-rail">
       <div className="executive-brand"><span className="brand-mark" aria-hidden="true">✦</span>Product OS</div>
@@ -69,7 +69,7 @@ export default function ExecutiveWorkspace({ user, token, organisationId, member
     </aside>
     <div className="executive-stage">
     <header className="executive-header">
-      <div><div className="eyebrow">Product OS</div><h1>Executive dashboard</h1><div className="studio-title">Portfolio at a glance.</div><p>See what’s moving and what’s next for your clients.</p></div>
+      <div><div className="eyebrow executive-hero-kicker"><Icon name="spark"/> PRODUCT OS / EXECUTIVE</div><h1 className="studio-title">Executive dashboard</h1><p>Client relationships, delivery progress, and the decisions that need your attention.</p></div>
       <div className="executive-account">
         <span>{user.name || user.email}</span>
         <details>

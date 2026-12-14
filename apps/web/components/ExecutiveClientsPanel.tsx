@@ -110,7 +110,7 @@ export default function ExecutiveClientsPanel({ token, section, organisationId, 
           setMovingId(''); setNotice('Moved to work. The assigned team has been notified.'); refresh();
         }}/>}
     <div className={section === 'overview' ? 'executive-overview-columns' : undefined}>
-    <div id="executive-overview-list" className="studio-arrival" key={tile}>
+    <div id="executive-overview-list" aria-label={tile+' details'} role="region" className="studio-arrival" key={tile}>
     {tile === 'Clients' && <>
       {company && <ExecutiveClientDirectory key={directoryVersion} organisationId={company.id} organisationName={company.name}
         token={token} canWrite={canWrite} onChanged={refresh}/>}
@@ -170,7 +170,7 @@ export default function ExecutiveClientsPanel({ token, section, organisationId, 
     </section>}
     </div>
     {section === 'overview' && <aside aria-label="Executive decision support" className="executive-decision-panels">
-      <section className="panel" aria-labelledby="executive-attention">
+      <section className="panel executive-attention" aria-labelledby="executive-attention" data-attention={missingManager.length>0}>
         <div className="eyebrow"><Icon name="alert"/> Decision cues</div>
         <h3 id="executive-attention">Needs attention</h3>
         {error ? <p>Decision cues are unavailable. Refresh to try again.</p> : !workspaceProjects ? <p role="status">Checking active projects…</p> :
@@ -188,7 +188,7 @@ export default function ExecutiveClientsPanel({ token, section, organisationId, 
         <h3 id="executive-spotlight">Project spotlight</h3>
         {error ? <p>Project details are unavailable.</p> : !workspaceProjects ? <p role="status">Loading project…</p> :
           !spotlight ? <p>Your newest active project will appear here.</p> :
-          <><strong>{spotlight.name}</strong>
+          <><strong className="executive-feature-name">{spotlight.name}</strong>
             <p>{spotlight.projectManager ? 'Project manager: ' + spotlight.projectManager : 'Next step: assign a project manager.'}</p>
             <button type="button" className="text-button" onClick={() => onOpenTeam(spotlight)}>Open project team →</button></>}
       </section>

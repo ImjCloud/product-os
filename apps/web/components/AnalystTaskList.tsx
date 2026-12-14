@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import TaskStateBadge from './TaskStateBadge';
 import TaskReviewContext from './TaskReviewContext';
 
 type Task = { id:string; title:string; status:string; assignee:string|null; assignedAt:string|null; dueAt:string|null;
@@ -44,7 +45,7 @@ export default function AnalystTaskList({ productId, organisationId, token, revi
       {!visible.length&&<p className="panel empty-line">No shared tasks match this view.</p>}
       {groups.map(([key,label])=>{
         const tasks=visible.filter(task=>task.status===key); if(!tasks.length)return null;
-        return <section className="panel" key={key}><h3>{label}</h3><div className="compact-list">
+        return <section className="panel analyst-stage" key={key}><header><h3>{label}</h3><TaskStateBadge status={key}/></header><div className="compact-list">
           {tasks.map(task=><button type="button" className="compact-item linked-task analyst-task-row" key={task.id} onClick={()=>setSelected(task.id)}>
             <span><b>{task.title}</b><small>{task.requirement?.title||'Standalone task'}</small>{task.dependency&&<small>Depends on: {task.dependency.title}</small>}</span>
             <span><b>{task.assignee||'Unassigned'}</b><small>{task.assignedAt?`Assigned ${date(task.assignedAt)}`:task.assignee?'Assignment date not recorded':'Not assigned'}{task.dueAt?` · Due ${date(task.dueAt)}`:''}</small></span>
@@ -53,8 +54,8 @@ export default function AnalystTaskList({ productId, organisationId, token, revi
         </div></section>;
       })}
     </>}
-    {selected&&<dialog ref={dialog} className="studio-dialog studio-dialog-wide" aria-label="Task details" onCancel={e=>{e.preventDefault();setSelected(null);}}>
-      <div className="stack"><div className="row-actions"><span className="pill">Read only</span><button type="button" className="secondary" onClick={()=>setSelected(null)}>Close task</button></div>
+    {selected&&<dialog ref={dialog} className="studio-dialog studio-dialog-wide task-studio-dialog" aria-label="Task details" onCancel={e=>{e.preventDefault();setSelected(null);}}>
+      <div className="stack"><div className="task-studio-header"><div><p className="eyebrow">PROJECT TASK</p><span className="pill">Read only</span></div><button type="button" className="secondary" onClick={()=>setSelected(null)}>Close task</button></div>
         <TaskReviewContext key={selected} taskId={selected} organisationId={organisationId} token={token}
           onOpenFeedback={id=>{setSelected(null);onOpenFeedback(id);}}/>
         {rows?.find(row=>row.id===selected)?.requirement&&<button type="button" className="text-button" onClick={()=>{

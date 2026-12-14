@@ -96,11 +96,17 @@ export class WorkspaceIntelligenceController {
         `,
       ]);
       const scopedRelease = (release: typeof actions[number]['release']) => release?.organisationId === organisationId && release.productId === productId ? { id: release.id, version: release.version, status: release.status } : null;
+      const sharedTaskIds = actions.filter(action => action.visibility==='SHARED').map(action => action.id);
+      const pendingTasks = sharedTaskIds.length ? await tx.approvalRequest.findMany({
+        where: { organisationId, productId, targetType:'TASK_COMPLETION', requesterUserId:userId, status:'PENDING', targetId:{in:sharedTaskIds} },
+        select: { targetId:true },
+      }) : [];
+      const awaitingReview = new Set(pendingTasks.map(row => row.targetId));
       return {
         generatedAt: now.toISOString(),
         returnedTask: returnedTasks[0] ?? null,
         summary: { actionCount, overdueActionCount, approvalCount, overdueApprovalCount, unreadNotificationCount: inbox.unreadCount, followUpCount, dueFollowUpCount },
-        actions: actions.map(action => ({ ...action, kind: 'ACTION', overdue: overdue(action.dueAt),
+        actions: actions.map(action => ({ ...action, kind: 'ACTION', displayStatus: awaitingReview.has(action.id) ? 'IN_REVIEW' : returnedTasks.some(task=>task.id===action.id) ? 'RETURNED' : action.status, overdue: overdue(action.dueAt),
           initiative: !staff && action.initiative?.organisationId === organisationId && action.initiative.productId === productId ? { id: action.initiative.id, name: action.initiative.name } : null,
           requirement: !staff && action.requirement?.organisationId === organisationId && action.requirement.productId === productId ? { id: action.requirement.id, title: action.requirement.title, release: staff ? null : scopedRelease(action.requirement.release) } : null,
           release: staff ? null : scopedRelease(action.release),

@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { api, apiDownload, json } from '@/lib/api';
+import TaskStateBadge from './TaskStateBadge';
 import TaskReviewContext from './TaskReviewContext';
 
 const taskStatus = (status: string) => status === 'TODO' ? 'Pending' : status.replaceAll('_',' ').toLowerCase();
@@ -106,7 +107,7 @@ export default function TaskReviewPanel({
     if (data && !data.manager) return null;
     const pending = data?.pending ?? [];
     const { blocked } = overview;
-    return <section className="panel" aria-label="Manager attention">
+    return <section className="panel task-next-action" aria-label="Manager attention">
       <div className="panel-head"><div><h3>Needs your attention</h3>
         <p>{error ? 'Could not load reviews. You can check the task board.' : !data ? 'Checking for reviews…' :
           pending.length || blocked.length
@@ -139,16 +140,16 @@ export default function TaskReviewPanel({
       {data.manager ? <>
         <p className="muted small-text">{pending.length ? `${pending.length} task(s) awaiting your decision.` : 'No task completion is awaiting review.'}</p>
         <div className="compact-list task-review-queue">{pending.map(review => <div className="compact-item" key={review.id}>
-          <div className="work-item-copy"><b>{review.title}</b><small>Completion submitted for review</small></div>
+          <div className="work-item-copy"><b>{review.title}</b><TaskStateBadge status="IN_REVIEW"/></div>
           <button type="button" className="secondary small" onClick={() => { setReviewing(review.targetId); setNote(''); }}>Review</button>
         </div>)}</div>
         {onOpenAssigned&&assigned.length>0&&<section className="manager-own-work"><h4>My assigned tasks</h4><div className="compact-list">{assigned.map(task=><div className="compact-item" key={task.id}>
           <div><b>{task.title}</b><small>{taskStatus(task.status)}</small></div><button type="button" className="secondary" onClick={()=>onOpenAssigned(task.id)}>Open task</button>
         </div>)}</div></section>}
-        {activeReview && <dialog ref={reviewDialog} className="studio-dialog studio-dialog-wide" aria-labelledby="task-review-title"
+        {activeReview && <dialog ref={reviewDialog} className="studio-dialog studio-dialog-wide task-studio-dialog" aria-labelledby="task-review-title"
           onCancel={event => { event.preventDefault(); if (!busy) setReviewing(null); }}>
           <div className="stack">
-            <header><p className="eyebrow">Task completion review</p><h2 id="task-review-title">{activeReview.title}</h2></header>
+            <header className="task-studio-header"><div className="task-studio-title"><p className="eyebrow">TASK COMPLETION REVIEW</p><h2 id="task-review-title">{activeReview.title}</h2></div><TaskStateBadge status="IN_REVIEW"/></header>
             <section className="panel"><h3>Staff submission</h3>{activeReview.rationale && <ReviewSubmission rationale={activeReview.rationale}/>}
             {activeReview.submittedDocument&&<button type="button" className="text-button" onClick={()=>{const doc=activeReview.submittedDocument!;void apiDownload(`/products/${productId}/documents/${doc.id}/download`,organisationId,token,doc.fileName).catch(()=>setError('Could not download the submission file.'));}}>Download {activeReview.submittedDocument.fileName}</button>}</section>
             <TaskReviewContext key={activeReview.targetId} taskId={activeReview.targetId} organisationId={organisationId} token={token} inReview/>
