@@ -12,7 +12,7 @@ type Detail = {
   review: { status: string; decisionNote: string | null } | null;
   taskVersion?: number; versionHistory?: VersionReview[]; assignedAt?:string|null;
 };
-const label = (value: string) => ({ TODO: 'To do', IN_PROGRESS: 'In progress', BLOCKED: 'Blocked', DONE: 'Done' }[value] || value);
+const label = (value: string) => ({ TODO: 'Pending', IN_PROGRESS: 'In progress', BLOCKED: 'Blocked', DONE: 'Done' }[value] || value);
 const message = (error: unknown) => error instanceof Error ? error.message : 'The assigned task is unavailable.';
 export default function AssignedTaskDialog({ taskId, organisationId, token, canWrite, onClose, onChanged }: {
   taskId: string; organisationId: string; token: string; canWrite: boolean; onClose: () => void; onChanged: () => void;

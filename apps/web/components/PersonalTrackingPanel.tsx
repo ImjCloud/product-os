@@ -7,7 +7,7 @@ const emptyData={trackers:[],sharedActions:[]};
 const emptyRows:any[]=[];
 const statuses=['TODO','IN_PROGRESS','WAITING','DONE','CANCELLED'];
 const priorities=['LOW','MEDIUM','HIGH','URGENT'];
-const label=(s:string)=>s.replaceAll('_',' ').toLowerCase().replace(/\b\w/g,c=>c.toUpperCase());
+const label=(s:string)=>s==='TODO'?'Pending':s.replaceAll('_',' ').toLowerCase().replace(/\b\w/g,c=>c.toUpperCase());
 const date=(v?:string|null)=>v?new Date(v).toLocaleDateString(undefined,{timeZone:'UTC'}):'No due date';
 const dayStart=(v:Date)=>Date.UTC(v.getUTCFullYear(),v.getUTCMonth(),v.getUTCDate());
 const dueState=(v?:string|null)=>{if(!v)return 'none';const due=dayStart(new Date(v)),today=dayStart(new Date());if(due<today)return 'overdue';if(due<=today+7*86400000)return 'soon';return 'later';};

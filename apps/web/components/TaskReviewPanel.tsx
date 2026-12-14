@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, apiDownload, apiUpload, json } from '@/lib/api';
 import TaskReviewContext from './TaskReviewContext';
 
+const taskStatus = (status: string) => status === 'TODO' ? 'Pending' : status.replaceAll('_',' ').toLowerCase();
 type AssignedTask = { id: string; title: string; status: string; pendingReview: boolean };
 type PendingReview = { id: string; targetId: string; title: string; requesterUserId: string; createdAt: string; rationale?: string | null; submittedDocument?: {id:string;fileName:string}|null };
 type ReviewList = { enabled: boolean; manager?: boolean; assigned: AssignedTask[]; pending: PendingReview[] };
@@ -153,7 +154,7 @@ export default function TaskReviewPanel({
           <button type="button" className="secondary small" onClick={() => { setReviewing(review.targetId); setNote(''); }}>Review</button>
         </div>)}</div>
         {assigned.length>0&&<section className="manager-own-work"><h4>My assigned tasks</h4><div className="compact-list">{assigned.map(task=><div className="compact-item" key={task.id}>
-          <div><b>{task.title}</b><small>{task.status.replaceAll('_',' ').toLowerCase()}</small></div>
+          <div><b>{task.title}</b><small>{taskStatus(task.status)}</small></div>
           {task.status==='IN_PROGRESS' ? <button type="button" className="secondary" disabled={!canWrite||busy||task.pendingReview} onClick={()=>{setError('');setOwnTask(task);}}>Mark my work complete</button>
           : <button type="button" className="secondary" disabled={!canWrite||busy||task.pendingReview} onClick={()=>void act(`/action-items/${task.id}`,'PATCH',{status:'IN_PROGRESS'})}>{task.status==='BLOCKED'?'Resume work':'Start work'}</button>}
         </div>)}</div></section>}
@@ -196,7 +197,7 @@ export default function TaskReviewPanel({
         </dialog>}
       </> : <>
         <div className="compact-list">{assigned.filter(task => task.status !== 'DONE').map(task => <div key={task.id} className="compact-item">
-          <div className="work-item-copy"><b>{task.title}</b><small>{task.pendingReview ? 'Awaiting project manager review' : task.status.replaceAll('_', ' ').toLowerCase()}</small></div>
+          <div className="work-item-copy"><b>{task.title}</b><small>{task.pendingReview ? 'Awaiting project manager review' : taskStatus(task.status)}</small></div>
           {escalating === task.id ? <form className="stack" onSubmit={event => {
             event.preventDefault();
             void act(`/action-items/${task.id}/escalate-blocker`, 'POST', { note });

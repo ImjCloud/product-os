@@ -11,7 +11,7 @@ type Work = {
   actionPoints: { id: string; title: string; status: string; priority: string; startAt: string | null; dueAt: string | null; requirementId: string | null; assigneeLabel?: string | null; assignee?: { id: string; name: string | null; email: string } | null }[];
   pagination: { requirements: Page; actionPoints: Page };
 };
-const label = (value: string) => value === 'TODO' ? 'To do' : value.replaceAll('_', ' ').toLowerCase();
+const label = (value: string) => value === 'TODO' ? 'Pending' : value.replaceAll('_', ' ').toLowerCase();
 const date = (value: string | null) => value ? new Date(value).toLocaleDateString(undefined, { timeZone: 'UTC' }) : 'Not set';
 
 function Pages({ name, value, onPage }: { name: string; value: Page; onPage: (page: number) => void }) {

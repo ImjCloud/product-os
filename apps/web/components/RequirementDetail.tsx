@@ -7,7 +7,7 @@ import type { ActionItem, Release, Requirement } from '@/lib/types';
 type Comment = { id: string; body: string; kind?: string; sourceAuthor?: string | null; occurredAt?: string | null; createdAt: string; author?: { id: string; name?: string | null; email: string } };
 type SourceFeedback = { id: string; text: string; source: string; status: string; severity: string; occurredAt: string };
 type Detail = { requirement: Requirement; actionItems: ActionItem[]; comments: Comment[]; sourceFeedback?: SourceFeedback[]; sourceFeedbackTotal?: number; linkedTests?: { id: string; title: string; key: string; latestResult: string }[] };
-const label = (value: string) => value.replaceAll('_', ' ').toLowerCase();
+const label = (value: string) => value === 'TODO' ? 'Pending' : value.replaceAll('_', ' ').toLowerCase();
 const date = (value?: string | null) => value ? new Date(value).toLocaleDateString(undefined, { timeZone: 'UTC' }) : 'Not set';
 
 export default function RequirementDetail({ requirementId, organisationId, token, canWrite, revision, releases, onChanged, onClose, onOpenTask, onAddTask, onOpenRelease, releaseActionLabel, onOpenFeedback, onOpenTest }: {

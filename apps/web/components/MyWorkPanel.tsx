@@ -16,7 +16,7 @@ type Queue = {
  pagination:{actions:Page;approvals:Page;followUps:Page;notifications:Page};
 };
 type NotificationTarget = { available:boolean; target:WorkTarget|null };
-const label = (v:string) => v === 'TODO' ? 'To do' : v.replaceAll('_',' ').toLowerCase();
+const label = (v:string) => v === 'TODO' ? 'Pending' : v.replaceAll('_',' ').toLowerCase();
 const date = (v:string) => new Date(v).toLocaleDateString(undefined,{timeZone:'UTC'});
 const due = (v:string|null) => v ? `Due ${date(v)}` : 'No due date';
 
