@@ -101,8 +101,7 @@ export class ActionItemsController {
   @Get('action-items/:actionItemId/submission-file/:reviewId')
   @Header('Cache-Control', 'private, no-store')
   async staffSubmissionFile(@Req() req:AuthenticatedRequest,@Param('actionItemId') id:string,@Param('reviewId') reviewId:string){
-    const {organisationId,userId,businessRole}=req.organisationMembership!;
-    if(businessRole!=='STAFF')throw new ForbiddenException('Only the submitting staff member can use this link.');
+    const {organisationId,userId}=req.organisationMembership!;
     const file=await this.prisma.$transaction(async tx=>{
       const task=await tx.actionItem.findFirst({where:{id,organisationId,assigneeId:userId,visibility:'SHARED',product:{organisationId},OR:[{status:'DONE'},{product:{archivedAt:null}}]},select:{productId:true}});
       if(!task)return null;
@@ -118,7 +117,7 @@ export class ActionItemsController {
   @Get('action-items/:actionItemId/assigned-detail')
   @Header('Cache-Control', 'private, no-store')
   async assignedDetail(@Req() req: AuthenticatedRequest, @Param('actionItemId') id: string) {
-    const { organisationId, userId } = req.organisationMembership!;
+    const { organisationId, userId, businessRole } = req.organisationMembership!;
     return this.prisma.$transaction(async tx => {
       const task = await tx.actionItem.findFirst({
         where: { id, organisationId, assigneeId: userId, visibility: 'SHARED', product: { organisationId }, OR: [{status:'DONE'},{product:{archivedAt:null}}] },
@@ -134,7 +133,7 @@ export class ActionItemsController {
       });
       const ownReviews = await tx.approvalRequest.findMany({
         where: { ...scope, requesterUserId: userId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        select: { id: true, status: true, rationale: true, decisionNote: true, createdAt: true, decidedAt: true, submittedDocument:{select:{id:true,fileName:true}} },
+        select: { id: true, status: true, rationale: true, decisionNote: true, approverUserId: true, createdAt: true, decidedAt: true, submittedDocument:{select:{id:true,fileName:true}} },
       });
       const review = ownReviews[0] ?? null;
       const versions = numberTaskReviews(attempts);
@@ -146,7 +145,8 @@ export class ActionItemsController {
       const { product, requirement, ...details } = task;
       const allowedRequirement = requirement?.organisationId === organisationId && requirement.productId === task.productId
         ? { title: requirement.title, problem: requirement.problem, userStory: requirement.userStory, acceptance: requirement.acceptance } : null;
-      return { ...details, assignedAt, projectName: product.name, hasReviewer: !!product.projectManagerId,
+      return { ...details, assignedAt, projectName: product.name, hasReviewer: !!product.projectManagerId && product.projectManagerId !== userId,
+        managerOwnWork: businessRole === 'PROJECT_MANAGER' && product.projectManagerId === userId,
         requirement: allowedRequirement, review, taskVersion: versions.current, versionHistory, needsResume: await needsStaffResume(tx, { organisationId, productId: task.productId, userId }, id, review) };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
@@ -233,7 +233,7 @@ export class ActionItemsController {
         followUpAt: d.followUpAt === undefined ? undefined : d.followUpAt ? new Date(d.followUpAt) : null,
         dueAt: d.dueAt === undefined ? undefined : d.dueAt ? new Date(d.dueAt) : null,
       }, include: { assignee: { select: { id: true, name: true, email: true } } } });
-      await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'ActionItem', entityId: id, action: staff && d.status === 'IN_PROGRESS' ? STAFF_WORK_STARTED : 'UPDATED', before: before as unknown as Prisma.InputJsonValue, after: result as unknown as Prisma.InputJsonValue } });
+      await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'ActionItem', entityId: id, action: before.visibility === 'SHARED' && before.assigneeId === userId && d.status === 'IN_PROGRESS' ? STAFF_WORK_STARTED : 'UPDATED', before: before as unknown as Prisma.InputJsonValue, after: result as unknown as Prisma.InputJsonValue } });
       if (result.visibility === 'SHARED' && d.assigneeId && d.assigneeId !== before.assigneeId && d.assigneeId !== userId) {
         await tx.notification.create({ data: { organisationId: org, userId: d.assigneeId, type: 'ACTION_ASSIGNED', title: 'An action item was assigned to you', body: result.title, entityType: 'ActionItem', entityId: id } });
       }

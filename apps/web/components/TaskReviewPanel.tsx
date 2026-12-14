@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { api, apiDownload, apiUpload, json } from '@/lib/api';
+import { api, apiDownload, json } from '@/lib/api';
 import TaskReviewContext from './TaskReviewContext';
 
 const taskStatus = (status: string) => status === 'TODO' ? 'Pending' : status.replaceAll('_',' ').toLowerCase();
@@ -29,8 +29,8 @@ export function ReviewSubmission({ rationale }: { rationale: string }) {
 }
 
 export default function TaskReviewPanel({
-  productId, organisationId, token, canWrite, recordRevision, onChanged, overview, focusReviewId,
-}: { productId: string; organisationId: string; token: string; canWrite: boolean; recordRevision: number; onChanged: () => Promise<void>; overview?: Overview; focusReviewId?: string }) {
+  productId, organisationId, token, canWrite, recordRevision, onChanged, overview, focusReviewId, onOpenAssigned,
+}: { productId: string; organisationId: string; token: string; canWrite: boolean; recordRevision: number; onChanged: () => Promise<void>; overview?: Overview; focusReviewId?: string; onOpenAssigned?:(id:string)=>void }) {
   const [data, setData] = useState<ReviewList | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -40,14 +40,6 @@ export default function TaskReviewPanel({
   const [escalating, setEscalating] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const reviewDialog = useRef<HTMLDialogElement>(null);
-  const ownDialog = useRef<HTMLDialogElement>(null);
-  const [ownTask, setOwnTask] = useState<AssignedTask | null>(null);
-  useEffect(() => {
-    if (!ownTask) return;
-    const dialog = ownDialog.current;
-    dialog?.showModal();
-    return () => dialog?.close();
-  }, [ownTask]);
   const activeReview = data?.manager ? data.pending.find(row => row.targetId === reviewing) : undefined;
   useEffect(() => {
     if (!activeReview) return;
@@ -57,7 +49,7 @@ export default function TaskReviewPanel({
   }, [activeReview?.id]);
 
   useEffect(() => {
-    setData(null); setError(''); setReviewing(null); setEscalating(null); setOwnTask(null); setNote('');
+    setData(null); setError(''); setReviewing(null); setEscalating(null); setNote('');
   }, [productId, organisationId, token]);
   useEffect(() => {
     if (!productId) return;
@@ -97,14 +89,11 @@ export default function TaskReviewPanel({
     if (!canWrite || busy) return;
     setBusy(true); setError(''); setNotice('');
     try {
-      type Result = { escalated?: boolean; completed?: boolean; releaseDrafts?: {version:string}[] };
-      const result = payload instanceof FormData
-        ? await apiUpload<Result>(path, payload, organisationId, token)
-        : await api<Result>(path, json(method, payload), organisationId, token);
-      setReviewing(null); setEscalating(null); setOwnTask(null); setNote('');
+      const result = await api<{ escalated?: boolean }>(path, json(method, payload), organisationId, token);
+      setReviewing(null); setEscalating(null); setNote('');
       setRevision(value => value + 1);
-      setNotice(result.completed ? 'Marked complete by the project manager.' + (result.releaseDrafts?.length ? ` Release ${result.releaseDrafts[0].version} is ready to plan.` : '') : result.escalated === undefined
-        ? path.endsWith('/submit-review') ? 'Completion submitted to your project manager.' : path.endsWith('/review') ? 'Review decision saved.' : 'Work started.'
+      setNotice(result.escalated === undefined
+        ? method === 'POST' ? 'Completion submitted to your project manager.' : 'Review decision saved.'
         : result.escalated ? 'Blocker sent to your project manager.' : 'This blocker has already been sent.');
       try { await onChanged(); } catch { setError('Saved. Refresh Tasks to see the latest task status.'); }
     } catch (cause) {
@@ -153,28 +142,9 @@ export default function TaskReviewPanel({
           <div className="work-item-copy"><b>{review.title}</b><small>Completion submitted for review</small></div>
           <button type="button" className="secondary small" onClick={() => { setReviewing(review.targetId); setNote(''); }}>Review</button>
         </div>)}</div>
-        {assigned.length>0&&<section className="manager-own-work"><h4>My assigned tasks</h4><div className="compact-list">{assigned.map(task=><div className="compact-item" key={task.id}>
-          <div><b>{task.title}</b><small>{taskStatus(task.status)}</small></div>
-          {task.status==='IN_PROGRESS' ? <button type="button" className="secondary" disabled={!canWrite||busy||task.pendingReview} onClick={()=>{setError('');setOwnTask(task);}}>Mark my work complete</button>
-          : <button type="button" className="secondary" disabled={!canWrite||busy||task.pendingReview} onClick={()=>void act(`/action-items/${task.id}`,'PATCH',{status:'IN_PROGRESS'})}>{task.status==='BLOCKED'?'Resume work':'Start work'}</button>}
+        {onOpenAssigned&&assigned.length>0&&<section className="manager-own-work"><h4>My assigned tasks</h4><div className="compact-list">{assigned.map(task=><div className="compact-item" key={task.id}>
+          <div><b>{task.title}</b><small>{taskStatus(task.status)}</small></div><button type="button" className="secondary" onClick={()=>onOpenAssigned(task.id)}>Open task</button>
         </div>)}</div></section>}
-        {ownTask&&<dialog ref={ownDialog} className="studio-dialog studio-dialog-wide" aria-labelledby="manager-completion-title" onCancel={event=>{event.preventDefault();if(!busy)setOwnTask(null);}}>
-          <form className="stack" onSubmit={event=>{
-            event.preventDefault();
-            const payload=new FormData(event.currentTarget);
-            if(!String(payload.get('evidenceUrl')||'').trim())payload.delete('evidenceUrl');
-            const file=payload.get('file');
-            if(file instanceof File&&!file.size)payload.delete('file');
-            void act(`/action-items/${ownTask.id}/complete-my-work`,'POST',payload);
-          }}>
-            <header><p className="eyebrow">MY ASSIGNED WORK</p><h2 id="manager-completion-title">{ownTask.title}</h2><p>This records your completion, not an independent approval or release sign-off.</p></header>
-            {error&&<p className="alert error" role="alert">{error}</p>}
-            <label>What did you complete?<textarea autoFocus name="note" required rows={4} minLength={3} maxLength={2000}/></label>
-            <label>Evidence link <small>(optional)</small><input name="evidenceUrl" type="url" maxLength={1000}/></label>
-            <label>Evidence file <small>(optional, up to 4 MB)</small><input type="file" name="file" accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg"/></label>
-            <div className="row-actions"><button className="primary" disabled={busy}>Mark complete</button><button className="secondary" type="button" disabled={busy} onClick={()=>setOwnTask(null)}>Cancel</button></div>
-          </form>
-        </dialog>}
         {activeReview && <dialog ref={reviewDialog} className="studio-dialog studio-dialog-wide" aria-labelledby="task-review-title"
           onCancel={event => { event.preventDefault(); if (!busy) setReviewing(null); }}>
           <div className="stack">
@@ -198,7 +168,7 @@ export default function TaskReviewPanel({
       </> : <>
         <div className="compact-list">{assigned.filter(task => task.status !== 'DONE').map(task => <div key={task.id} className="compact-item">
           <div className="work-item-copy"><b>{task.title}</b><small>{task.pendingReview ? 'Awaiting project manager review' : taskStatus(task.status)}</small></div>
-          {escalating === task.id ? <form className="stack" onSubmit={event => {
+          {onOpenAssigned ? <button type="button" className="secondary" onClick={()=>onOpenAssigned(task.id)}>Open task</button> : escalating === task.id ? <form className="stack" onSubmit={event => {
             event.preventDefault();
             void act(`/action-items/${task.id}/escalate-blocker`, 'POST', { note });
           }}>

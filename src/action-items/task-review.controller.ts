@@ -114,7 +114,7 @@ export class TaskReviewController {
     assertCanWrite(req);
     const parsed = submitSchema.safeParse(body || {});
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
-    const { organisationId, userId, businessRole } = req.organisationMembership!;
+    const { organisationId, userId } = req.organisationMembership!;
     const located = await this.prisma.actionItem.findFirst({ where: { id: taskId, organisationId, visibility: 'SHARED', assigneeId: userId }, select: { productId: true } });
     if (!located) throw new NotFoundException('Assigned shared task not found.');
     return this.prisma.$transaction(async tx => {
@@ -130,18 +130,16 @@ export class TaskReviewController {
       const pending = await tx.approvalRequest.findFirst({ where: { organisationId, productId: located.productId, targetType: TASK_REVIEW, targetId: taskId, status: 'PENDING' } });
       if (pending) return { submitted: false, reviewId: pending.id, status: pending.status };
       if (task.status === 'BLOCKED') throw new BadRequestException('Resolve the blocker and move the task back to In progress before submitting.');
-      if (businessRole === 'STAFF') {
-        if (task.status !== 'IN_PROGRESS') throw new BadRequestException('Start work before submitting for review.');
-        const latest = await tx.approvalRequest.findFirst({
-          where: { organisationId, productId: located.productId, targetType: TASK_REVIEW, targetId: taskId, requesterUserId: userId },
-          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { status: true, decidedAt: true },
-        });
-        if (await needsStaffResume(tx, { organisationId, productId: located.productId, userId }, taskId, latest)) {
-          throw new BadRequestException('Continue work on the returned task before submitting it again.');
-        }
-        if (parsed.data.note.length < 3) throw new BadRequestException('Tell your reviewer what you completed or changed.');
+      if (task.status !== 'IN_PROGRESS') throw new BadRequestException('Start work before submitting for review.');
+      const latest = await tx.approvalRequest.findFirst({
+        where: { organisationId, productId: located.productId, targetType: TASK_REVIEW, targetId: taskId, requesterUserId: userId },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { status: true, decidedAt: true },
+      });
+      if (await needsStaffResume(tx, { organisationId, productId: located.productId, userId }, taskId, latest)) {
+        throw new BadRequestException('Continue work on the returned task before submitting it again.');
       }
-      const summary = parsed.data.note || 'Task completion submitted for review.';
+      if (parsed.data.note.length < 3) throw new BadRequestException('Tell your reviewer what you completed or changed.');
+      const summary = parsed.data.note;
       const rationale = parsed.data.evidenceUrl ? summary + '\n\nEvidence link: ' + parsed.data.evidenceUrl : summary;
       const submittedDocumentId = await this.saveEvidenceFile(tx, { organisationId, productId: located.productId }, userId, taskId, task.title, upload);
       const row = await tx.approvalRequest.create({ data: {

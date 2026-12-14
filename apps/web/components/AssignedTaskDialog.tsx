@@ -4,10 +4,10 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { api, apiDownload, apiUpload, json } from '@/lib/api';
 
 type VersionReview = {
-  id: string; status: string; version: number; rationale: string | null; decisionNote: string | null; createdAt: string; decidedAt: string | null; submittedDocument?:{fileName:string}|null;
+  id: string; status: string; version: number; rationale: string | null; decisionNote: string | null; approverUserId?:string|null; createdAt: string; decidedAt: string | null; submittedDocument?:{fileName:string}|null;
 };
 type Detail = {
-  id: string; title: string; status: string; description: string; dueAt: string | null; projectName: string; hasReviewer: boolean; needsResume: boolean;
+  id: string; title: string; status: string; description: string; dueAt: string | null; projectName: string; hasReviewer: boolean; managerOwnWork?:boolean; needsResume: boolean;
   requirement: { title: string; problem: string; userStory: string; acceptance: string } | null;
   review: { status: string; decisionNote: string | null } | null;
   taskVersion?: number; versionHistory?: VersionReview[]; assignedAt?:string|null;
@@ -50,6 +50,7 @@ export default function AssignedTaskDialog({ taskId, organisationId, token, canW
     } catch (cause) { setError(message(cause)); }
     finally { setBusy(false); }
   }
+  const myCompletion = !!detail?.managerOwnWork;
   const pending = detail?.review?.status === 'PENDING';
   const working = detail?.status === 'IN_PROGRESS' && !detail.needsResume;
   return <dialog ref={dialog} className="studio-dialog" aria-labelledby={heading}
@@ -82,23 +83,23 @@ export default function AssignedTaskDialog({ taskId, organisationId, token, canW
         {!!detail.versionHistory?.length && <details>
           <summary>Task version history</summary>
           <ol className="stack">
-            {detail.versionHistory.map(review => <li key={review.id}>
-              <strong>Version {review.version} · {review.status === 'REJECTED' ? 'Returned' : review.status === 'APPROVED' ? 'Approved' : 'Awaiting review'}</strong>
-              <p>Submitted {new Date(review.createdAt).toLocaleString()}{review.decidedAt? ' · Reviewed '+new Date(review.decidedAt).toLocaleString():''}</p>
+            {detail.versionHistory.map(review => { const own=review.approverUserId===null&&review.decisionNote==='Completed by the project manager'; return <li key={review.id}>
+              <strong>Version {review.version} · {own ? 'Completed by project manager' : review.status === 'REJECTED' ? 'Returned' : review.status === 'APPROVED' ? 'Approved' : 'Awaiting review'}</strong>
+              <p>{own ? 'Completed' : 'Submitted'} {new Date(review.createdAt).toLocaleString()}{!own&&review.decidedAt? ' · Reviewed '+new Date(review.decidedAt).toLocaleString():''}</p>
               {review.submittedDocument&&<p><button type="button" className="text-button" onClick={()=>void apiDownload(path+'/submission-file/'+review.id,organisationId,token,review.submittedDocument!.fileName).catch(()=>setError('Could not download this submission file.'))}>Download {review.submittedDocument.fileName}</button></p>}{review.rationale && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{review.rationale}</p>}
-              {review.decisionNote && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}><strong>Manager’s note:</strong> {review.decisionNote}</p>}
-            </li>)}
+              {!own&&review.decisionNote && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}><strong>Manager’s note:</strong> {review.decisionNote}</p>}
+            </li>})}
           </ol>
         </details>}
         {canWrite && detail.status !== 'DONE' && !pending && <>
-          {!detail.hasReviewer && <p>A project manager must be assigned before you can request approval or report a blocker.</p>}
+          {!detail.hasReviewer && !myCompletion && <p>A project manager must be assigned before you can request approval or report a blocker.</p>}
           <div className="row-actions">
             {!working && <button type="button" className="primary" disabled={busy}
               onClick={() => void update('', 'PATCH', { status: 'IN_PROGRESS' }, detail.needsResume ? 'Continue with the requested changes.' : 'Task is in progress.')}>
               {detail.status === 'BLOCKED' ? 'Resume work' : detail.needsResume ? 'Continue work' : 'Start work'}</button>}
-            {detail.hasReviewer && working && <>
-              <button type="button" className="primary" disabled={busy} onClick={() => setMode('review')}>Submit for review</button>
-              <button type="button" className="secondary" disabled={busy} onClick={() => setMode('blocker')}>Report blocker</button>
+            {(detail.hasReviewer||myCompletion) && working && <>
+              <button type="button" className="primary" disabled={busy} onClick={() => setMode('review')}>{myCompletion?'Mark my work complete':'Submit for review'}</button>
+              {detail.hasReviewer&&<button type="button" className="secondary" disabled={busy} onClick={() => setMode('blocker')}>Report blocker</button>}
             </>}
           </div>
           {mode && <form key={mode} className="stack" onSubmit={event => {
@@ -109,15 +110,15 @@ export default function AssignedTaskDialog({ taskId, organisationId, token, canW
             const file = mode==='review'&&picked instanceof File&&picked.name ? picked : undefined;
             if(file && (!file.size || file.size>4*1024*1024)){setError('Choose one supported file up to 4 MB.');return;}
             if (note.length < 3) { setError(mode === 'review' ? 'Tell your reviewer what you completed or changed.' : 'Describe what is blocking you.'); return; }
-            void update(mode === 'review' ? '/submit-review' : '/escalate-blocker', 'POST',
+            void update(mode === 'review' ? (myCompletion ? '/complete-my-work' : '/submit-review') : '/escalate-blocker', 'POST',
               { note, ...(mode === 'review' && evidenceUrl ? { evidenceUrl } : {}) },
-              mode === 'review' ? 'Submitted to your project manager.' : 'Blocker sent to your project manager.',file);
+              mode === 'review' ? (myCompletion ? 'Marked complete. Release sign-off is separate.' : 'Submitted to your project manager.') : 'Blocker sent to your project manager.',file);
           }}>
             <label>{mode === 'review' ? 'What did you complete or change?' : 'What is blocking you?'}
               <textarea name="note" rows={3} maxLength={2000} required minLength={3} disabled={busy}/></label>
             {mode === 'review' && <label>Attach evidence file (optional)<input name="file" type="file" accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg" disabled={busy}/><small>PDF, DOCX, XLSX, PNG or JPEG, up to 4 MB.</small></label>}
             {mode === 'review' && <label>Evidence link (optional)<input name="evidenceUrl" type="url" maxLength={1000} disabled={busy} placeholder="https://"/></label>}
-            <div className="row-actions"><button className="primary" disabled={busy}>{busy ? 'Sending…' : 'Send to project manager'}</button>
+            <div className="row-actions"><button className="primary" disabled={busy}>{busy ? 'Saving…' : mode==='blocker' ? 'Send to project manager' : myCompletion ? 'Mark complete' : 'Send to project manager'}</button>
               <button type="button" className="secondary" onClick={() => setMode(null)} disabled={busy}>Cancel</button></div>
           </form>}
         </>}

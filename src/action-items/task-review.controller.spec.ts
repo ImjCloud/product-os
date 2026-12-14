@@ -56,6 +56,16 @@ describe('Manager-reviewed task closure', () => {
     expect(tx.notification.create).toHaveBeenCalledWith({ data: expect.objectContaining({ userId: 'pm-a', entityType: 'ActionItem', entityId: taskId }) });
   });
 
+  it('uses the same note and in-progress rules for a business analyst assigned a task', async () => {
+    const analyst = { organisationMembership: { organisationId, userId: 'staff-a', role: 'CONTRIBUTOR', businessRole: 'BUSINESS_ANALYST' } } as unknown as AuthenticatedRequest;
+    tx.approvalRequest.findFirst.mockResolvedValue(null);
+    task.status = 'TODO';
+    await expect(controller.submit(analyst, taskId, { note: 'Prepared the acceptance criteria.' })).rejects.toThrow('Start work');
+    task.status = 'IN_PROGRESS';
+    await expect(controller.submit(analyst, taskId, { note: '' })).rejects.toThrow('Tell your reviewer');
+    await expect(controller.submit(analyst, taskId, { note: 'Prepared the acceptance criteria.' })).resolves.toMatchObject({ submitted: true });
+  });
+
   it('blocks an assigned task, records the reason and notifies only its project manager', async () => {
     tx.approvalRequest.findFirst.mockResolvedValueOnce(null);
     await expect(controller.escalate(staff, taskId, { note: 'Awaiting the signed design.' })).resolves.toEqual({ escalated: true });
