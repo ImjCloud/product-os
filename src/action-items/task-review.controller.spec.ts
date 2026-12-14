@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { TaskReviewController } from './task-review.controller';
+import { createReleasesForCompletedRequirements } from '../releases/release-completion';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest } from '../auth/organisation.guard';
 
@@ -12,7 +13,7 @@ jest.mock('../releases/release-completion', () => ({
 describe('Manager-reviewed task closure', () => {
   const organisationId = 'org-a', productId = 'project-a', taskId = 'task-a';
   const staff = { organisationMembership: { organisationId, userId: 'staff-a', role: 'CONTRIBUTOR' } } as unknown as AuthenticatedRequest;
-  const manager = { organisationMembership: { organisationId, userId: 'pm-a', role: 'PRODUCT_MANAGER' } } as unknown as AuthenticatedRequest;
+  const manager = { organisationMembership: { organisationId, userId: 'pm-a', role: 'PRODUCT_MANAGER', businessRole: 'PROJECT_MANAGER' } } as unknown as AuthenticatedRequest;
   let tx: any, db: any, controller: TaskReviewController;
   let task: any, pending: any;
   beforeEach(() => {
@@ -104,6 +105,34 @@ describe('Manager-reviewed task closure', () => {
     db.actionItem.findFirst.mockResolvedValueOnce(null);
     await expect(controller.submit(staff, taskId, {})).rejects.toThrow(NotFoundException);
     expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('records project manager work separately and counts it toward release preparation', async () => {
+    task.assigneeId = 'pm-a';
+    task.requirementId = 'req-a';
+    tx.approvalRequest.findFirst.mockResolvedValue(null);
+    await expect(controller.completeMyWork(manager, taskId, { note: 'Completed the integration.', evidenceUrl: 'https://example.test/evidence' })).resolves.toMatchObject({ completed: true });
+    expect(tx.actionItem.update).toHaveBeenCalledWith({ where: { id: taskId }, data: { status: 'DONE' } });
+    expect(tx.approvalRequest.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      requesterUserId: 'pm-a', approverUserId: null, decisionNote: 'Completed by the project manager',
+    }) }));
+    expect(createReleasesForCompletedRequirements).toHaveBeenCalledWith(tx, { organisationId, productId, userId: 'pm-a' }, ['req-a']);
+    expect(tx.notification.create).not.toHaveBeenCalled();
+  });
+
+  it('blocks staff, someone else’s assignment, and inactive work from manager completion', async () => {
+    await expect(controller.completeMyWork(staff, taskId, { note: 'My work.' })).rejects.toThrow(ForbiddenException);
+    db.actionItem.findFirst.mockResolvedValueOnce(null);
+    await expect(controller.completeMyWork(manager, taskId, { note: 'My work.' })).rejects.toThrow(NotFoundException);
+    task.status = 'TODO';
+    await expect(controller.completeMyWork(manager, taskId, { note: 'My work.' })).rejects.toThrow('Start the task');
+    expect(tx.actionItem.update).not.toHaveBeenCalled();
+  });
+
+  it('will not bypass a pending review or accept a blank completion note', async () => {
+    await expect(controller.completeMyWork(manager, taskId, { note: ' ' })).rejects.toThrow(BadRequestException);
+    await expect(controller.completeMyWork(manager, taskId, { note: 'Finish the work.' })).rejects.toThrow('pending review');
+    expect(tx.actionItem.update).not.toHaveBeenCalled();
   });
 
   it('requires substantive manager feedback when deciding a review', async () => {

@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { api, apiDownload } from '@/lib/api';
 
-type Review = { id:string; version:number; status:string; rationale:string|null; createdAt:string; decidedAt:string|null; decisionNote:string|null; submittedDocument?:{id:string;fileName:string}|null };
+type Review = { id:string; version:number; status:string; rationale:string|null; createdAt:string; decidedAt:string|null; decisionNote:string|null; approverUserId?:string|null; submittedDocument?:{id:string;fileName:string}|null };
 type Comment = { id:string; body:string; author:{name:string|null;email:string}; createdAt:string; occurredAt:string|null; sourceAuthor:string|null };
 type Context = { title:string; productId:string; description:string; status:string; taskVersion:number; assignee:string|null; assignedAt:string|null;
   requirement:{title:string;problem:string;userStory:string;acceptance:string}|null; reviews:Review[]; comments:Comment[] };
@@ -30,11 +30,11 @@ export default function TaskReviewContext({taskId,organisationId,token,inReview=
   </section>
   <section><h3>Linked requirement</h3>{data.requirement?<><p><strong>{data.requirement.title}</strong></p>
    {data.requirement.acceptance&&<p className="comment-body">{data.requirement.acceptance}</p>}</>:<p>No requirement linked.</p>}</section>
-  {!inReview&&<section><h3>Submission and review history</h3>{data.reviews.length?<ol className="stack">{data.reviews.map(r=><li key={r.id}>
-   <strong>Version {r.version} · {state(r.status)}</strong><p>Submitted {time(r.createdAt)}{r.decidedAt?` · Decided ${time(r.decidedAt)}`:''}</p>
+  {!inReview&&<section><h3>Submission and review history</h3>{data.reviews.length?<ol className="stack">{data.reviews.map(r=>{const own=r.approverUserId===null&&r.decisionNote==='Completed by the project manager'; return <li key={r.id}>
+   <strong>Version {r.version} · {own?'Completed by project manager':state(r.status)}</strong><p>{own?'Completed':'Submitted'} {time(r.createdAt)}{!own&&r.decidedAt?` · Decided ${time(r.decidedAt)}`:''}</p>
    {r.rationale&&<Submission text={r.rationale}/>}{r.submittedDocument&&<button type="button" className="text-button" onClick={()=>{const d=r.submittedDocument!;void apiDownload(`/products/${data.productId}/documents/${d.id}/download`,organisationId,token,d.fileName).catch(()=>setError('Could not download the submission file.'));}}>Download {r.submittedDocument.fileName}</button>}
-   {r.decisionNote&&<p className="comment-body"><strong>Manager note:</strong> {r.decisionNote}</p>}
-  </li>)}</ol>:<p>No submissions yet.</p>}</section>}
+   {!own&&r.decisionNote&&<p className="comment-body"><strong>Manager note:</strong> {r.decisionNote}</p>}
+  </li>})}</ol>:<p>No submissions yet.</p>}</section>}
   {!!data.comments.length&&<details><summary>Task comments ({data.comments.length})</summary><ul>{data.comments.map(c=><li key={c.id}>
    <strong>{c.sourceAuthor||c.author.name||c.author.email}</strong> · {time(c.occurredAt||c.createdAt)}<p className="comment-body">{c.body}</p>
   </li>)}</ul></details>}

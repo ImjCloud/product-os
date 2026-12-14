@@ -125,7 +125,7 @@ export class TaskReviewController {
       if (!project.projectManagerId) throw new BadRequestException('Assign a project manager before submitting work for review.');
       const reviewer = await tx.membership.findUnique({ where: { organisationId_userId: { organisationId, userId: project.projectManagerId } }, select: { businessRole: true } });
       if (reviewer?.businessRole !== 'PROJECT_MANAGER') throw new BadRequestException('The project manager is no longer designated. Ask the BA to reassign project ownership.');
-      if (project.projectManagerId === userId) throw new BadRequestException('A task cannot be self-approved by its assignee. Reassign it to another member.');
+      if (project.projectManagerId === userId) throw new BadRequestException('Use Mark my work complete for work you own.');
       if (task.status === 'DONE') throw new BadRequestException('Task has already been completed.');
       const pending = await tx.approvalRequest.findFirst({ where: { organisationId, productId: located.productId, targetType: TASK_REVIEW, targetId: taskId, status: 'PENDING' } });
       if (pending) return { submitted: false, reviewId: pending.id, status: pending.status };
@@ -143,17 +143,7 @@ export class TaskReviewController {
       }
       const summary = parsed.data.note || 'Task completion submitted for review.';
       const rationale = parsed.data.evidenceUrl ? summary + '\n\nEvidence link: ' + parsed.data.evidenceUrl : summary;
-      let submittedDocumentId: string | undefined;
-      if (upload) {
-        const file = fileData(upload);
-        const documentScope = { organisationId, productId:located.productId };
-        const existing = await tx.projectDocument.findFirst({where:{...documentScope,fileHash:file.fileHash},select:{id:true}});
-        const document = existing ?? await tx.projectDocument.create({data:{...documentScope,...file,uploadedById:userId,
-          title:('Task evidence: '+task.title).slice(0,180),documentType:'OTHER'},select:{id:true}});
-        submittedDocumentId=document.id;
-        if(!existing)await tx.auditLog.create({data:{organisationId,actorUserId:userId,entityType:'ProjectDocument',entityId:document.id,
-          action:'UPLOADED',after:{projectId:located.productId,taskId,fileName:file.fileName,version:1}}});
-      }
+      const submittedDocumentId = await this.saveEvidenceFile(tx, { organisationId, productId: located.productId }, userId, taskId, task.title, upload);
       const row = await tx.approvalRequest.create({ data: {
         organisationId, productId: located.productId, targetType: TASK_REVIEW, targetId: taskId,
         title: task.title, rationale,
@@ -165,6 +155,43 @@ export class TaskReviewController {
         title: 'Task completion awaiting your review', body: task.title, entityType: 'ActionItem', entityId: taskId,
       } });
       return { submitted: true, reviewId: row.id, status: row.status };
+    });
+  }
+
+  @Post('action-items/:taskId/complete-my-work')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_FILE_SIZE, files: 1, fields: 2 } }))
+  async completeMyWork(@Req() req: AuthenticatedRequest, @Param('taskId') taskId: string, @Body() body: unknown, @UploadedFile() upload?: DocumentFile) {
+    assertCanWrite(req);
+    const { organisationId, userId, businessRole } = req.organisationMembership!;
+    if (businessRole !== 'PROJECT_MANAGER') throw new ForbiddenException('Only the assigned project manager can mark their own project work complete.');
+    const parsed = submitSchema.safeParse(body || {});
+    if (!parsed.success || parsed.data.note.length < 3) throw new BadRequestException('Describe what you completed and provide a valid evidence link if needed.');
+    const where = { id: taskId, organisationId, assigneeId: userId, visibility: 'SHARED' as const,
+      product: { organisationId, projectManagerId: userId, archivedAt: null } };
+    const located = await this.prisma.actionItem.findFirst({ where, select: { productId: true } });
+    if (!located) throw new NotFoundException('Your assigned project task was not found.');
+    return this.prisma.$transaction(async tx => {
+      const { productId } = located;
+      const scope = { organisationId, productId };
+      await lockProductForMutation(tx, organisationId, productId);
+      const task = await tx.actionItem.findFirst({ where: { ...where, productId } });
+      if (!task) throw new NotFoundException('Your assigned project task was not found.');
+      if (task.status !== 'IN_PROGRESS') throw new BadRequestException('Start the task or resolve its blocker before completing it.');
+      if (await tx.approvalRequest.findFirst({ where: { ...scope, targetType: TASK_REVIEW, targetId: taskId, status: 'PENDING' }, select: { id: true } })) {
+        throw new BadRequestException('This task already has a pending review.');
+      }
+      const rationale = parsed.data.evidenceUrl ? parsed.data.note + '\n\nEvidence link: ' + parsed.data.evidenceUrl : parsed.data.note;
+      const submittedDocumentId = await this.saveEvidenceFile(tx, scope, userId, taskId, task.title, upload);
+      const completed = await tx.actionItem.update({ where: { id: taskId }, data: { status: 'DONE' } });
+      const review = await tx.approvalRequest.create({ data: {
+        ...scope, targetType: TASK_REVIEW, targetId: taskId, title: task.title, rationale,
+        requesterUserId: userId, status: 'APPROVED', approverUserId: null, decisionNote: 'Completed by the project manager', decidedAt: new Date(), submittedDocumentId,
+      }, select: { id: true } });
+      await tx.auditLog.create({ data: { organisationId, actorUserId: userId, entityType: 'ActionItem', entityId: taskId,
+        action: 'MANAGER_WORK_COMPLETED', after: { taskId, productId, status: 'DONE', reviewId: review.id } } });
+      const releaseDrafts = await createReleasesForCompletedRequirements(tx, { ...scope, userId },
+        isCompletionTransition(task, completed) ? [completed.requirementId!] : []);
+      return { completed: true, taskId, releaseDrafts };
     });
   }
 
@@ -215,4 +242,17 @@ export class TaskReviewController {
       return { decision: parsed.data.decision, taskId, reviewId: review.id, releaseDrafts };
     });
   }
+
+  private async saveEvidenceFile(tx: Prisma.TransactionClient, scope: { organisationId: string; productId: string }, userId: string, taskId: string, title: string, upload?: DocumentFile) {
+    if (!upload) return undefined;
+    const file = fileData(upload);
+    const existing = await tx.projectDocument.findFirst({where:{...scope,fileHash:file.fileHash},select:{id:true}});
+    if (existing) return existing.id;
+    const document = await tx.projectDocument.create({data:{...scope,...file,uploadedById:userId,
+      title:('Task evidence: '+title).slice(0,180),documentType:'OTHER'},select:{id:true}});
+    await tx.auditLog.create({data:{organisationId:scope.organisationId,actorUserId:userId,entityType:'ProjectDocument',entityId:document.id,
+      action:'UPLOADED',after:{projectId:scope.productId,taskId,fileName:file.fileName,version:1}}});
+    return document.id;
+  }
+
 }

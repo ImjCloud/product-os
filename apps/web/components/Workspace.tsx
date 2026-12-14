@@ -372,7 +372,7 @@ export default function Workspace(){
   if(enteredOverview&&isProjectManager)void refresh().catch(error=>setError(error.message));
  },[tab,isProjectManager,refresh]);
  useEffect(()=>{if(tab!=='Action items'){setTaskSeed(null);setDraftRequirementId('');}},[tab]);
- const assignmentMembers=members.filter(member=>member.user?.email&&member.role!=='ROLE_ADMIN'&&member.userId!==currentProduct?.projectManagerId);
+ const assignmentMembers=members.filter(member=>member.user?.email&&member.role!=='ROLE_ADMIN'&&(member.userId!==currentProduct?.projectManagerId||isProjectManager));
  const memberForAssignment=(email:FormDataEntryValue|null)=>assignmentMembers.find(member=>member.user.email.toLowerCase()===String(email||'').trim().toLowerCase());
  const assignmentInput=(id:string,disabled=false)=><label>Assignee<input type="email" name="assigneeEmail" list="task-assignee-members" disabled={disabled} defaultValue={assignmentMembers.find(member=>member.userId===id)?.user.email||''} placeholder="Choose a teammate or enter their email" /></label>;
  const isManagedSharedTask=(task:ActionItem)=>task.visibility==='SHARED'&&Boolean(currentProduct?.projectManagerId);

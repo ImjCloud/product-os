@@ -63,7 +63,6 @@ export class ActionItemsController {
       if (project?.projectManagerId && d.visibility === 'SHARED') {
         if (d.status === 'DONE') throw new BadRequestException('Submit shared task completion for manager review.');
         if (d.assigneeId && project.projectManagerId !== userId) throw new ForbiddenException('Only this project manager may assign shared staff tasks.');
-        if (d.assigneeId === project.projectManagerId) throw new BadRequestException('Choose a different member to ensure independent review.');
       }
       await this.assertLinks(d, productId, org, tx);
       if (d.dependsOnTaskId) await assertTaskDependency(tx, { organisationId: org, productId }, d);
@@ -170,7 +169,7 @@ export class ActionItemsController {
         tx.auditLog.findMany({ where: { organisationId, entityType: 'ActionItem', entityId: id, action: { in: ['CREATED','UPDATED','WORKBOOK_CREATED','WORKBOOK_UPDATED'] } },
           select: { before: true, after: true, createdAt: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }),
         tx.approvalRequest.findMany({ where: { ...scope, targetType: 'TASK_COMPLETION', targetId: id }, orderBy: [{createdAt:'asc'},{id:'asc'}],
-          select: { id:true, status:true, rationale:true, createdAt:true, decidedAt:true, decisionNote:true, submittedDocument:{select:{id:true,fileName:true}} } }),
+          select: { id:true, status:true, rationale:true, createdAt:true, decidedAt:true, decisionNote:true, approverUserId:true, submittedDocument:{select:{id:true,fileName:true}} } }),
         tx.actionItemComment.findMany({ where: { organisationId, actionItemId: id }, orderBy: [{ createdAt:'desc' },{id:'desc'}],
           select: { id:true, body:true, createdAt:true, occurredAt:true, sourceAuthor:true, author:{select:{name:true,email:true}} } }),
       ]);
@@ -212,7 +211,6 @@ export class ActionItemsController {
         const pending = await tx.approvalRequest.findFirst({ where: { organisationId: org, productId: before.productId, targetType: 'TASK_COMPLETION', targetId: id, status: 'PENDING' }, select: { id: true } });
         if (pending) throw new BadRequestException('This task is awaiting manager review. Return it before editing.');
         if (d.status === 'DONE' && before.status !== 'DONE') throw new BadRequestException('Submit shared task completion for manager review.');
-        if (d.assigneeId && d.assigneeId === project.projectManagerId) throw new BadRequestException('Choose a different member for independent review.');
         if (project.projectManagerId !== userId) {
           if (before.assigneeId !== userId) throw new ForbiddenException('Only assigned staff can update progress on a managed task.');
           if (Object.keys(d).some(field => !['status','followUpAt'].includes(field))) throw new ForbiddenException('Only the project manager can change task details, assignment or links.');

@@ -220,7 +220,6 @@ export class WorkbookController {
             entry.before && awaiting.has(entry.before.id) ? 'Return the pending task review before editing.'
             : entry.data.status === 'DONE' && entry.before?.status !== 'DONE' ? 'Submit shared task completion for manager review.'
             : scope.userId !== project.projectManagerId && (entry.before || entry.data.assigneeId) ? 'Only the project manager can edit or assign shared project tasks.'
-            : entry.data.assigneeId === project.projectManagerId ? 'Choose a different assignee to ensure independent review.'
             : null;
           if (message) plan.issues.push({ sheet: entry.row.sheet, row: entry.row.row, column: 'Status', message });
         }
