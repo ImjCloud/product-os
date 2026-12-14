@@ -1,11 +1,12 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Query, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { MAX_FILE_SIZE, fileData, type DocumentFile } from '../project-documents/project-documents.controller';
 import { z } from 'zod';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
-import { needsStaffResume } from './staff-review-progress';
+import { needsStaffResume, STAFF_WORK_STARTED } from './staff-review-progress';
+import { latestBlockerEvent, taskBlockerState } from './task-blocker';
 import { assertCanWrite } from '../auth/roles';
 import { lockProductForMutation, isCompletionTransition, createReleasesForCompletedRequirements } from '../releases/release-completion';
 
@@ -16,7 +17,9 @@ const safeEvidenceUrl = z.string().trim().max(1000).refine(value => {
   catch { return false; }
 }, 'Enter a complete web link without a username or password.');
 const submitSchema = z.object({ note: z.string().trim().max(2000).default(''), evidenceUrl: safeEvidenceUrl.optional() }).strict();
-const blockerSchema = z.object({ note: z.string().trim().min(3).max(2000) }).strict();
+const blockerNote = z.string().trim().min(3).max(2000);
+const blockerSchema = z.object({ note: blockerNote, resolution: z.enum(['MANAGER','ASSIGNEE']).default('MANAGER') }).strict();
+const resolutionSchema = z.object({ action: z.enum(['CLEAR','RESUME']), note: blockerNote.optional() }).strict();
 const decisionSchema = z.object({ decision: z.enum(['APPROVED', 'RETURNED']), note: z.string().trim().min(3).max(3000) }).strict();
 
 @Controller()
@@ -25,13 +28,13 @@ export class TaskReviewController {
   constructor(private readonly prisma: PrismaService) {}
 
   @Get('products/:productId/task-reviews')
-  async list(@Req() req: AuthenticatedRequest, @Param('productId') productId: string) {
+  async list(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Query('overview') overview?: string) {
     const { organisationId, userId } = req.organisationMembership!;
     const project = await this.prisma.product.findFirst({ where: { id: productId, organisationId, archivedAt: null }, select: { id: true, projectManagerId: true } });
     if (!project) throw new NotFoundException('Project not found.');
     if (!project.projectManagerId) return { enabled: false, assigned: [], pending: [] };
     const manager = project.projectManagerId === userId;
-    const [assigned, pending] = await Promise.all([
+    const [assigned, pending, risks] = await Promise.all([
       this.prisma.actionItem.findMany({
         where: { organisationId, productId, assigneeId: userId, visibility: 'SHARED', status: { not: 'DONE' } },
         select: { id: true, title: true, status: true },
@@ -44,10 +47,19 @@ export class TaskReviewController {
         orderBy: { createdAt: 'asc' },
         take: 100,
       }),
+      manager && req.organisationMembership?.businessRole === 'PROJECT_MANAGER' && overview === '1'
+        ? this.prisma.risk.findMany({
+          where: { organisationId, productId, status: { in: ['IDENTIFIED', 'MITIGATING'] },
+            OR: [{ impact: { gte: 4 } }, { reviewDate: { lte: new Date() } }] },
+          select: { id: true, title: true, ownerLabel: true, mitigation: true },
+          orderBy: [{ impact: 'desc' }, { probability: 'desc' }, { id: 'asc' }],
+          take: 2,
+        })
+        : Promise.resolve(undefined),
     ]);
     return { enabled: true, manager, assigned: assigned.map(task => ({
       ...task, pendingReview: pending.some(item => item.targetId === task.id),
-    })), pending };
+    })), pending, ...(risks ? { risks } : {}) };
   }
 
   @Post('action-items/:taskId/escalate-blocker')
@@ -73,38 +85,85 @@ export class TaskReviewController {
       const project = await tx.product.findFirst({
         where: { id: productId, organisationId, archivedAt: null }, select: { projectManagerId: true },
       });
-      if (!project?.projectManagerId || project.projectManagerId === userId) {
-        throw new BadRequestException('There is no separate project manager to escalate to.');
+      if (!project) throw new NotFoundException('Project not found.');
+      const needsManager = parsed.data.resolution === 'MANAGER';
+      const managerId = project.projectManagerId;
+      if (needsManager) {
+        if (!managerId || managerId === userId) throw new BadRequestException('There is no separate project manager to ask.');
+        const recipient = await tx.membership.findUnique({
+          where: { organisationId_userId: { organisationId, userId: managerId } }, select: { businessRole: true },
+        });
+        if (recipient?.businessRole !== 'PROJECT_MANAGER') throw new BadRequestException('The project manager needs to be reassigned.');
       }
-      const recipient = await tx.membership.findUnique({
-        where: { organisationId_userId: { organisationId, userId: project.projectManagerId } },
-        select: { businessRole: true },
-      });
-      if (recipient?.businessRole !== 'PROJECT_MANAGER') throw new BadRequestException('The project manager needs to be reassigned.');
       const pending = await tx.approvalRequest.findFirst({
         where: { organisationId, productId, targetType: TASK_REVIEW, targetId: taskId, status: 'PENDING' },
         select: { id: true },
       });
-      if (pending) throw new BadRequestException('Ask the manager to return the pending review before escalating.');
-      // A retry of the same open blocker should not send another notification.
-      const last = task.status === 'BLOCKED' ? await tx.actionItemComment.findFirst({
-        where: { organisationId, actionItemId: taskId, authorId: userId, kind: 'BLOCKER' },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true, body: true },
-      }) : null;
-      if (last?.body === parsed.data.note) return { escalated: false };
+      if (pending) throw new BadRequestException('Ask the manager to return the pending review before reporting a blocker.');
+      const last = await latestBlockerEvent(tx, organisationId, taskId, task.status);
+      const kind = needsManager ? 'BLOCKER_MANAGER_REQUESTED' : 'BLOCKER_ASSIGNEE_REPORTED';
+      if (last?.kind === kind && last.body === parsed.data.note) return { escalated: false };
+      if (last?.kind === 'BLOCKER_MANAGER_REQUESTED') throw new BadRequestException('Wait for the project manager to respond before changing this blocker.');
       await tx.actionItem.update({ where: { id: taskId }, data: { status: 'BLOCKED' } });
       const comment = await tx.actionItemComment.create({
-        data: { organisationId, actionItemId: taskId, authorId: userId, kind: 'BLOCKER', body: parsed.data.note },
+        data: { organisationId, actionItemId: taskId, authorId: userId, kind, body: parsed.data.note },
       });
       await tx.auditLog.create({ data: {
         organisationId, actorUserId: userId, entityType: 'ActionItem', entityId: taskId,
-        action: 'BLOCKER_ESCALATED', after: { commentId: comment.id, status: 'BLOCKED' },
+        action: needsManager ? 'BLOCKER_ESCALATED' : 'BLOCKER_REPORTED', after: { commentId: comment.id, status: 'BLOCKED' },
       } });
-      await tx.notification.create({ data: {
-        organisationId, userId: project.projectManagerId, type: 'TASK_BLOCKER_ESCALATED',
+      if (needsManager && managerId) await tx.notification.create({ data: {
+        organisationId, userId: managerId, type: 'TASK_BLOCKER_ESCALATED',
         title: 'A task blocker needs attention', body: task.title, entityType: 'ActionItem', entityId: taskId,
       } });
-      return { escalated: true };
+      return { escalated: needsManager };
+    });
+  }
+
+  @Post('action-items/:taskId/resolve-blocker')
+  async resolveBlocker(@Req() req: AuthenticatedRequest, @Param('taskId') taskId: string, @Body() body: unknown) {
+    assertCanWrite(req);
+    const parsed = resolutionSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException('Provide a valid blocker action and resolution note.');
+    const { organisationId, userId, businessRole } = req.organisationMembership!;
+    const clearing = parsed.data.action === 'CLEAR';
+    if (clearing && businessRole !== 'PROJECT_MANAGER') throw new ForbiddenException('Only this project manager may clear a manager blocker.');
+    const located = await this.prisma.actionItem.findFirst({
+      where: { id: taskId, organisationId, visibility: 'SHARED', ...(clearing ? {} : { assigneeId: userId }) },
+      select: { productId: true },
+    });
+    if (!located) throw new NotFoundException('Project task not found.');
+    const { productId } = located;
+    return this.prisma.$transaction(async tx => {
+      await lockProductForMutation(tx, organisationId, productId);
+      const task = await tx.actionItem.findFirst({
+        where: { id: taskId, organisationId, productId, visibility: 'SHARED', product: { organisationId, archivedAt: null,
+          ...(clearing ? { projectManagerId: userId } : {}) }, ...(clearing ? {} : { assigneeId: userId }) },
+        select: { status: true, title: true, assigneeId: true },
+      });
+      if (!task) throw new NotFoundException('Project task not found.');
+      const event = await latestBlockerEvent(tx, organisationId, taskId, task.status);
+      const blocker = taskBlockerState(task.status, event);
+      if (!blocker) throw new BadRequestException('This task is not blocked.');
+      if (clearing && blocker.state !== 'WAITING_FOR_MANAGER') throw new BadRequestException('There is no pending manager blocker to clear.');
+      if (!clearing && blocker.state === 'WAITING_FOR_MANAGER') throw new BadRequestException('Wait for the project manager to clear the blocker first.');
+      const note = parsed.data.note;
+      if ((clearing || blocker.state === 'ASSIGNEE_BLOCKED') && !note) throw new BadRequestException('Record what resolved the blocker.');
+      const kind = clearing ? 'BLOCKER_MANAGER_CLEARED' : 'BLOCKER_RESOLVED';
+      const comment = await tx.actionItemComment.create({
+        data: { organisationId, actionItemId: taskId, authorId: userId, kind, body: note ?? 'Work resumed after manager clarification.' },
+      });
+      const status = clearing ? 'BLOCKED' : 'IN_PROGRESS';
+      if (!clearing) await tx.actionItem.update({ where: { id: taskId }, data: { status } });
+      await tx.auditLog.create({ data: {
+        organisationId, actorUserId: userId, entityType: 'ActionItem', entityId: taskId,
+        action: clearing ? kind : STAFF_WORK_STARTED, after: { commentId: comment.id, status, kind },
+      } });
+      if (clearing && task.assigneeId && task.assigneeId !== userId) await tx.notification.create({ data: {
+        organisationId, userId: task.assigneeId, type: 'TASK_BLOCKER_CLEARED', title: 'Your task can resume',
+        body: task.title, entityType: 'ActionItem', entityId: taskId,
+      } });
+      return { status, blocker: taskBlockerState(status, {kind, body: comment.body}) };
     });
   }
 

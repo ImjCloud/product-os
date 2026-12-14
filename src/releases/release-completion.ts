@@ -63,9 +63,9 @@ export async function createReleasesForCompletedRequirements(tx: Prisma.Transact
   const created: ReleaseDraftSummary[] = [];
   const scoped = { organisationId: scope.organisationId, productId: scope.productId };
   for (const requirementId of [...new Set(requirementIds)].sort()) {
-    const requirement = await tx.requirement.findFirst({ where: { id: requirementId, ...scoped }, select: { id: true, releaseId: true } });
+    const requirement = await tx.requirement.findFirst({ where: { id: requirementId, ...scoped }, select: { id: true, releaseId: true, retiredAt: true } });
     // An explicit release choice always wins, including a manual release or an already shipped version.
-    if (!requirement || requirement.releaseId) continue;
+    if (!requirement || requirement.releaseId || requirement.retiredAt) continue;
     const sharedTasks = await tx.actionItem.findMany({
       where: { ...scoped, requirementId, visibility: 'SHARED' }, select: { status: true },
     });

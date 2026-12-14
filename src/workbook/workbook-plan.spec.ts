@@ -11,7 +11,7 @@ const requirement: Requirement = {
   title: 'Customers can reset passwords', problem: 'Customers get locked out', userStory: 'As a customer I need access',
   acceptance: 'A valid link allows a new password', owner: 'Product lead', priority: 'HIGH', status: 'SCOPED',
   dueAt: deadline, initiativeId: 'initiative', releaseId: null, reach: 200, impact: 2, confidence: 75, effort: 3,
-  createdAt: now, updatedAt: now,
+  retiredAt: null, retirementReason: null, createdAt: now, updatedAt: now,
 };
 const action: ActionItem = {
   id: 'task-existing', organisationId: 'org', productId: 'product', externalRef: 'TASK-001',

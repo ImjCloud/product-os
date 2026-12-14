@@ -39,8 +39,9 @@ export class ReleasesController {
       await lockProductForMutation(tx, org, productId);
       if (await tx.release.findFirst({ where: { productId, organisationId: org, version: data.version }, select: { id: true } })) throw new BadRequestException('A release with this version already exists in this product.');
       if (data.requirementId) {
-        const requirement = await tx.requirement.findFirst({ where: { id: data.requirementId, organisationId: org, productId }, select: { releaseId: true, actionItems: { where: { visibility: 'SHARED' }, select: { status: true } } } });
+        const requirement = await tx.requirement.findFirst({ where: { id: data.requirementId, organisationId: org, productId }, select: { retiredAt: true, releaseId: true, actionItems: { where: { visibility: 'SHARED' }, select: { status: true } } } });
         if (!requirement) throw new NotFoundException('Requirement not found in this project.');
+        if (requirement.retiredAt) throw new BadRequestException('Retired requirements cannot start a new release plan.');
         if (requirement.releaseId) return tx.release.findFirst({ where: { id: requirement.releaseId, organisationId: org, productId }, include: { checks: true } });
         if (!requirement.actionItems.length || requirement.actionItems.some(task => task.status !== 'DONE')) throw new BadRequestException('Finish the linked shared tasks before planning this release.');
       }

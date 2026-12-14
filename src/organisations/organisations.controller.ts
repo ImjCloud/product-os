@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto';
 import { visibleProjectScope } from '../auth/project-scope';
 import { visibleActionItemFilter } from '../action-items/action-item-access';
 import { BadRequestException, Body, Controller, Get, Header, Post, Req, UseGuards, ConflictException, Param, Patch, ForbiddenException, NotFoundException } from '@nestjs/common';
@@ -8,7 +9,11 @@ import { BearerAuthGuard } from '../auth/bearer-auth.guard';
 import { AuthenticatedRequest } from '../auth/organisation.guard';
 
 const renameSchema = z.object({ name: z.string().trim().min(2).max(120) }).strict();
-const createSchema = z.object({ name: z.string().trim().min(2).max(120), kind: z.enum(['personal','company']).optional(), slug: z.string().trim().min(2).max(60).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional() }).strict();
+const createSchema = z.object({ name: z.string().trim().min(2).max(120), kind: z.enum(['personal','company']).optional(), setupInvite: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(), slug: z.string().trim().min(2).max(60).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional() }).strict();
+const setupInviteSchema = z.object({ email: z.string().trim().email().max(254).toLowerCase(), recipientConfirmed: z.literal(true) }).strict();
+const inviteHash = (token: string) => createHash('sha256').update(token).digest('hex');
+const listed = (key: string, userId: string) => (process.env[key] || '').split(',').some(id => id.trim() === userId);
+
 const slugify = (value: string) => value.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 55);
 
 @Controller('organisations')
@@ -147,15 +152,35 @@ export class OrganisationsController {
     });
   }
 
+  @Get('company-setup-invites/capability')
+  @Header('Cache-Control', 'no-store')
+  setupInviteCapability(@Req() req: AuthenticatedRequest) {
+    return { canIssue: listed('COMPANY_SETUP_INVITER_IDS', req.user!.sub!) };
+  }
+
+  @Post('company-setup-invites')
+  @Header('Cache-Control', 'no-store')
+  async issueSetupInvite(@Req() req: AuthenticatedRequest, @Body() body: unknown) {
+    if (!this.setupInviteCapability(req).canIssue) throw new ForbiddenException('Only a Product OS operator can issue company setup links.');
+    const parsed = setupInviteSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException('Enter the new owner’s verified work email and confirm their authority to set up the company.');
+    const token = randomBytes(32).toString('base64url');
+    const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000);
+    await this.prisma.companySetupInvite.create({ data: {
+      tokenHash: inviteHash(token), email: parsed.data.email, issuedById: req.user!.sub!, expiresAt,
+    } });
+    return { token, expiresAt };
+  }
+
   @Post()
   async create(@Req() req: AuthenticatedRequest, @Body() body: unknown) {
     const parsed = createSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
     const company = parsed.data.kind === 'company';
-    const approved = (process.env.COMPANY_SETUP_OWNER_IDS || '').split(',').map(id => id.trim()).filter(Boolean);
-    if (company && !approved.includes(req.user!.sub!)) throw new ForbiddenException('This account has not been approved to set up a company workspace.');
+    const setupInvite = parsed.data.setupInvite;
+    if (setupInvite && !company) throw new BadRequestException('A company setup link is only for company workspaces.');
+    if (company && !setupInvite && !listed('COMPANY_SETUP_OWNER_IDS', req.user!.sub!)) throw new ForbiddenException('This account has not been approved to set up a company workspace.');
     const slug = parsed.data.slug || slugify(parsed.data.name);
-    if (await this.prisma.organisation.findUnique({ where: { slug }, select: { id: true } })) throw new ConflictException('This organisation URL is already in use.');
     if (slug.length < 2) throw new BadRequestException('Organisation name must produce a valid slug.');
     return this.prisma.$transaction(async tx => {
       const userId = req.user!.sub!;
@@ -163,15 +188,30 @@ export class OrganisationsController {
       if (company) {
         const personal = await tx.membership.findFirst({ where: { userId, organisation: { isPersonal: true } }, select: { id: true } });
         if (personal) throw new ForbiddenException('This email is already used for a personal workspace. Use a different work email to set up a company.');
+        if (setupInvite) {
+          const user = await tx.user.findUnique({ where: { id: userId }, select: { email: true } });
+          const now = new Date();
+          const consumed = user && await tx.companySetupInvite.updateMany({
+            where: { tokenHash: inviteHash(setupInvite), email: user.email.trim().toLowerCase(), expiresAt: { gt: now }, usedAt: null },
+            data: { usedAt: now, usedById: userId },
+          });
+          if (consumed?.count !== 1) throw new ForbiddenException('This setup link has expired, has already been used, or was issued to a different email.');
+        }
       } else {
         const companyMembership = await tx.membership.findFirst({ where: { userId, organisation: { isPersonal: false } }, select: { id: true } });
         const joinRequest = await tx.organisationJoinRequest.findFirst({ where: { userId, status: 'PENDING' }, select: { userId: true } });
         if (companyMembership || joinRequest) throw new ForbiddenException('This email is already used for company access. Use a different email for a personal workspace.');
       }
+      if (await tx.organisation.findUnique({ where: { slug }, select: { id: true } })) throw new ConflictException('This organisation URL is already in use.');
       const organisation = await tx.organisation.create({ data: { name: parsed.data.name, slug, isPersonal: !company }, select: { id: true, name: true, slug: true, createdAt: true, isPersonal: true } });
       await tx.membership.create({ data: { organisationId: organisation.id, userId: req.user!.sub!, role: 'OWNER', companySetupOnly: company } });
       await tx.auditLog.create({ data: { organisationId: organisation.id, actorUserId: req.user!.sub!, entityType: 'Organisation', entityId: organisation.id, action: 'CREATED', after: organisation as unknown as Prisma.InputJsonValue } });
       return { organisation, role: 'OWNER' };
+    }).catch(error => {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002' && Array.isArray(error.meta?.target) && error.meta.target.includes('slug')) {
+        throw new ConflictException('This organisation URL is already in use.');
+      }
+      throw error;
     });
   }
 }

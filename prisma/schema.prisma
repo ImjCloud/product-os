@@ -195,6 +195,7 @@ model ClientDirectoryEntry {
   organisation          Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
 
   opportunities         ClientOpportunity[]
+  contacts              ClientDirectoryContact[]
 
   @@unique([organisationId, nameKey])
   @@unique([organisationId, id])
@@ -212,7 +213,37 @@ model ClientOpportunity {
   updatedAt      DateTime             @updatedAt
   client         ClientDirectoryEntry @relation(fields: [organisationId, clientId], references: [organisationId, id], onDelete: Cascade)
 
+  contacts       ClientOpportunityContact[]
+
+  @@unique([organisationId, clientId, id])
   @@index([organisationId, clientId, createdAt, id])
+}
+
+model ClientDirectoryContact {
+  id             String                 @id @default(cuid())
+  organisationId String
+  clientId       String
+  name           String
+  email          String
+  client         ClientDirectoryEntry   @relation(fields: [organisationId, clientId], references: [organisationId, id], onDelete: Cascade)
+  opportunities  ClientOpportunityContact[]
+  stakeholders   Stakeholder[]
+
+  @@unique([organisationId, clientId, email])
+  @@unique([organisationId, clientId, id])
+}
+
+model ClientOpportunityContact {
+  organisationId String
+  clientId       String
+  opportunityId  String
+  contactId      String
+  role           String
+  opportunity    ClientOpportunity      @relation(fields: [organisationId, clientId, opportunityId], references: [organisationId, clientId, id], onDelete: Cascade, map: "ClientOpportunityContact_scoped_opportunity_fkey")
+  contact        ClientDirectoryContact @relation(fields: [organisationId, clientId, contactId], references: [organisationId, clientId, id], onDelete: Cascade)
+
+  @@id([opportunityId, contactId])
+  @@index([organisationId, clientId, contactId])
 }
 
 model ClientProfile {
@@ -372,6 +403,7 @@ model Feedback {
 }
 
 model Requirement {
+  supportingMaterials SupportingMaterial[]
   id             String            @id @default(cuid())
   organisationId String
   productId      String
@@ -380,6 +412,8 @@ model Requirement {
   userStory      String            @default("")
   acceptance     String            @default("")
   status         RequirementStatus @default(DISCOVERY)
+  retiredAt      DateTime?
+  retirementReason String?          @db.VarChar(240)
   owner          String?
   externalRef    String?
   priority       ActionItemPriority @default(MEDIUM)
@@ -500,6 +534,7 @@ model Metric {
 }
 
 model ActionItem {
+  supportingMaterials SupportingMaterial[]
   id             String               @id @default(cuid())
   organisationId String
   productId      String
@@ -886,6 +921,7 @@ enum DocumentCandidateStatus {
 }
 
 model ProjectDocument {
+  supportingMaterials SupportingMaterial[]
   id             String       @id @default(cuid())
   organisationId String
   productId      String
@@ -1100,6 +1136,11 @@ model Stakeholder {
   product            Product                    @relation(fields: [productId], references: [id], onDelete: Cascade)
   initiative         Initiative?                @relation(fields: [initiativeId], references: [id], onDelete: SetNull)
   engagementLogs     StakeholderEngagementLog[]
+  clientContactId    String?
+  clientContact      ClientDirectoryContact?    @relation(fields: [clientContactId], references: [id], onDelete: SetNull)
+
+  @@unique([productId, clientContactId])
+  @@index([clientContactId])
 
   @@index([organisationId, productId, engagement])
   @@index([initiativeId])
@@ -1403,6 +1444,7 @@ model ApprovalRequest {
 }
 
 model EvidenceItem {
+  supportingMaterials SupportingMaterial[]
   id                 String       @id @default(cuid())
   organisationId     String
   productId          String
@@ -1599,4 +1641,36 @@ model PrivateOpportunityFeedback {
   opportunity   PrivateOpportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
 
   @@unique([opportunityId, reference], map: "PrivateOpportunityFeedback_record_reference_key")
+}
+
+
+model CompanySetupInvite {
+  tokenHash  String    @id
+  email      String
+  issuedById String
+  expiresAt  DateTime
+  usedAt     DateTime?
+  usedById   String?
+}
+
+
+model SupportingMaterial {
+  id              String       @id @default(cuid())
+  requirementId   String?
+  actionItemId    String?
+  documentId      String?
+  evidenceId      String?
+  label           String?
+  sourceUrl       String?
+  shareWithAssignee Boolean    @default(false)
+  createdAt       DateTime     @default(now())
+  requirement     Requirement? @relation(fields: [requirementId], references: [id], onDelete: Cascade)
+  actionItem      ActionItem? @relation(fields: [actionItemId], references: [id], onDelete: Cascade)
+  document        ProjectDocument? @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  evidence        EvidenceItem? @relation(fields: [evidenceId], references: [id], onDelete: Cascade)
+
+  @@index([requirementId])
+  @@index([actionItemId])
+  @@index([documentId])
+  @@index([evidenceId])
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
+import OpportunityContactFields from './OpportunityContactFields';
 import { api, json } from '@/lib/api';
 
 type ClientChoice = { id: string; name: string };
@@ -45,7 +46,7 @@ export default function ExecutiveCreateDialog({ mode, clients, organisationId, t
       const fields = new FormData(event.currentTarget);
       const contact = Object.fromEntries(['contactName','email','phone','website','relationshipStartedAt'].map(field => [field, fields.get(field) || '']));
       const client = { name, ...contact };
-      const opportunity = { name: fields.get('opportunityName'), summary: fields.get('summary') || '' };
+      const opportunity = { name: fields.get('opportunityName'), summary: fields.get('summary') || '', contacts: JSON.parse(String(fields.get('opportunityContacts') || '[]')) };
       const path = !isOpportunity ? directoryPath : chosen
         ? directoryPath + '/' + encodeURIComponent(chosen.id) + '/opportunities'
         : directoryPath + '/opportunities';
@@ -78,6 +79,7 @@ export default function ExecutiveCreateDialog({ mode, clients, organisationId, t
         <label>Opportunity name<input name="opportunityName" required minLength={2} maxLength={180} disabled={busy}/></label>
         <label>Summary (optional)<textarea name="summary" rows={2} maxLength={2000} disabled={busy}/></label>
       </>}
+      {isOpportunity&&<OpportunityContactFields key={chosen?.id||'new-client'} clientId={chosen?.id} organisationId={organisationId} token={token} disabled={busy}/>}
       {!chosen && <details className="executive-advanced-contacts" open={!isOpportunity}>
         <summary>{isOpportunity ? 'Advanced' : 'Contact details'} <span className="muted">(optional)</span></summary>
         <fieldset disabled={busy} className="form-grid">

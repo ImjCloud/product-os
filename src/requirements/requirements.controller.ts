@@ -1,8 +1,10 @@
+import { attachSupportingMaterials } from '../project-documents/supporting-materials';
 import {
-  BadRequestException, Body, Controller, Get, NotFoundException, Param,
+  BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, NotFoundException, Param,
   Patch, Post, Query, Req, UseGuards,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { z } from 'zod';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
 import { assertCanWrite } from '../auth/roles';
@@ -25,6 +27,25 @@ function withRiceScore<T extends { reach: number; impact: number; confidence: nu
   return { ...item, riceScore: calculateRice(item) };
 }
 
+const retireSchema = z.object({
+  reason: z.string().trim().min(1).max(240),
+  openTaskIds: z.array(z.string().min(1).max(200)).max(5000),
+}).strict();
+
+type RetirementProject = {
+  leadAnalystId: string | null; assistantAnalystId: string | null; projectManagerId: string | null;
+  organisation: { isPersonal: boolean };
+};
+function canRetire(project: RetirementProject, member: NonNullable<AuthenticatedRequest['organisationMembership']>) {
+  if (member.companySetupOnly) return false;
+  if (member.businessRole === 'BUSINESS_ANALYST') return !project.leadAnalystId || [project.leadAnalystId, project.assistantAnalystId].includes(member.userId);
+  if (member.businessRole === 'PROJECT_MANAGER') return project.projectManagerId === member.userId;
+  return !member.businessRole && project.organisation.isPersonal && (member.role === 'OWNER' || member.role === 'ADMIN');
+}
+const retirementProjectSelect = {
+  leadAnalystId: true, assistantAnalystId: true, projectManagerId: true, organisation: { select: { isPersonal: true } },
+} as const;
+
 @Controller()
 @UseGuards(OrganisationGuard)
 export class RequirementsController {
@@ -35,14 +56,16 @@ export class RequirementsController {
     @Req() req: AuthenticatedRequest,
     @Param('productId') productId: string,
     @Query('status') status?: string,
+    @Query('retired') retired?: string,
   ) {
     const organisationId = req.organisationMembership!.organisationId;
     await this.assertProductExists(productId, organisationId);
     if (status && !['DISCOVERY', 'SCOPED', 'IN_BUILD', 'SHIPPED'].includes(status)) {
       throw new BadRequestException('Invalid requirement status.');
     }
+    if (retired !== undefined && retired !== 'true' && retired !== 'false') throw new BadRequestException('Invalid retirement filter.');
     const items = await this.prisma.requirement.findMany({
-      where: { organisationId, productId, ...(status ? { status: status as any } : {}) },
+      where: { organisationId, productId, retiredAt: retired === 'true' ? { not: null } : null, ...(status ? { status: status as any } : {}) },
       include: { initiative: { select: { id: true, name: true } }, release: { select: { id: true, version: true, status: true } } },
       orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
     });
@@ -54,7 +77,7 @@ export class RequirementsController {
     const organisationId = req.organisationMembership!.organisationId;
     await this.assertProductExists(productId, organisationId);
     const rows = await this.prisma.requirement.findMany({
-      where: { organisationId, productId, status: { not: 'SHIPPED' } },
+      where: { organisationId, productId, retiredAt: null, status: { not: 'SHIPPED' } },
       select: { id: true, title: true, problem: true, userStory: true, acceptance: true, status: true, owner: true, initiativeId: true, updatedAt: true },
       orderBy: { updatedAt: 'desc' }, take: 500,
     });
@@ -76,7 +99,7 @@ export class RequirementsController {
     const organisationId = req.organisationMembership!.organisationId;
     await this.assertProductExists(productId, organisationId);
     const items = await this.prisma.requirement.findMany({
-      where: { organisationId, productId, status: { not: 'SHIPPED' } },
+      where: { organisationId, productId, retiredAt: null, status: { not: 'SHIPPED' } },
       include: { release: { select: { id: true, version: true, status: true, targetDate: true } } },
     });
     return items.map(withRiceScore).sort((a, b) => b.riceScore - a.riceScore || b.updatedAt.getTime() - a.updatedAt.getTime());
@@ -99,6 +122,7 @@ export class RequirementsController {
         impact: data.impact ?? 1, confidence: data.confidence ?? 50,
         effort: data.effort ?? 2, releaseId: data.releaseId, initiativeId: data.initiativeId,
       }});
+      await attachSupportingMaterials(tx, { ...req.organisationMembership!, productId }, { requirementId:created.id }, data.supportingMaterials);
       await tx.auditLog.create({ data: {
         organisationId, actorUserId: req.organisationMembership!.userId,
         entityType: 'Requirement', entityId: created.id, action: 'CREATED',
@@ -117,7 +141,8 @@ export class RequirementsController {
     if (!['DISCOVERY','SCOPED','IN_BUILD','SHIPPED'].includes(status)) throw new BadRequestException('Invalid requirement status.');
     return this.prisma.$transaction(async tx => {
       await lockProductForMutation(tx, organisationId, productId);
-      const rows = await tx.requirement.findMany({ where: { id: { in: ids }, organisationId, productId }, select: { id: true, status: true } });
+      const rows = await tx.requirement.findMany({ where: { id: { in: ids }, organisationId, productId }, select: { id: true, status: true, retiredAt: true } });
+      if (rows.some(row => row.retiredAt)) throw new ConflictException('Retired requirements are read-only.');
       if (rows.length !== new Set(ids).size) throw new BadRequestException('Every requirement must belong to this product and organisation.');
       await tx.requirement.updateMany({ where: { id: { in: ids }, organisationId, productId }, data: { status } });
       await tx.auditLog.create({ data: {
@@ -141,6 +166,7 @@ export class RequirementsController {
       await lockProductForMutation(tx, organisationId, reference.productId);
       const existing = await tx.requirement.findFirst({ where: { id: requirementId, organisationId, productId: reference.productId } });
       if (!existing) throw new NotFoundException('Requirement not found.');
+      if (existing.retiredAt) throw new ConflictException('Retired requirements are read-only.');
       if (Object.prototype.hasOwnProperty.call(data, 'releaseId')) {
         const changingRelease = data.releaseId !== existing.releaseId;
         if (changingRelease) await this.assertRelease(existing.releaseId, existing.productId, organisationId, tx, true, true);
@@ -159,14 +185,55 @@ export class RequirementsController {
     return withRiceScore(updated);
   }
 
+  @Post('requirements/:requirementId/retire')
+  async retire(@Req() req: AuthenticatedRequest, @Param('requirementId') requirementId: string, @Body() body: unknown) {
+    assertCanWrite(req);
+    const member = req.organisationMembership!;
+    const { organisationId, userId } = member;
+    const data = parse<z.infer<typeof retireSchema>>(retireSchema, body);
+    const reference = await this.prisma.requirement.findFirst({
+      where: { id: requirementId, organisationId }, select: { productId: true },
+    });
+    if (!reference) throw new NotFoundException('Requirement not found.');
+    return this.prisma.$transaction(async tx => {
+      const { productId } = reference;
+      await lockProductForMutation(tx, organisationId, productId);
+      const project = await tx.product.findFirst({ where: { id: productId, organisationId, archivedAt: null }, select: retirementProjectSelect });
+      if (!project) throw new NotFoundException('Active project not found.');
+      if (!canRetire(project, member)) throw new ForbiddenException('Only an assigned business analyst or project manager can retire this requirement.');
+      const where = { id: requirementId, organisationId, productId };
+      const requirement = await tx.requirement.findFirst({ where, select: { retiredAt: true, retirementReason: true, releaseId: true, status: true } });
+      if (!requirement) throw new NotFoundException('Requirement not found.');
+      if (requirement.retiredAt) return { retiredAt: requirement.retiredAt, retirementReason: requirement.retirementReason };
+      if (requirement.status === 'SHIPPED') throw new ConflictException('A shipped requirement cannot be retired.');
+      await this.assertRelease(requirement.releaseId, productId, organisationId, tx, true, true);
+      const open = await tx.actionItem.findMany({ where: {
+        organisationId, productId, requirementId, visibility: 'SHARED', status: { not: 'DONE' },
+      }, select: { id: true } });
+      const expected = new Set(data.openTaskIds);
+      if (open.length !== expected.size || open.some(task => !expected.has(task.id))) {
+        throw new ConflictException('Open linked tasks have changed. Reopen the requirement and review them before retiring it.');
+      }
+      const result = await tx.requirement.update({ where, data: { retiredAt: new Date(), retirementReason: data.reason },
+        select: { retiredAt: true, retirementReason: true } });
+      await tx.auditLog.create({ data: {
+        organisationId, actorUserId: userId, entityType: 'Requirement', entityId: requirementId, action: 'RETIRED',
+        before: { retiredAt: null },
+        after: { retiredAt: result.retiredAt!.toISOString(), reason: data.reason, openTaskIds: open.map(task => task.id) },
+      } });
+      return result;
+    });
+  }
+
   @Get('requirements/:requirementId/detail')
   async detail(@Req() req: AuthenticatedRequest, @Param('requirementId') requirementId: string) {
-    const { organisationId, userId } = req.organisationMembership!;
+    const member = req.organisationMembership!;
+    const { organisationId, userId } = member;
     const requirement = await this.prisma.requirement.findFirst({
       where: { id: requirementId, organisationId }, include: { release: { select: { id: true, version: true, status: true } } },
     });
     if (!requirement) throw new NotFoundException('Requirement not found.');
-    const [actionItems, comments, sourceFeedback, sourceFeedbackTotal, linkedTests] = await Promise.all([
+    const [actionItems, comments, sourceFeedback, sourceFeedbackTotal, linkedTests, project] = await Promise.all([
       this.prisma.actionItem.findMany({
         where: { organisationId, requirementId, ...visibleActionItemFilter(userId) },
         include: { assignee: { select: { id: true, name: true, email: true } } },
@@ -192,8 +259,10 @@ export class RequirementsController {
         } },
         orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }], take: 15,
       }),
+      this.prisma.product.findFirst({ where: { id: requirement.productId, organisationId, archivedAt: null }, select: retirementProjectSelect }),
     ]);
     return { requirement: withRiceScore(requirement), actionItems, comments, sourceFeedback, sourceFeedbackTotal,
+      canRetire: !!project && canRetire(project, member) && !requirement.retiredAt && requirement.status !== 'SHIPPED' && (!requirement.release || requirement.release.status === 'PLANNING'),
       linkedTests: linkedTests.map(({ executions, ...test }) => ({ ...test, latestResult: executions[0]?.status ?? 'NOT_RUN' })) };
 
   }

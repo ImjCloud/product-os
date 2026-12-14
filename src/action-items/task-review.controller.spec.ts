@@ -31,7 +31,7 @@ describe('Manager-reviewed task closure', () => {
         create: jest.fn().mockResolvedValue({ ...pending, status: 'PENDING' }),
         update: jest.fn().mockResolvedValue({ ...pending, status: 'APPROVED' }),
       },
-      actionItemComment: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 'comment-a' }) },
+      actionItemComment: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockImplementation(async ({ data }: any) => ({ id: 'comment-a', ...data })) },
       auditLog: { create: jest.fn().mockResolvedValue({ id: 'audit-a' }) },
       notification: { create: jest.fn().mockResolvedValue({ id: 'notification-a' }) },
     };
@@ -39,6 +39,7 @@ describe('Manager-reviewed task closure', () => {
       product: { findFirst: jest.fn().mockResolvedValue({ id: productId, projectManagerId: 'pm-a' }) },
       actionItem: { findFirst: jest.fn().mockResolvedValue({ productId }), findMany: jest.fn().mockResolvedValue([{ id: taskId, title: task.title, status: task.status }]) },
       approvalRequest: { findMany: jest.fn().mockResolvedValue([pending]) },
+      risk: { findMany: jest.fn().mockResolvedValue([{ id:'risk-a', title:'Approval delay' }]) },
       $transaction: jest.fn((fn: any) => fn(tx)),
     };
     controller = new TaskReviewController(db as PrismaService);
@@ -70,7 +71,7 @@ describe('Manager-reviewed task closure', () => {
     tx.approvalRequest.findFirst.mockResolvedValueOnce(null);
     await expect(controller.escalate(staff, taskId, { note: 'Awaiting the signed design.' })).resolves.toEqual({ escalated: true });
     expect(tx.actionItem.update).toHaveBeenCalledWith({ where: { id: taskId }, data: { status: 'BLOCKED' } });
-    expect(tx.actionItemComment.create).toHaveBeenCalledWith({ data: expect.objectContaining({ kind: 'BLOCKER', body: 'Awaiting the signed design.' }) });
+    expect(tx.actionItemComment.create).toHaveBeenCalledWith({ data: expect.objectContaining({ kind: 'BLOCKER_MANAGER_REQUESTED', body: 'Awaiting the signed design.' }) });
     expect(tx.notification.create).toHaveBeenCalledWith({ data: expect.objectContaining({ userId: 'pm-a', entityId: taskId, type: 'TASK_BLOCKER_ESCALATED' }) });
   });
 
@@ -79,10 +80,43 @@ describe('Manager-reviewed task closure', () => {
     await expect(controller.escalate(staff, taskId, { note })).rejects.toThrow(BadRequestException);
     task.status = 'BLOCKED';
     tx.approvalRequest.findFirst.mockResolvedValue(null);
-    tx.actionItemComment.findFirst.mockResolvedValue({ id: 'comment-a', body: note });
+    tx.actionItemComment.findFirst.mockResolvedValue({ id: 'comment-a', kind: 'BLOCKER_MANAGER_REQUESTED', body: note });
     await expect(controller.escalate(staff, taskId, { note })).resolves.toEqual({ escalated: false });
     await expect(controller.submit(staff, taskId, {})).rejects.toThrow(BadRequestException);
     expect(tx.notification.create).not.toHaveBeenCalled();
+  });
+
+  it('requires the assigned project manager to clarify a manager blocker, then leaves resume to its assignee', async () => {
+    task.status = 'BLOCKED';
+    tx.actionItemComment.findFirst.mockResolvedValue({ kind: 'BLOCKER_MANAGER_REQUESTED', body: 'Need clarification.' });
+    await expect(controller.resolveBlocker(staff, taskId, { action:'CLEAR', note:'Use the revised brief.' })).rejects.toThrow(ForbiddenException);
+    await expect(controller.resolveBlocker(staff, taskId, { action:'RESUME' })).rejects.toThrow('Wait for');
+    await expect(controller.resolveBlocker(manager, taskId, { action:'CLEAR' })).rejects.toThrow('Record what resolved the blocker.');
+    await expect(controller.resolveBlocker(manager, taskId, { action:'CLEAR', note:'Use the revised brief.' })).resolves.toMatchObject({ status:'BLOCKED' });
+    expect(tx.actionItem.update).not.toHaveBeenCalled();
+    expect(tx.notification.create).toHaveBeenCalledWith({ data: expect.objectContaining({ userId:'staff-a', type:'TASK_BLOCKER_CLEARED' }) });
+    tx.actionItemComment.findFirst.mockResolvedValue({ kind: 'BLOCKER_MANAGER_CLEARED', body: 'Use the revised brief.' });
+    await expect(controller.resolveBlocker(staff, taskId, { action:'RESUME' })).resolves.toMatchObject({ status:'IN_PROGRESS' });
+  });
+
+  it('reports a self-resolvable blocker without alerting the manager and requires a resolution note', async () => {
+    tx.approvalRequest.findFirst.mockResolvedValue(null);
+    await expect(controller.escalate(staff, taskId, { note:'Waiting for my build.', resolution:'ASSIGNEE' })).resolves.toEqual({ escalated:false });
+    expect(tx.notification.create).not.toHaveBeenCalled();
+    tx.actionItemComment.findFirst.mockResolvedValue({ kind: 'BLOCKER_ASSIGNEE_REPORTED', body: 'Waiting for my build.' });
+    await expect(controller.resolveBlocker(staff, taskId, { action:'RESUME' })).rejects.toThrow('Record what resolved the blocker.');
+    await expect(controller.resolveBlocker(staff, taskId, { action:'RESUME', note:'The build finished successfully.' })).resolves.toMatchObject({ status:'IN_PROGRESS' });
+  });
+
+  it('includes only scoped high or due risks for the assigned manager’s overview', async () => {
+    await expect(controller.list(staff, productId, '1')).resolves.not.toHaveProperty('risks');
+    await expect(controller.list(manager, productId)).resolves.not.toHaveProperty('risks');
+    expect(db.risk.findMany).not.toHaveBeenCalled();
+    await expect(controller.list(manager, productId, '1')).resolves.toMatchObject({ risks: [{ id:'risk-a' }] });
+    expect(db.risk.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ organisationId, productId, status:{in:['IDENTIFIED','MITIGATING']} }),
+      take:2,
+    }));
   });
 
   it('never creates duplicate pending submissions', async () => {

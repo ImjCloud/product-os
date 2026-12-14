@@ -1,3 +1,4 @@
+import { supportingMaterialsSchema } from '../project-documents/supporting-materials';
 import { z } from 'zod';
 
 const riceFields = {
@@ -8,6 +9,7 @@ const riceFields = {
 };
 
 export const createRequirementSchema = z.object({
+  supportingMaterials: supportingMaterialsSchema,
   title: z.string().trim().min(3).max(180),
   problem: z.string().trim().max(10000).optional(),
   userStory: z.string().trim().max(10000).optional(),
@@ -21,5 +23,5 @@ export const createRequirementSchema = z.object({
   initiativeId: z.string().trim().min(1).nullable().optional(),
 }).strict();
 
-export const updateRequirementSchema = createRequirementSchema.partial()
+export const updateRequirementSchema = createRequirementSchema.omit({supportingMaterials:true}).partial()
   .refine(value => Object.keys(value).length > 0, { message: 'Provide at least one field to update.' });

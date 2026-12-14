@@ -5,6 +5,8 @@ import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.gu
 import { assertCanWrite, WORKSPACE_WRITE_ROLES } from '../auth/roles';
 import { PrismaService } from '../database/prisma.service';
 
+import { carryOpportunityContacts, opportunityContacts, opportunityContactSelect, replaceOpportunityContacts } from './opportunity-contacts';
+
 const executiveRoles = new Set(['CEO', 'CIO', 'EXECUTIVE']);
 const clientSchema = z.object({
   name: z.string().trim().min(2).max(180),
@@ -20,8 +22,9 @@ const clientSchema = z.object({
 const opportunitySchema = z.object({
   name: z.string().trim().min(2).max(180),
   summary: z.string().trim().max(2000).default(''),
+  contacts: opportunityContacts.optional(),
 }).strict();
-const opportunitySelect = { productId: true, id: true, name: true, summary: true, createdAt: true } as const;
+const opportunitySelect = { contacts: { select: opportunityContactSelect, orderBy: { contact: { name: 'asc' } } }, productId: true, id: true, name: true, summary: true, createdAt: true } as const;
 const clientSelect = { id: true, name: true, contactName: true, email: true, phone: true, website: true, relationshipStartedAt: true } as const;
 
 function clientValues({ relationshipStartedAt: date, ...fields }: z.infer<typeof clientSchema>) {
@@ -90,6 +93,20 @@ export class ClientDirectoryController {
     });
   }
 
+  @Get(':clientId/contacts')
+  @Header('Cache-Control', 'no-store')
+  async contacts(@Req() req: AuthenticatedRequest, @Param('clientId') clientId: string) {
+    const { organisationId } = await this.membership(req);
+    const client = await this.prisma.clientDirectoryEntry.findUnique({
+      where: { organisationId_id: { organisationId, id: clientId } },
+      select: { contactName:true, email:true, contacts:{ select:{id:true, name:true, email:true}, orderBy:[{name:'asc'},{id:'asc'}] } },
+    });
+    if (!client) throw new NotFoundException('Client not found.');
+    // Older client records already have one primary contact; surface it without a data migration.
+    return client.contactName && client.email && !client.contacts.some(contact=>contact.email===client.email)
+      ? [{ id:null, name:client.contactName, email:client.email }, ...client.contacts] : client.contacts;
+  }
+
   @Post(':clientId/opportunities/:id/move-to-work')
   async moveToWork(@Req() req: AuthenticatedRequest, @Param('clientId') clientId: string, @Param('id') id: string, @Body() body: unknown) {
     const { organisationId, userId } = await this.membership(req);
@@ -109,7 +126,7 @@ export class ClientDirectoryController {
         `;
         if (!locked) throw new NotFoundException('Opportunity not found.');
         const source = await tx.clientOpportunity.findUniqueOrThrow({
-          where: { id }, select: { name: true, summary: true, productId: true },
+          where: { id }, select: { name: true, summary: true, productId: true, client: {select:{name:true}}, contacts: { select: opportunityContactSelect } },
         });
         if (source.productId) return { productId: source.productId, created: false };
         const team = await tx.membership.findMany({
@@ -126,9 +143,10 @@ export class ClientDirectoryController {
           data: { organisationId, name: source.name, description: source.summary || undefined, leadAnalystId, assistantAnalystId, projectManagerId },
           select: { id: true },
         });
+        await carryOpportunityContacts(tx, { organisationId, clientId, opportunityId: id }, project.id, source.client.name, source.contacts);
         await tx.clientOpportunity.update({ where: { id }, data: { productId: project.id } });
         await tx.auditLog.create({ data: { organisationId, actorUserId: userId, entityId: project.id, entityType: 'Product',
-          action: 'OPPORTUNITY_MOVED_TO_WORK', after: { opportunityId: id, clientId, leadAnalystId, assistantAnalystId: assistantAnalystId ?? null, projectManagerId: projectManagerId ?? null } } });
+          action: 'OPPORTUNITY_MOVED_TO_WORK', after: { opportunityId: id, clientId, leadAnalystId, assistantAnalystId: assistantAnalystId ?? null, projectManagerId: projectManagerId ?? null, stakeholderCount: source.contacts.length } } });
         await tx.notification.createMany({ data: team.map(person => ({
           organisationId, userId: person.userId, entityType: 'Product', entityId: project.id,
           type: person.businessRole === 'PROJECT_MANAGER' ? 'PROJECT_MANAGER_ASSIGNED' : 'PROJECT_ANALYSIS_ASSIGNED',
@@ -155,15 +173,17 @@ export class ClientDirectoryController {
     try {
       return await this.prisma.$transaction(async tx => {
         const client = await tx.clientDirectoryEntry.create({ data: { organisationId, ...values }, select: clientSelect });
+        const { contacts, ...opportunityValues } = parsed.data.opportunity;
         const opportunity = await tx.clientOpportunity.create({
-          data: { ...parsed.data.opportunity, client: { connect: { organisationId_id: { organisationId, id: client.id } } } },
+          data: { ...opportunityValues, client: { connect: { organisationId_id: { organisationId, id: client.id } } } },
           select: opportunitySelect,
         });
         await tx.auditLog.createMany({ data: [
           { organisationId, actorUserId: userId, entityId: client.id, entityType: 'ClientDirectoryEntry', action: 'CREATED' },
           { organisationId, actorUserId: userId, entityId: opportunity.id, entityType: 'ClientOpportunity', action: 'CREATED', after: { clientId: client.id } },
         ] });
-        return { client, opportunity };
+        if (contacts?.length) await replaceOpportunityContacts(tx, { organisationId, clientId: client.id, opportunityId: opportunity.id }, contacts);
+        return { client, opportunity: await tx.clientOpportunity.findUniqueOrThrow({where:{id:opportunity.id},select:opportunitySelect}) };
       });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -199,17 +219,19 @@ export class ClientDirectoryController {
     const { organisationId, userId } = await this.membership(req);
     assertCanWrite(req);
     const parsed = opportunitySchema.safeParse(body);
-    if (!parsed.success) throw new BadRequestException('Enter an opportunity name (2–180 characters) and optional summary (up to 2,000 characters).');
+    if (!parsed.success) throw new BadRequestException('Check the opportunity name, summary and contact details.');
+    const { contacts, ...values } = parsed.data;
     try {
       return await this.prisma.$transaction(async tx => {
         const opportunity = id
-          ? await tx.clientOpportunity.update({ where: { id, clientId, organisationId, AND: [{ productId: null }] }, data: parsed.data, select: opportunitySelect })
-          : await tx.clientOpportunity.create({ data: { ...parsed.data, client: { connect: { organisationId_id: { organisationId, id: clientId } } } }, select: opportunitySelect });
+          ? await tx.clientOpportunity.update({ where: { id, clientId, organisationId, AND: [{ productId: null }] }, data: values, select: opportunitySelect })
+          : await tx.clientOpportunity.create({ data: { ...values, client: { connect: { organisationId_id: { organisationId, id: clientId } } } }, select: opportunitySelect });
         await tx.auditLog.create({ data: {
           organisationId, actorUserId: userId, entityId: opportunity.id, entityType: 'ClientOpportunity',
           action: id ? 'UPDATED' : 'CREATED', after: { clientId },
         } });
-        return opportunity;
+        if (contacts !== undefined) await replaceOpportunityContacts(tx,{ organisationId, clientId, opportunityId: opportunity.id },contacts);
+        return contacts === undefined ? opportunity : tx.clientOpportunity.findUniqueOrThrow({ where: { id: opportunity.id }, select: opportunitySelect });
       });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {

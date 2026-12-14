@@ -15,8 +15,10 @@ export type WorkbookSnapshot = {
   reservedTaskRefs: string[];
 };
 type Operation = 'create' | 'update' | 'unchanged';
-type RequirementData = z.infer<typeof createRequirementSchema> & { externalRef: string | null };
-type ActionData = z.infer<typeof createActionItemSchema> & { externalRef: string | null };
+const workbookRequirementSchema=createRequirementSchema.omit({supportingMaterials:true});
+const workbookActionSchema=createActionItemSchema.omit({supportingMaterials:true});
+type RequirementData = z.infer<typeof workbookRequirementSchema> & { externalRef: string | null };
+type ActionData = z.infer<typeof workbookActionSchema> & { externalRef: string | null };
 type RowPlan<T, B> = { row: WorkbookRow; reference: string; operation: Operation; data: T; before?: B };
 type CommentData = { externalRef: string | null; body: string; kind: string; sourceAuthor: string | null; occurredAt: string | null };
 export type WorkbookPlan = {
@@ -121,7 +123,7 @@ export function buildWorkbookPlan(parsed: ParsedWorkbook, snapshot: WorkbookSnap
     const before = existing(row, ref, snapshot.requirements, requirementsByRef, 'REQ');
     const optionalText = (column: string, previous?: string | null) => Object.hasOwn(row.values, column) ? text(row, column) : previous || '';
     const number = (column: string, fallback: number) => text(row, column) === '' ? fallback : Number(text(row, column));
-    const data = validate(row, createRequirementSchema, {
+    const data = validate(row, workbookRequirementSchema, {
       title: text(row, 'Title'), problem: optionalText('Problem', before?.problem), userStory: optionalText('User story', before?.userStory),
       acceptance: optionalText('Acceptance criteria', before?.acceptance), owner: optionalText('Owner', before?.owner) || null,
       priority: text(row, 'Priority') || before?.priority || 'MEDIUM', status: text(row, 'Status') || before?.status || 'DISCOVERY',
@@ -131,7 +133,9 @@ export function buildWorkbookPlan(parsed: ParsedWorkbook, snapshot: WorkbookSnap
     });
     if (data) {
       const values = { ...data, externalRef: before?.externalRef === null ? null : ref };
-      plan.requirements.push({ row, reference: ref, before, data: values, operation: operation(row, values, before) });
+      const action = operation(row, values, before);
+      if (before?.retiredAt && action !== 'unchanged') { issue(row, 'Reference', 'This requirement is retired and cannot be updated.'); continue; }
+      plan.requirements.push({ row, reference: ref, before, data: values, operation: action });
     }
   }
 
@@ -145,9 +149,10 @@ export function buildWorkbookPlan(parsed: ParsedWorkbook, snapshot: WorkbookSnap
     const existingParent = snapshot.requirements.find(r => r.id === before?.requirementId);
     const requirementReference = Object.hasOwn(row.values, 'Requirement reference') ? text(row, 'Requirement reference') : existingParent ? recordReference(existingParent, 'REQ') : '';
     const required = requirementsByRef.get(requirementReference);
+    if (required?.retiredAt && before?.requirementId !== required.id) issue(row, 'Requirement reference', 'Do not link new work to a retired requirement.');
     const planned = plan.requirements.find(r => r.reference === requirementReference);
     if (requirementReference && !required && !planned) issue(row, 'Requirement reference', 'Requirement reference was not found in this workbook or product.');
-    const data = validate(row, createActionItemSchema, {
+    const data = validate(row, workbookActionSchema, {
       title: text(row, 'Title'), description: Object.hasOwn(row.values, 'Description') ? text(row, 'Description') : before?.description || '',
       priority: text(row, 'Priority') || before?.priority || 'MEDIUM', status: text(row, 'Status') || before?.status || 'TODO',
       visibility: text(row, 'Visibility') || before?.visibility || 'PRIVATE',

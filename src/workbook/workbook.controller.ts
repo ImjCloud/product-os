@@ -1,3 +1,4 @@
+import { BLOCKER_TRANSITION_MESSAGE, needsBlockerResolution } from '../action-items/task-blocker';
 import {
   BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, NotFoundException,
   Param, Post, Req, StreamableFile, UploadedFile, UseFilters, UseGuards, UseInterceptors,
@@ -201,6 +202,12 @@ export class WorkbookController {
   }
 
   private async validateTaskLinks(db: Db, scope: WorkbookScope, plan: WorkbookPlan, snapshot: WorkbookSnapshot) {
+    for (const entry of plan.actionPoints) {
+      const task = entry.before;
+      if (task && needsBlockerResolution(task, entry.data.status, entry.data.visibility, entry.data.assigneeId)) {
+        plan.issues.push({ sheet: entry.row.sheet, row: entry.row.row, column: 'Status', message: BLOCKER_TRANSITION_MESSAGE });
+      }
+    }
     const changedShared = plan.actionPoints.filter(entry => entry.operation !== 'unchanged'
       && (entry.data.visibility === 'SHARED' || entry.before?.visibility === 'SHARED'));
     if (scope.businessRole==='BUSINESS_ANALYST') for (const entry of changedShared) {

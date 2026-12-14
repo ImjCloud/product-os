@@ -7,7 +7,7 @@ import TaskReviewContext from './TaskReviewContext';
 const taskStatus = (status: string) => status === 'TODO' ? 'Pending' : status.replaceAll('_',' ').toLowerCase();
 type AssignedTask = { id: string; title: string; status: string; pendingReview: boolean };
 type PendingReview = { id: string; targetId: string; title: string; requesterUserId: string; createdAt: string; rationale?: string | null; submittedDocument?: {id:string;fileName:string}|null };
-type ReviewList = { enabled: boolean; manager?: boolean; assigned: AssignedTask[]; pending: PendingReview[] };
+type ReviewList = { enabled: boolean; manager?: boolean; assigned: AssignedTask[]; pending: PendingReview[]; risks?: {id:string;title:string;ownerLabel:string|null;mitigation:string}[] };
 type Overview = {
   blocked: { id: string; title: string }[];
   openBoard: () => void;
@@ -32,6 +32,7 @@ export function ReviewSubmission({ rationale }: { rationale: string }) {
 export default function TaskReviewPanel({
   productId, organisationId, token, canWrite, recordRevision, onChanged, overview, focusReviewId, focusReviewRequest, onOpenAssigned,
 }: { productId: string; organisationId: string; token: string; canWrite: boolean; recordRevision: number; onChanged: () => Promise<void>; overview?: Overview; focusReviewId?: string; focusReviewRequest?:number; onOpenAssigned?:(id:string)=>void }) {
+  const includeRisks = !!overview;
   const [data, setData] = useState<ReviewList | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -60,7 +61,7 @@ export default function TaskReviewPanel({
       if (controller.signal.aborted || inFlight || (!first && (!manager || document.visibilityState !== 'visible'))) return;
       inFlight = true;
       try {
-        const result = await api<ReviewList>(`/products/${productId}/task-reviews`, { signal: controller.signal }, organisationId, token);
+        const result = await api<ReviewList>(`/products/${productId}/task-reviews${includeRisks?'?overview=1':''}`, { signal: controller.signal }, organisationId, token);
         if (!controller.signal.aborted) {
           manager = !!result.manager;
           setData(result);
@@ -81,7 +82,7 @@ export default function TaskReviewPanel({
       document.removeEventListener('visibilitychange', refreshWhenVisible);
       window.removeEventListener('focus', refreshWhenVisible);
     };
-  }, [productId, organisationId, token, revision, recordRevision]);
+  }, [productId, organisationId, token, revision, recordRevision, includeRisks]);
 
   const focusAvailable = !!(focusReviewId && data?.manager && data.pending.some(review => review.targetId === focusReviewId));
   useEffect(() => { if (focusAvailable && focusReviewId) { if(reviewing!==focusReviewId)setNote('');setReviewing(focusReviewId); } }, [focusAvailable, focusReviewId, focusReviewRequest]);
@@ -107,11 +108,12 @@ export default function TaskReviewPanel({
     if (data && !data.manager) return null;
     const pending = data?.pending ?? [];
     const { blocked } = overview;
+    const risks = data?.risks ?? [];
     return <section className="panel task-next-action" aria-label="Manager attention">
       <div className="panel-head"><div><h3>Needs your attention</h3>
         <p>{error ? 'Could not load reviews. You can check the task board.' : !data ? 'Checking for reviews…' :
-          pending.length || blocked.length
-            ? `${pending.length === 100 ? '100+' : pending.length} awaiting review · ${blocked.length} blocked`
+          pending.length || blocked.length || risks.length
+            ? `${pending.length === 100 ? '100+' : pending.length} awaiting review · ${blocked.length} blocked${risks.length ? ' · Risks to review' : ''}`
             : 'Nothing is awaiting review or blocked.'}</p>
       </div><button type="button" className="secondary" onClick={overview.openBoard}>Open the task board</button></div>
       <div className="compact-list">
@@ -119,11 +121,19 @@ export default function TaskReviewPanel({
           <div className="work-item-copy"><b>{review.title}</b><small>Awaiting your review</small></div>
           <button type="button" className="text-button" aria-label={`Review ${review.title}`} onClick={() => overview.openReview(review.targetId)}>Review</button>
         </div>)}
+      </div>
+      {(blocked.length > 0 || risks.length > 0) && <div className="compact-list">
+        <h4>Risks &amp; blockers</h4>
         {blocked.slice(0, 2).map(task => <div className="compact-item" key={task.id}>
           <div className="work-item-copy"><b>{task.title}</b><small>Blocked</small></div>
           <button type="button" className="text-button" aria-label={`Open blocked task ${task.title}`} onClick={() => overview.openBlocker(task.id)}>Open task</button>
         </div>)}
-      </div>
+        {risks.map(risk => <details className="compact-item" key={risk.id}>
+          <summary>{risk.title}</summary>
+          <small>{risk.ownerLabel ? `Owner: ${risk.ownerLabel}` : 'No owner recorded'}</small>
+          <p>{risk.mitigation || 'No mitigation recorded.'}</p>
+        </details>)}
+      </div>}
     </section>;
   }
 

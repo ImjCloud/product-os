@@ -1,9 +1,10 @@
+import { attachSupportingMaterials } from '../project-documents/supporting-materials';
 import { canReadProjectDocuments } from '../project-documents/project-document-access';
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Header, NotFoundException, Param, Patch, Post, Query, Req, StreamableFile, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
-import { assertCanWrite } from '../auth/roles';
+import { assertCanWrite, canWriteWorkspace } from '../auth/roles';
 import { createActionItemSchema, updateActionItemSchema } from './action-items.schemas';
 import { needsStaffResume, STAFF_WORK_STARTED } from './staff-review-progress';
 import { numberTaskReviews } from './task-versions';
@@ -11,6 +12,7 @@ import { buildActionItemActivity } from './action-item-activity';
 import { createReleasesForCompletedRequirements, isCompletionTransition, lockProductForMutation } from '../releases/release-completion';
 import { assertActionReleaseScopeChange } from '../releases/release-work';
 import { assertTaskDependency, TASK_DEPENDENCY_PRIVACY_MESSAGE } from './task-dependency';
+import { BLOCKER_TRANSITION_MESSAGE, latestBlockerEvent, needsBlockerResolution, taskBlockerState } from './task-blocker';
 function parse(schema: any, value: unknown) { const p = schema.safeParse(value); if (!p.success) throw new BadRequestException(p.error.flatten()); return p.data; }
 @Controller()
 @UseGuards(OrganisationGuard)
@@ -76,8 +78,9 @@ export class ActionItemsController {
     return this.prisma.$transaction(async tx => {
       await lockProductForMutation(tx, org, productId);
       const where = { id: { in: ids }, organisationId: org, productId, OR: [{ visibility: 'SHARED' as const }, { createdById: userId }] };
-      const rows = await tx.actionItem.findMany({ where, select: { id: true, status: true, visibility: true, requirementId: true } });
+      const rows = await tx.actionItem.findMany({ where, select: { id: true, status: true, visibility: true, requirementId: true, assigneeId: true } });
       if (rows.length !== ids.length) throw new BadRequestException('Every action item must belong to this product and organisation.');
+      if (rows.some(row => needsBlockerResolution(row, status))) throw new BadRequestException(BLOCKER_TRANSITION_MESSAGE);
       if (status !== 'DONE' && rows.some(row => row.visibility === 'SHARED' && row.status === 'DONE')) throw new BadRequestException('Completed project tasks cannot be reopened.');
       if (rows.some(row => row.visibility === 'SHARED')) {
         if (businessRole === 'BUSINESS_ANALYST') throw new ForbiddenException('The project manager controls shared task changes.');
@@ -121,6 +124,7 @@ export class ActionItemsController {
         dueAt: d.dueAt ? new Date(d.dueAt) : null, feedbackId: d.feedbackId, requirementId: d.requirementId,
         releaseId: d.releaseId, initiativeId: d.initiativeId, dependsOnTaskId: d.dependsOnTaskId, createdById: userId,
       }, include: { assignee: { select: { id: true, name: true, email: true } } } });
+      await attachSupportingMaterials(tx, { organisationId:org, productId, userId, businessRole }, { actionItemId:created.id }, d.supportingMaterials);
       await tx.auditLog.create({ data: { organisationId: org, actorUserId: userId, entityType: 'ActionItem', entityId: created.id, action: 'CREATED', after: created as unknown as Prisma.InputJsonValue } });
       if (created.visibility === 'SHARED' && created.assigneeId && created.assigneeId !== userId) {
         await tx.notification.create({ data: { organisationId: org, userId: created.assigneeId, type: 'ACTION_ASSIGNED', title: 'You have a new action item', body: created.title, entityType: 'ActionItem', entityId: created.id } });
@@ -194,7 +198,7 @@ export class ActionItemsController {
         ? { title: requirement.title, problem: requirement.problem, userStory: requirement.userStory, acceptance: requirement.acceptance } : null;
       return { ...details, assignedAt, projectName: product.name, hasReviewer: !!product.projectManagerId && product.projectManagerId !== userId,
         managerOwnWork: businessRole === 'PROJECT_MANAGER' && product.projectManagerId === userId,
-        requirement: allowedRequirement, review, taskVersion: versions.current, versionHistory, needsResume: await needsStaffResume(tx, { organisationId, productId: task.productId, userId }, id, review) };
+        requirement: allowedRequirement, blocker: taskBlockerState(task.status, await latestBlockerEvent(tx, organisationId, id, task.status)), review, taskVersion: versions.current, versionHistory, needsResume: await needsStaffResume(tx, { organisationId, productId: task.productId, userId }, id, review) };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
@@ -226,6 +230,8 @@ export class ActionItemsController {
       const versions = numberTaskReviews(reviews);
       const reqt = task.requirement;
       return { title:task.title, productId:task.productId, status:task.status, description:task.description,
+        blocker: taskBlockerState(task.status, await latestBlockerEvent(tx, organisationId, id, task.status)),
+        canClearBlocker: businessRole === 'PROJECT_MANAGER' && canWriteWorkspace(req.organisationMembership!.role),
         source: task.feedback?.organisationId===organisationId && task.feedback.productId===task.productId ? {id:task.feedback.id,text:task.feedback.text} : null,
         assignee:task.assignee?.name || task.assignee?.email || task.assigneeLabel || null, assignedAt:assignment?.createdAt ?? null,
         taskVersion:versions.current, reviews:reviews.map(review => ({ ...review, version:versions.byReviewId.get(review.id)! })).reverse(), comments,
@@ -253,6 +259,7 @@ export class ActionItemsController {
       // Reread after taking the lock: another member may have changed status, links or visibility.
       const before = await tx.actionItem.findFirst({ where });
       if (!before) throw new NotFoundException('Action item not found.');
+      if (needsBlockerResolution(before, d.status, d.visibility, d.assigneeId)) throw new BadRequestException(BLOCKER_TRANSITION_MESSAGE);
       if (before.visibility === 'SHARED' && before.status === 'DONE' && d.status && d.status !== 'DONE') throw new ForbiddenException('Completed project tasks cannot be reopened.');
       if (before.visibility === 'SHARED' && before.status === 'DONE' && d.assigneeId !== undefined && d.assigneeId !== before.assigneeId) throw new ForbiddenException('Completed project tasks cannot be reassigned.');
       if (businessRole==='BUSINESS_ANALYST' && (before.visibility==='SHARED' || d.visibility==='SHARED')
@@ -278,7 +285,7 @@ export class ActionItemsController {
         });
         if (dependent) throw new BadRequestException(TASK_DEPENDENCY_PRIVACY_MESSAGE);
       }
-      await this.assertLinks(next, before.productId, org, tx);
+      await this.assertLinks(next, before.productId, org, tx, before.requirementId);
       this.assertTaskDates({ ...before, ...d }); this.assertVisibility({ ...before, ...d }, userId, before);
       await assertActionReleaseScopeChange(tx, { organisationId: org, productId: before.productId }, before, { ...before, ...d });
       const result = await tx.actionItem.update({ where: { id }, data: {
@@ -411,8 +418,8 @@ export class ActionItemsController {
     }
   }
   private async assertProduct(id: string, org: string) { const p = await this.prisma.product.findFirst({ where: { id, organisationId: org }, select: { id: true } }); if (!p) throw new NotFoundException('Product not found.'); }
-  private async assertLinks(d: any, productId: string, org: string, db: Prisma.TransactionClient = this.prisma) {
+  private async assertLinks(d: any, productId: string, org: string, db: Prisma.TransactionClient = this.prisma, currentRequirementId?: string | null) {
     if (d.assigneeId) { const m = await db.membership.findUnique({ where: { organisationId_userId: { organisationId: org, userId: d.assigneeId } }, select: { id: true } }); if (!m) throw new BadRequestException('Assignee must be a member of this organisation.'); }
-    for (const [field, model] of [['feedbackId','feedback'],['requirementId','requirement'],['releaseId','release'],['initiativeId','initiative']] as const) { const id = d[field]; if (!id) continue; const row = await (db as any)[model].findFirst({ where: { id, productId, organisationId: org }, select: { id: true } }); if (!row) throw new BadRequestException(`${field} must belong to the same product and organisation.`); }
+    for (const [field, model] of [['feedbackId','feedback'],['requirementId','requirement'],['releaseId','release'],['initiativeId','initiative']] as const) { const id = d[field]; if (!id) continue; const newRequirementLink=field==='requirementId'&&id!==currentRequirementId; const row = await (db as any)[model].findFirst({ where: { id, productId, organisationId: org, ...(newRequirementLink?{retiredAt:null}:{}) }, select: { id: true } }); if (!row) throw new BadRequestException(`${field} must belong to the same product and organisation.`); }
   }
 }

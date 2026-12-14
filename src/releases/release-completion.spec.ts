@@ -42,6 +42,18 @@ describe('editable draft version labels', () => {
 });
 
 describe('historical automatic release links', () => {
+  it('does not start a release draft when the last task under a retired requirement finishes', async () => {
+    const db: any = {
+      requirement: { findFirst: jest.fn().mockResolvedValue({ id: 'requirement', releaseId: null, retiredAt: new Date() }), update: jest.fn() },
+      actionItem: { findMany: jest.fn() },
+      release: { create: jest.fn() },
+    };
+    await expect(createReleasesForCompletedRequirements(db, { organisationId: 'org', productId: 'product', userId: 'actor' }, ['requirement'])).resolves.toEqual([]);
+    expect(db.actionItem.findMany).not.toHaveBeenCalled();
+    expect(db.requirement.update).not.toHaveBeenCalled();
+    expect(db.release.create).not.toHaveBeenCalled();
+  });
+
   it.each(['READY', 'RELEASED'])('does not silently relink an old %s automatic release after completion', async status => {
     const db: any = {
       requirement: { findFirst: jest.fn().mockResolvedValue({ id: 'requirement', releaseId: null }), update: jest.fn() },

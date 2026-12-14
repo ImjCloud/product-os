@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import OpportunityContactFields, { type OpportunityContact } from './OpportunityContactFields';
 import { api, json } from '@/lib/api';
 
-type Opportunity = { id: string; name: string; summary: string; createdAt: string; productId?: string | null };
+type Opportunity = { id: string; name: string; summary: string; createdAt: string; productId?: string | null; contacts?:OpportunityContact[] };
 
 export default function ClientOpportunities({ name, path, organisationId, token, canWrite, onChanged }: {
   name: string;
@@ -33,6 +34,7 @@ export default function ClientOpportunities({ name, path, organisationId, token,
     setNotice('');
   }
 
+  const clientId = path.match(/\/client-directory\/([^/]+)\/opportunities$/)?.[1];
   const editing = editor === 'new' ? null : editor;
   return <section className="stack" aria-label={'Opportunities for ' + name}>
     <h3>Opportunities for {name}</h3>
@@ -43,7 +45,8 @@ export default function ClientOpportunities({ name, path, organisationId, token,
     {editor && <form className="stack" aria-label={editing ? 'Edit opportunity' : 'Add opportunity'} onSubmit={async event => {
       event.preventDefault();
       if (saving) return;
-      const fields = Object.fromEntries(new FormData(event.currentTarget));
+      const values = new FormData(event.currentTarget);
+      const fields = {name:values.get('name'),summary:values.get('summary'),contacts:JSON.parse(String(values.get('opportunityContacts')||'[]'))};
       setSaving(true);
       setError('');
       try {
@@ -59,6 +62,7 @@ export default function ClientOpportunities({ name, path, organisationId, token,
     }}>
       <label>Opportunity name<input name="name" required minLength={2} maxLength={180} defaultValue={editing?.name} disabled={saving}/></label>
       <label>Summary <span className="muted">(optional)</span><textarea name="summary" rows={3} maxLength={2000} defaultValue={editing?.summary} disabled={saving}/></label>
+      <OpportunityContactFields key={editing?.id||'new'} clientId={clientId?decodeURIComponent(clientId):undefined} initial={editing?.contacts} organisationId={organisationId} token={token} disabled={saving}/>
       <div className="row-actions">
         <button type="submit" className="primary" disabled={saving}>{saving ? 'Saving…' : 'Save opportunity'}</button>
         <button type="button" className="secondary" disabled={saving} onClick={() => begin(null)}>Cancel</button>
@@ -67,7 +71,7 @@ export default function ClientOpportunities({ name, path, organisationId, token,
     {!rows && !error && <p role="status">Loading opportunities…</p>}
     {rows?.length === 0 && !editor && <p className="muted">No opportunities for this client yet.</p>}
     {!!rows?.length && <ul className="compact-list">{rows.map(row => <li className="compact-item" key={row.id}>
-      <div><b>{row.name}</b>{row.summary && <p className="comment-body">{row.summary}</p>}</div>
+      <div><b>{row.name}</b>{row.summary && <p className="comment-body">{row.summary}</p>}{!!row.contacts?.length&&<small>{row.contacts.map(link=>link.contact.name+' · '+link.role).join('; ')}</small>}</div>
       {canWrite && !row.productId && <button type="button" className="text-button" disabled={!!editor} aria-label={'Edit opportunity ' + row.name} onClick={() => begin(row)}>Edit</button>}
     </li>)}</ul>}
   </section>;

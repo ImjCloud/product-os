@@ -21,3 +21,9 @@ No automatic invitation email or mail provider setup is included. Keep pending a
 ## Verification
 
 Run `npm run build`, `npm run web:build`, and `npm run test:company-browser` with a disposable local PostgreSQL database migrated by Prisma. The browser harness expects the web app to use `http://localhost:3000/api` and Playwright to be available. The harness sets operator approval only for its synthetic owner and uses no external mail.
+
+### Inviting someone to create a separate company
+
+A Product OS operator can open **Company workspace → Invite a new company owner**, enter the recipient’s verified work email, confirm that they are authorised, and copy the company setup link. Deliver that link privately to the exact work email address entered. A successful redemption proves possession of the operator-delivered link; it does not mark the account email verified for unrelated notification settings. The recipient signs in or creates an account with that same email and can create one independent company within 72 hours. It is not a team join link and does not grant access to an existing company or the ability to issue further setup invites.
+
+For a deployment, `COMPANY_SETUP_INVITER_IDS` identifies the small set of platform operators who can generate setup links. Set it once per environment, not per customer. The existing owner allowlist remains available, and sending invites is manual. Use the app's separate team join link after the new company exists.

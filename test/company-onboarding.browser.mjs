@@ -82,6 +82,48 @@ try {
   check(personal.isPersonal===true,'Personal account can create a private workspace.');
   check((await request(`/organisations/${personal.id}/join-link`,'POST',undefined,personalUser.accessToken)).status===403,'Private personal workspace cannot distribute a company link.');
 
+  // A setup invitation grants exactly one new company, not a role in the issuer's company.
+  process.env.COMPANY_SETUP_INVITER_IDS = owner.user.id;
+  const newOwner = (await request('/auth/register','POST',credentials('invited-owner'))).data;
+  const inviteRoute = '/organisations/company-setup-invites';
+  const recipient = credentials('invited-owner').email;
+  const createCompany = (name, setupInvite, token) => request('/organisations','POST',{kind:'company',name,setupInvite},token);
+  check((await request(inviteRoute,'POST',{email:recipient,recipientConfirmed:true},staff.accessToken)).status===403,'Ordinary users cannot issue company setup links.');
+  check((await request(inviteRoute,'POST',{email:recipient},owner.accessToken)).status===400,'The issuer must confirm the recipient and their work email.');
+  const issuer = await open('/company-setup');
+  await signIn(issuer,'owner');
+  await issuer.getByText('Invite a new company owner',{exact:true}).click();
+  await issuer.getByLabel('New owner’s email').fill(recipient.toUpperCase());
+  await issuer.getByRole('checkbox',{name:'I verified this email address and the recipient’s authority.'}).check();
+  await issuer.getByRole('button',{name:'Generate company setup link'}).click();
+  const setupInput = issuer.getByLabel('Company setup link',{exact:true});
+  await setupInput.waitFor();
+  const setupUrl = new URL(await setupInput.inputValue());
+  const code = new URLSearchParams(setupUrl.hash.slice(1)).get('setup');
+  check(setupUrl.pathname==='/company-setup' && !setupUrl.search && code?.length===43,'Bearer code is in the URL fragment, not the request URL.');
+  const captured = await prisma.companySetupInvite.findFirstOrThrow({where:{email:recipient,recipientConfirmed:true}});
+  check(captured.tokenHash!==code && captured.tokenHash.length===64 && !captured.usedAt,'Only the code digest is stored.');
+  check((await createCompany('Wrong owner '+tag,code,staff.accessToken)).status===403,'Wrong account is rejected and cannot consume the invite.');
+  const invitedPage = await open(setupUrl.pathname+setupUrl.hash);
+  await signIn(invitedPage,'invited-owner');
+  await invitedPage.getByLabel('Company name').fill('Invited company '+tag);
+  await invitedPage.getByRole('button',{name:'Create company workspace'}).click();
+  await invitedPage.getByRole('heading',{name:'Organisation & team',exact:true,level:1}).waitFor();
+  const invitedId = new URL(invitedPage.url()).searchParams.get('workspace');
+  const membership = await prisma.membership.findUniqueOrThrow({where:{organisationId_userId:{organisationId:invitedId,userId:newOwner.user.id}}});
+  check(membership.role==='OWNER' && membership.companySetupOnly,'Invite creates a separate company with the normal owner role.');
+  check((await createCompany('Replay '+tag,code,newOwner.accessToken)).status===403,'Reusing the same link is denied.');
+  check((await request(inviteRoute,'POST',{email:recipient,recipientConfirmed:true},newOwner.accessToken)).status===403,'An invited owner does not become an operator.');
+  const second = await request(inviteRoute,'POST',{email:recipient,recipientConfirmed:true},owner.accessToken);
+  const racing = await Promise.all(['A','B'].map(x=>createCompany('Invite race '+x+' '+tag,second.data.token,newOwner.accessToken)));
+  check(racing.map(x=>x.status).sort().join(',')==='201,403','Two concurrent redemptions create at most one company.');
+  const expired = await request(inviteRoute,'POST',{email:recipient,recipientConfirmed:true},owner.accessToken);
+  const storedExpired = await prisma.companySetupInvite.findFirstOrThrow({where:{email:recipient,usedAt:null}});
+  await prisma.companySetupInvite.update({where:{tokenHash:storedExpired.tokenHash},data:{expiresAt:new Date(0)}});
+  check((await createCompany('Expired '+tag,expired.data.token,newOwner.accessToken)).status===403,'An expired invitation cannot be used.');
+  await issuer.context().close();
+  await invitedPage.context().close();
+
   const ownerPage = await open('/company-setup');
   await signIn(ownerPage,'owner');
   await ownerPage.getByLabel('Company name').fill('Acme Pilot '+tag);

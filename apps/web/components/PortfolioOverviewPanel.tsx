@@ -11,7 +11,7 @@ type AttentionItem = { id: string; productId: string; productName: string; title
   registerKind?: 'risks' | 'issues' | 'decisions' | 'dependencies' | 'change-requests'; kind: string };
 type PortfolioData = { generatedAt: string; totals: Record<string, number>; products: PortfolioRow[]; attentionItems: AttentionItem[] };
 const signals: [string, string][] = [
-  ['Active initiatives', 'initiatives'], ['Open risks', 'risksOpen'], ['Open issues', 'issuesOpen'],
+  ['Open risks', 'risksOpen'], ['Open issues', 'issuesOpen'],
   ['Pending decisions', 'decisionsPending'], ['Dependencies', 'dependenciesOpen'], ['Pending changes', 'changesPending'],
 ];
 
@@ -97,9 +97,9 @@ export default function PortfolioOverviewPanel({ organisationId, token, canWrite
           <div className="stat-top"><span>{name}</span></div><strong>{data.totals[key] || 0}</strong>
         </div>)}</div>
         <div className="table-wrap"><table><thead><tr>
-          <th>Project</th><th>Initiatives</th><th>Risks</th><th>Issues</th><th>Decisions</th><th>Dependencies</th><th>Changes</th>
+          <th>Project</th><th>Risks</th><th>Issues</th><th>Decisions</th><th>Dependencies</th><th>Changes</th>
         </tr></thead><tbody>{rows.map(item => <tr key={item.id}>
-          <td>{item.name}</td><td>{item.counts.initiatives}</td><td>{item.counts.risksOpen}</td>
+          <td>{item.name}</td><td>{item.counts.risksOpen}</td>
           <td>{item.counts.issuesOpen}</td><td>{item.counts.decisionsPending}</td>
           <td>{item.counts.dependenciesOpen}</td><td>{item.counts.changesPending}</td>
         </tr>)}</tbody></table></div>
