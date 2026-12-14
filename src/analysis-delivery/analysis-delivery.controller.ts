@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { visibleActionItemFilter } from '../action-items/action-item-access';
 import { visibleEvidenceSql } from '../evidence/evidence-access';
 import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
@@ -130,6 +131,38 @@ export class AnalysisDeliveryController {
     if (parsed.data.startDate && parsed.data.endDate && new Date(parsed.data.endDate) < new Date(parsed.data.startDate)) throw new BadRequestException('UAT end date cannot be earlier than its start date.');
     const row = await this.prisma.uatCycle.create({ data: { organisationId: org, productId, ...parsed.data, startDate: parsed.data.startDate ? new Date(parsed.data.startDate) : null, endDate: parsed.data.endDate ? new Date(parsed.data.endDate) : null, participants: (parsed.data.participants || []) as any } });
     await this.prisma.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: 'UatCycle', entityId: row.id, action: 'CREATED', after: row as Prisma.InputJsonValue } }); return row;
+  }
+  @Post('uat-cycles/:cycleId/tests')
+  async recordUatTest(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Param('cycleId') cycleId: string, @Body() body: unknown) {
+    assertCanWrite(req);
+    const { organisationId, userId } = req.organisationMembership!;
+    const parsed = z.object({
+      testCaseId: z.string().min(1).max(128).optional(),
+      test: z.object({ title:z.string().trim().min(2).max(180), expectedResult:z.string().trim().min(2).max(5000),
+        requirementId:z.string().min(1).max(128).nullable() }).strict().optional(),
+      status:z.enum(['PASSED','FAILED','BLOCKED','NOT_RUN']),
+      actualResult:z.string().trim().max(5000).optional(),
+      evidenceUrl:z.string().max(1000).url().refine(value=>{try{const u=new URL(value);return ['http:','https:'].includes(u.protocol)&&!u.username&&!u.password;}catch{return false;}}).optional(),
+    }).strict().refine(data=>Boolean(data.testCaseId)!==Boolean(data.test)).safeParse(body);
+    if (!parsed.success) throw new BadRequestException('Choose one test, an outcome, and a valid web link if you include evidence.');
+    await this.assertProduct(productId, organisationId);
+    const scope = { organisationId, productId };
+    return this.prisma.$transaction(async tx => {
+      if (!await tx.uatCycle.findFirst({ where:{ id:cycleId, ...scope }, select:{ id:true } })) throw new NotFoundException('UAT cycle not found.');
+      const { testCaseId, test, status, actualResult, evidenceUrl } = parsed.data;
+      let id = testCaseId;
+      if (test) {
+        if(test.requirementId&&!await tx.requirement.findFirst({where:{id:test.requirementId,...scope},select:{id:true}})) throw new BadRequestException('Choose a requirement in this project.');
+        const created = await tx.testCase.create({ data:{ ...scope, ...test, key:'UAT-'+randomUUID().slice(0,12), status:'READY' } });
+        id=created.id;
+        await tx.auditLog.create({data:{organisationId,actorUserId:userId,entityType:'TestCase',entityId:id,action:'CREATED',after:created as Prisma.InputJsonValue}});
+      } else if(!await tx.testCase.findFirst({where:{...scope,id,status:{not:'RETIRED'}},select:{id:true}})) {
+        throw new NotFoundException('Active test case not found.');
+      }
+      const execution=await tx.testExecution.create({data:{...scope,testCaseId:id!,uatCycleId:cycleId,status,actualResult:actualResult||'',evidenceUrl:evidenceUrl||null}});
+      await tx.auditLog.create({data:{organisationId,actorUserId:userId,entityType:'TestExecution',entityId:execution.id,action:'EXECUTED',after:execution as Prisma.InputJsonValue}});
+      return execution;
+    });
   }
   @Patch('uat-cycles/:cycleId') async updateUatCycle(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Param('cycleId') cycleId: string, @Body() body: any) {
     assertCanWrite(req); const org = req.organisationMembership!.organisationId; const before = await this.prisma.uatCycle.findFirst({ where: { id: cycleId, productId, organisationId: org } }); if (!before) throw new NotFoundException('UAT cycle not found.');

@@ -1095,7 +1095,7 @@ input::file-selector-button {
 
 textarea {
   min-height: 92px;
-  resize: vertical;
+  resize: none;
 }
 
 .board-grid {
@@ -3474,7 +3474,7 @@ textarea {
 
 .personal-capture-body>textarea {
   width: 100%;
-  resize: vertical;
+  resize: none;
   min-height: 100px;
 }
 
@@ -3749,7 +3749,7 @@ textarea {
 .personal-report-draft {
   width: 100%;
   min-height: 420px;
-  resize: vertical;
+  resize: none;
   padding: 14px;
   border: 1px solid var(--line);
   border-radius: 10px;
