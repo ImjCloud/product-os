@@ -1,12 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { visibleActionItemFilter } from '../action-items/action-item-access';
 import { visibleEvidenceSql } from '../evidence/evidence-access';
-import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Req, StreamableFile, UploadedFile, UseFilters, UseGuards, UseInterceptors } from '@nestjs/common';
 import { EvidenceItem, Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
 import { assertCanWrite } from '../auth/roles';
 import { z } from 'zod';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { MAX_FILE_BYTES } from '../workbook/workbook-file';
+import { UploadExceptionFilter } from '../shared/upload-exception.filter';
+import { lockProductForMutation } from '../releases/release-completion';
+import { createUatWorkbook, planUatWorkbook, readUatWorkbook } from './uat-workbook';
+
+const uatWorkbookUpload = FileInterceptor('file', { limits: { fileSize: MAX_FILE_BYTES, files: 1, fields: 1, parts: 3, fieldSize: 128 } });
 
 const CONFIG = {
   'process-analyses': { model: 'processAnalysis', entity: 'ProcessAnalysis', fields: ['title','purpose','scope','asIs','toBe','gapAnalysis','assumptions','ownerLabel','status','initiativeId'], statuses: ['DRAFT','IN_REVIEW','APPROVED','ARCHIVED'] },
@@ -132,6 +139,65 @@ export class AnalysisDeliveryController {
     const row = await this.prisma.uatCycle.create({ data: { organisationId: org, productId, ...parsed.data, startDate: parsed.data.startDate ? new Date(parsed.data.startDate) : null, endDate: parsed.data.endDate ? new Date(parsed.data.endDate) : null, participants: (parsed.data.participants || []) as any } });
     await this.prisma.auditLog.create({ data: { organisationId: org, actorUserId: req.organisationMembership!.userId, entityType: 'UatCycle', entityId: row.id, action: 'CREATED', after: row as Prisma.InputJsonValue } }); return row;
   }
+  @Get('uat-cycles/:cycleId/workbook/template')
+  async uatTemplate(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Param('cycleId') cycleId: string) {
+    assertCanWrite(req);
+    const scope = { organisationId: req.organisationMembership!.organisationId, productId };
+    await this.requireUatImportCycle(this.prisma, scope, cycleId);
+    const requirements = await this.prisma.requirement.findMany({ where: { ...scope, retiredAt: null }, select: { id: true, externalRef: true, title: true }, orderBy: { title: 'asc' }, take: 1000 });
+    return new StreamableFile(await createUatWorkbook(requirements), {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', disposition: 'attachment; filename="Product-OS-UAT-Template.xlsx"',
+    });
+  }
+
+  @Post('uat-cycles/:cycleId/workbook/import')
+  @UseInterceptors(uatWorkbookUpload)
+  @UseFilters(UploadExceptionFilter)
+  async uatWorkbook(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Param('cycleId') cycleId: string,
+    @UploadedFile() file?: { buffer: Buffer; originalname: string }) {
+    assertCanWrite(req);
+    if (!file?.buffer?.length || !file.originalname.toLowerCase().endsWith('.xlsx')) throw new BadRequestException('Choose the completed .xlsx template.');
+    const { organisationId, userId } = req.organisationMembership!;
+    const scope = { organisationId, productId };
+    await this.requireUatImportCycle(this.prisma, scope, cycleId);
+    const input = await readUatWorkbook(file.buffer);
+    const run = async (db: Prisma.TransactionClient) => {
+      await this.requireUatImportCycle(db, scope, cycleId);
+      const { planned, issues } = await planUatWorkbook(db, scope, cycleId, input);
+      const counts = { create: 0, result: 0, skip: 0 };
+      for (const row of planned) counts[row.action]++;
+      if (issues.length) return { counts: { create: 0, result: 0, skip: 0 }, issues };
+      for (const row of planned) {
+        if (row.action === 'skip') continue;
+        let testCaseId = row.testCaseId;
+        if (!testCaseId) {
+          const test = await db.testCase.create({ data: { ...scope, key: row.key, title: row.title,
+            expectedResult: row.expectedResult, requirementId: row.requirementId, status: 'READY' } });
+          testCaseId = test.id;
+          await db.auditLog.create({ data: { organisationId, actorUserId: userId, entityType: 'TestCase', entityId: testCaseId,
+            action: 'CREATED', after: test as Prisma.InputJsonValue } });
+        }
+        const execution = await db.testExecution.create({ data: { ...scope, testCaseId, uatCycleId: cycleId,
+          status: row.status, actualResult: row.actualResult, evidenceUrl: row.evidenceUrl, executedBy: userId } });
+        await db.auditLog.create({ data: { organisationId, actorUserId: userId, entityType: 'TestExecution',
+          entityId: execution.id, action: 'EXECUTED', after: execution as Prisma.InputJsonValue } });
+      }
+      return { counts, issues };
+    };
+    return this.prisma.$transaction(async tx => {
+      await lockProductForMutation(tx, organisationId, productId);
+      return run(tx);
+    }, { timeout: 25000 });
+  }
+
+  private async requireUatImportCycle(db: Prisma.TransactionClient, scope: { organisationId: string; productId: string }, id: string) {
+    const cycle = await db.uatCycle.findFirst({ where: { ...scope, id, product: { archivedAt: null } },
+      select: { id: true, status: true } });
+    if (!cycle) throw new NotFoundException('UAT cycle not found.');
+    if (cycle.status === 'CANCELLED') throw new BadRequestException('This UAT cycle was cancelled.');
+    return cycle;
+  }
+
   @Post('uat-cycles/:cycleId/tests')
   async recordUatTest(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Param('cycleId') cycleId: string, @Body() body: unknown) {
     assertCanWrite(req);
