@@ -29,8 +29,8 @@ export function ReviewSubmission({ rationale }: { rationale: string }) {
 }
 
 export default function TaskReviewPanel({
-  productId, organisationId, token, canWrite, recordRevision, onChanged, overview, focusReviewId, onOpenAssigned,
-}: { productId: string; organisationId: string; token: string; canWrite: boolean; recordRevision: number; onChanged: () => Promise<void>; overview?: Overview; focusReviewId?: string; onOpenAssigned?:(id:string)=>void }) {
+  productId, organisationId, token, canWrite, recordRevision, onChanged, overview, focusReviewId, focusReviewRequest, onOpenAssigned,
+}: { productId: string; organisationId: string; token: string; canWrite: boolean; recordRevision: number; onChanged: () => Promise<void>; overview?: Overview; focusReviewId?: string; focusReviewRequest?:number; onOpenAssigned?:(id:string)=>void }) {
   const [data, setData] = useState<ReviewList | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -83,7 +83,7 @@ export default function TaskReviewPanel({
   }, [productId, organisationId, token, revision, recordRevision]);
 
   const focusAvailable = !!(focusReviewId && data?.manager && data.pending.some(review => review.targetId === focusReviewId));
-  useEffect(() => { if (focusAvailable && focusReviewId) setReviewing(focusReviewId); }, [focusAvailable, focusReviewId]);
+  useEffect(() => { if (focusAvailable && focusReviewId) { if(reviewing!==focusReviewId)setNote('');setReviewing(focusReviewId); } }, [focusAvailable, focusReviewId, focusReviewRequest]);
 
   async function act(path: string, method: 'POST' | 'PATCH', payload: unknown) {
     if (!canWrite || busy) return;

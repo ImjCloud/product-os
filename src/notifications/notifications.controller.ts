@@ -1,5 +1,5 @@
 import { DOCUMENT_VERSION_ALERT } from '../project-documents/project-document-access';
-import { Body, Controller, Get, NotFoundException, Param, Patch, Post, Query, ForbiddenException, Req, UseGuards, BadRequestException } from '@nestjs/common';
+import { Body, Controller, Get, Header, NotFoundException, Param, Patch, Post, Query, ForbiddenException, Req, UseGuards, BadRequestException } from '@nestjs/common';
 import { Prisma, Notification } from '@prisma/client';
 import { z } from 'zod';
 import { PrismaService } from '../database/prisma.service';
@@ -36,6 +36,36 @@ export class NotificationsController {
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
     const { organisationId, userId } = req.organisationMembership!;
     return this.prisma.$transaction(tx => notificationPage(tx, organisationId, userId, parsed.data.page), { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
+  @Get('task-updates')
+  @Header('Cache-Control', 'private, no-store')
+  async taskUpdates(@Req() req: AuthenticatedRequest, @Query('since') since?: string) {
+    const { organisationId, userId, businessRole } = req.organisationMembership!;
+    const now = new Date();
+    if (since === undefined) return { since: now.toISOString(), items: [] };
+    const value = z.string().datetime().safeParse(since);
+    if (!value.success) throw new BadRequestException('Invalid task updates timestamp.');
+    const start = new Date(Math.max(new Date(value.data).getTime(), now.getTime() - 60 * 60 * 1000));
+    const items = await this.prisma.$queryRaw<{ id:string; type:string; body:string }[]>`
+      SELECT n.id, n.type, n.body
+      FROM "Notification" n
+      JOIN "ActionItem" a ON a.id = n."entityId" AND a."organisationId" = ${organisationId} AND a.visibility = 'SHARED'
+      JOIN "Product" p ON p.id = a."productId" AND p."organisationId" = ${organisationId} AND p."archivedAt" IS NULL
+      WHERE n."organisationId" = ${organisationId} AND n."userId" = ${userId}
+        AND n."entityType" = 'ActionItem' AND n."readAt" IS NULL AND n."createdAt" >= ${start} AND a.status <> 'DONE'
+        AND (
+          (n.type = 'ACTION_ASSIGNED' AND a."assigneeId" = ${userId}) OR
+          (${businessRole === 'PROJECT_MANAGER'} AND n.type = 'TASK_REVIEW_REQUESTED' AND p."projectManagerId" = ${userId} AND EXISTS (
+            SELECT 1 FROM "ApprovalRequest" r WHERE r."organisationId" = ${organisationId} AND r."productId" = a."productId"
+            AND r."targetType" = 'TASK_COMPLETION' AND r."targetId" = a.id AND r.status = 'PENDING'
+            AND r."approverUserId" = ${userId} AND r."requesterUserId" = a."assigneeId"
+            AND r."createdAt" <= n."createdAt"
+          ))
+        )
+      ORDER BY n."createdAt" DESC, n.id DESC LIMIT 25
+    `;
+    return { since, items };
   }
 
   @Get(':notificationId/target')

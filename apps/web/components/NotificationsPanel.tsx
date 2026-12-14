@@ -2,14 +2,15 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { api, json } from '@/lib/api';
+import type { TaskUpdate } from '@/lib/task-updates';
 import { workTabForEntity, workKindForEntity, type OpenWork, type WorkTarget } from '@/lib/work-links';
 
 type Notification = { id: string; type?: string; title: string; body: string; entityType: string | null; entityId: string | null; readAt: string | null; acknowledgedAt?: string | null; requiresAcknowledgement?: boolean; createdAt: string };
 type Inbox = { notifications: Notification[]; unreadCount: number; awaitingAcknowledgement?: number; pagination: { page: number; pageSize: number; total: number } };
 
-export default function NotificationsPanel({ organisationId, token, revision, focusRecordId, onChanged, onNavigate, openOnly }: {
+export default function NotificationsPanel({ organisationId, token, revision, focusRecordId, onChanged, onNavigate, openOnly, onTaskUpdate }:  {
   organisationId: string; token: string; revision: number; focusRecordId?: string;
-  onChanged: () => Promise<void> | void; onNavigate: OpenWork; openOnly?: readonly string[];
+  onChanged: () => Promise<void> | void; onNavigate: OpenWork; openOnly?: readonly string[]; onTaskUpdate?: (target:WorkTarget, type:TaskUpdate['type'])=>void;
 }) {
   const [page, setPage] = useState(1), [retry, setRetry] = useState(0);
   const [snapshot, setSnapshot] = useState<{ key: string; data?: Inbox; error?: string } | null>(null);
@@ -50,7 +51,8 @@ export default function NotificationsPanel({ organisationId, token, revision, fo
       try { await onChanged(); } catch { if (scopeRef.current === currentScope) { setRetry(value => value + 1); setNotice('Read status saved. Refresh the workspace to update its summary.'); } }
       if (scopeRef.current !== currentScope) return;
       if (mode === 'acknowledge') setNotice('Acknowledgement saved.');
-      if (target) onNavigate(notification?.type === 'PROJECT_ANALYSIS_ASSIGNED' ? 'Requirements' : workTabForEntity(target.entityType)!, target.entityType === 'PersonalTracker' || notification?.type === 'PROJECT_ANALYSIS_ASSIGNED' ? undefined : target.entityId, target.productId, target.entityType === 'PersonalTracker' ? target.entityId : target.trackerId, workKindForEntity(target.entityType));
+      if (target?.entityType==='ActionItem'&&onTaskUpdate&&(notification?.type==='ACTION_ASSIGNED'||notification?.type==='TASK_REVIEW_REQUESTED')) onTaskUpdate(target,notification.type);
+      else if (target) onNavigate(notification?.type === 'PROJECT_ANALYSIS_ASSIGNED' ? 'Requirements' : workTabForEntity(target.entityType)!, target.entityType === 'PersonalTracker' || notification?.type === 'PROJECT_ANALYSIS_ASSIGNED' ? undefined : target.entityId, target.productId, target.entityType === 'PersonalTracker' ? target.entityId : target.trackerId, workKindForEntity(target.entityType));
     } catch (error) { if (scopeRef.current === currentScope) setNotice(error instanceof Error ? error.message : 'Could not open this update.'); }
     finally { if (scopeRef.current === currentScope) setBusy(''); }
   }
