@@ -264,7 +264,7 @@ export default function Workspace(){
  const workspaceNavGroups=(isManager||isAnalyst)?navGroups.flatMap(group=>{
   if(group.label==='More tools')return [];
   const tools:Tab[]=group.label==='Delivery'?['UAT management','Evidence Centre',...(isAnalyst?['Document Intelligence' as Tab]:[])]
-    : isAnalyst&&group.label==='Requirements'?['Analysis registers']
+    : isAnalyst&&group.label==='Requirements'?['Analysis registers','Requirements quality']
     : isAnalyst&&group.label==='My Work'?['Personal Tracking']
     : isAnalyst&&group.label==='Settings'?['Audit','Migration']:[];
   return [{...group,items:[...group.items,...tools]}];
