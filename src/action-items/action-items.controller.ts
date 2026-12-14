@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Header, NotFoundException, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Header, NotFoundException, Param, Patch, Post, Query, Req, StreamableFile, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
@@ -84,13 +84,45 @@ export class ActionItemsController {
     });
   }
 
+  @Get('staff/work-done')
+  @Header('Cache-Control', 'private, no-store')
+  async staffHistory(@Req() req:AuthenticatedRequest,@Query('page') rawPage?:string){
+    const { organisationId,userId,businessRole }=req.organisationMembership!;
+    if(businessRole!=='STAFF')throw new ForbiddenException('This is the assigned staff task history.');
+    const page=Math.max(1,Math.min(10000,Number.parseInt(rawPage||'1',10)||1)),size=20;
+    const where={organisationId,assigneeId:userId,visibility:'SHARED' as const,status:'DONE' as const,product:{organisationId}};
+    const [total,rows]=await this.prisma.$transaction([
+      this.prisma.actionItem.count({where}),
+      this.prisma.actionItem.findMany({where,skip:(page-1)*size,take:size,orderBy:[{updatedAt:'desc'},{id:'desc'}],
+        select:{id:true,title:true,productId:true,product:{select:{name:true}}}}),
+    ],{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+    return {total,rows:rows.map(({product,...task})=>({...task,projectName:product.name})),hasMore:page*size<total};
+  }
+
+  @Get('action-items/:actionItemId/submission-file/:reviewId')
+  @Header('Cache-Control', 'private, no-store')
+  async staffSubmissionFile(@Req() req:AuthenticatedRequest,@Param('actionItemId') id:string,@Param('reviewId') reviewId:string){
+    const {organisationId,userId,businessRole}=req.organisationMembership!;
+    if(businessRole!=='STAFF')throw new ForbiddenException('Only the submitting staff member can use this link.');
+    const file=await this.prisma.$transaction(async tx=>{
+      const task=await tx.actionItem.findFirst({where:{id,organisationId,assigneeId:userId,visibility:'SHARED',product:{organisationId},OR:[{status:'DONE'},{product:{archivedAt:null}}]},select:{productId:true}});
+      if(!task)return null;
+      const review=await tx.approvalRequest.findFirst({where:{id:reviewId,organisationId,productId:task.productId,targetType:'TASK_COMPLETION',targetId:id,requesterUserId:userId,
+        submittedDocument:{organisationId,productId:task.productId}},select:{submittedDocument:{select:{fileName:true,fileContent:true}}}});
+      return review?.submittedDocument??null;
+    },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+    if(!file)throw new NotFoundException('Submission file not found.');
+    const name=encodeURIComponent(file.fileName.replace(/[\r\n"'\\]/g,'_'));
+    return new StreamableFile(Buffer.from(file.fileContent),{type:'application/octet-stream',disposition:`attachment; filename*=UTF-8''${name}`});
+  }
+
   @Get('action-items/:actionItemId/assigned-detail')
   @Header('Cache-Control', 'private, no-store')
   async assignedDetail(@Req() req: AuthenticatedRequest, @Param('actionItemId') id: string) {
     const { organisationId, userId } = req.organisationMembership!;
     return this.prisma.$transaction(async tx => {
       const task = await tx.actionItem.findFirst({
-        where: { id, organisationId, assigneeId: userId, visibility: 'SHARED', product: { organisationId, archivedAt: null } },
+        where: { id, organisationId, assigneeId: userId, visibility: 'SHARED', product: { organisationId }, OR: [{status:'DONE'},{product:{archivedAt:null}}] },
         select: { id: true, title: true, status: true, priority: true, description: true, dueAt: true, productId: true,
           product: { select: { name: true, projectManagerId: true } },
           requirement: { select: { title: true, problem: true, userStory: true, acceptance: true, organisationId: true, productId: true } } },
@@ -103,15 +135,19 @@ export class ActionItemsController {
       });
       const ownReviews = await tx.approvalRequest.findMany({
         where: { ...scope, requesterUserId: userId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        select: { id: true, status: true, rationale: true, decisionNote: true, createdAt: true, decidedAt: true },
+        select: { id: true, status: true, rationale: true, decisionNote: true, createdAt: true, decidedAt: true, submittedDocument:{select:{id:true,fileName:true}} },
       });
       const review = ownReviews[0] ?? null;
       const versions = numberTaskReviews(attempts);
       const versionHistory = ownReviews.map(row => ({ ...row, version: versions.byReviewId.get(row.id)! }));
+      const events = await tx.auditLog.findMany({where:{organisationId,entityType:'ActionItem',entityId:id,action:{in:['CREATED','UPDATED','WORKBOOK_CREATED','WORKBOOK_UPDATED']}},
+        select:{before:true,after:true,createdAt:true},orderBy:[{createdAt:'desc'},{id:'desc'}]});
+      const assigneeAt=(value:Prisma.JsonValue|null)=>value&&typeof value==='object'&&!Array.isArray(value)?value.assigneeId:undefined;
+      const assignedAt=events.find(event=>assigneeAt(event.after)===userId&&assigneeAt(event.before)!==userId)?.createdAt??null;
       const { product, requirement, ...details } = task;
       const allowedRequirement = requirement?.organisationId === organisationId && requirement.productId === task.productId
         ? { title: requirement.title, problem: requirement.problem, userStory: requirement.userStory, acceptance: requirement.acceptance } : null;
-      return { ...details, projectName: product.name, hasReviewer: !!product.projectManagerId,
+      return { ...details, assignedAt, projectName: product.name, hasReviewer: !!product.projectManagerId,
         requirement: allowedRequirement, review, taskVersion: versions.current, versionHistory, needsResume: await needsStaffResume(tx, { organisationId, productId: task.productId, userId }, id, review) };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
@@ -134,7 +170,7 @@ export class ActionItemsController {
         tx.auditLog.findMany({ where: { organisationId, entityType: 'ActionItem', entityId: id, action: { in: ['CREATED','UPDATED','WORKBOOK_CREATED','WORKBOOK_UPDATED'] } },
           select: { before: true, after: true, createdAt: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }),
         tx.approvalRequest.findMany({ where: { ...scope, targetType: 'TASK_COMPLETION', targetId: id }, orderBy: [{createdAt:'asc'},{id:'asc'}],
-          select: { id:true, status:true, rationale:true, createdAt:true, decidedAt:true, decisionNote:true } }),
+          select: { id:true, status:true, rationale:true, createdAt:true, decidedAt:true, decisionNote:true, submittedDocument:{select:{id:true,fileName:true}} } }),
         tx.actionItemComment.findMany({ where: { organisationId, actionItemId: id }, orderBy: [{ createdAt:'desc' },{id:'desc'}],
           select: { id:true, body:true, createdAt:true, occurredAt:true, sourceAuthor:true, author:{select:{name:true,email:true}} } }),
       ]);
@@ -142,7 +178,7 @@ export class ActionItemsController {
       const assignment = task.assigneeId ? audits.find(event => assigneeAt(event.after) === task.assigneeId && assigneeAt(event.before) !== task.assigneeId) : undefined;
       const versions = numberTaskReviews(reviews);
       const reqt = task.requirement;
-      return { title:task.title, status:task.status, description:task.description,
+      return { title:task.title, productId:task.productId, status:task.status, description:task.description,
         assignee:task.assignee?.name || task.assignee?.email || task.assigneeLabel || null, assignedAt:assignment?.createdAt ?? null,
         taskVersion:versions.current, reviews:reviews.map(review => ({ ...review, version:versions.byReviewId.get(review.id)! })).reverse(), comments,
         requirement:reqt?.organisationId===organisationId && reqt.productId===task.productId
@@ -170,6 +206,7 @@ export class ActionItemsController {
       const before = await tx.actionItem.findFirst({ where });
       if (!before) throw new NotFoundException('Action item not found.');
       if (before.visibility === 'SHARED' && before.status === 'DONE' && d.status && d.status !== 'DONE') throw new ForbiddenException('Completed project tasks cannot be reopened.');
+      if (before.visibility === 'SHARED' && before.status === 'DONE' && d.assigneeId !== undefined && d.assigneeId !== before.assigneeId) throw new ForbiddenException('Completed project tasks cannot be reassigned.');
       const project = await tx.product.findFirst({ where: { id: before.productId, organisationId: org }, select: { projectManagerId: true } });
       if (project?.projectManagerId && (before.visibility === 'SHARED' || d.visibility === 'SHARED')) {
         const pending = await tx.approvalRequest.findFirst({ where: { organisationId: org, productId: before.productId, targetType: 'TASK_COMPLETION', targetId: id, status: 'PENDING' }, select: { id: true } });

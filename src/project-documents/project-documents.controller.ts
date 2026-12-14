@@ -9,7 +9,7 @@ import { lockProductForMutation } from '../releases/release-completion';
 import { canWriteWorkspace } from '../auth/roles';
 import { canReadProjectDocuments, DOCUMENT_VERSION_ALERT, projectDocumentMemberSql } from './project-document-access';
 
-const MAX_FILE_SIZE = 4 * 1024 * 1024;
+export const MAX_FILE_SIZE = 4 * 1024 * 1024;
 const TYPES = ['NDA', 'SDD', 'PDD', 'AGREEMENT', 'REQUIREMENTS', 'OTHER'] as const;
 const fileTypes: Record<string, { mime: string; magic: (b: Buffer) => boolean }> = {
   pdf: { mime: 'application/pdf', magic: b => b.subarray(0, 5).toString() === '%PDF-' },
@@ -20,14 +20,14 @@ const fileTypes: Record<string, { mime: string; magic: (b: Buffer) => boolean }>
   jpeg: { mime: 'image/jpeg', magic: b => b.subarray(0, 3).toString('hex') === 'ffd8ff' },
 };
 
-type DocumentFile = { buffer?: Buffer; originalname?: string; size?: number };
+export type DocumentFile = { buffer?: Buffer; originalname?: string; size?: number };
 const documentMetadata = {
   id: true, title: true, documentType: true, fileName: true, fileSize: true, createdAt: true, uploadedById: true, version: true,
 } satisfies Prisma.ProjectDocumentSelect;
 type DocumentMetadata = Prisma.ProjectDocumentGetPayload<{ select: typeof documentMetadata }>;
 const uploadFile = FileInterceptor('file', { limits: { fileSize: MAX_FILE_SIZE, files: 1 } });
 
-function fileData(file: DocumentFile | undefined) {
+export function fileData(file: DocumentFile | undefined) {
   if (!file?.buffer?.length || !file.size || file.size > MAX_FILE_SIZE || file.buffer.length > MAX_FILE_SIZE) {
     throw new BadRequestException('Choose one document up to 4 MB.');
   }

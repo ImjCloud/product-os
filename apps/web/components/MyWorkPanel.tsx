@@ -29,6 +29,18 @@ function Pages({name,value,onPage}:{name:string;value:Page;onPage:(page:number)=
 export default function MyWorkPanel({staff=false,productId,organisationId,token,revision=0,onChanged,onNavigate}:Props) {
  const [pages,setPages]=useState({actions:1,approvals:1,followUps:1,notifications:1});
  const [retry,setRetry]=useState(0);
+ const [showHistory,setShowHistory]=useState(false),[historyPage,setHistoryPage]=useState(1);
+ const [history,setHistory]=useState<{rows:{id:string;title:string;productId:string;projectName:string}[];hasMore:boolean;total:number}|null>(null),[historyError,setHistoryError]=useState('');
+ useEffect(()=>{setShowHistory(false);setHistoryPage(1);},[organisationId,token]);
+ useEffect(()=>{
+  setHistory(null);setHistoryError('');
+  if(!staff||!showHistory)return;
+  const abort=new AbortController();
+  api<{rows:{id:string;title:string;productId:string;projectName:string}[];hasMore:boolean;total:number}>(`/staff/work-done?page=${historyPage}`,{signal:abort.signal},organisationId,token)
+   .then(data=>{if(!abort.signal.aborted)setHistory(data);}).catch(e=>{if(!abort.signal.aborted)setHistoryError(e instanceof Error?e.message:'Could not load task history.');});
+  return ()=>abort.abort();
+ },[staff,showHistory,historyPage,organisationId,token,revision,retry]);
+
  const [snapshot,setSnapshot]=useState<{key:string;data?:Queue;error?:string}|null>(null);
  const [operation,setOperation]=useState<{scope:string;id:string;error?:string}|null>(null);
  const scope=`${organisationId}:${productId}:${token}`;
@@ -77,6 +89,15 @@ export default function MyWorkPanel({staff=false,productId,organisationId,token,
  };
  return <div className="workspace-intelligence">
   <div className="toolbar"><div><div className="eyebrow">YOUR WORKSPACE / PERSONAL QUEUE</div><h2>My Work</h2><p>{staff?'Open your assigned tasks, update progress and submit for review.':'Open your assigned work, review approvals and follow up on updates from one place.'}</p></div><div className="row-actions"><button type="button" className="secondary" onClick={()=>onNavigate('Conversations')}>Conversations</button><button type="button" className="secondary" onClick={refresh} disabled={loading}>{loading?'Refreshing…':'Refresh'}</button>{!staff&&<details className="task-extra"><summary>More</summary><button type="button" className="text-button" onClick={()=>onNavigate('Personal Tracking')}>Personal trackers</button></details>}</div></div>
+  {staff&&<div className="row-actions" aria-label="Staff work views"><button type="button" className={!showHistory?'primary':'secondary'} aria-pressed={!showHistory} onClick={()=>setShowHistory(false)}>Active work</button>
+   <button type="button" className={showHistory?'primary':'secondary'} aria-pressed={showHistory} onClick={()=>setShowHistory(true)}>Work done</button></div>}
+  {staff&&showHistory?<section className="panel"><div className="panel-head"><div><h3>Work done</h3><p>{history?history.total+' completed in this workspace. ':''}Open any task to view its submission and review history.</p></div></div>
+    {historyError?<p role="alert">{historyError}</p>:!history?<p role="status">Loading task history…</p>:<>
+     <div className="compact-list">{history.rows.map(task=><button type="button" key={task.id} className="compact-item linked-task" onClick={()=>onNavigate('Action items',task.id,task.productId)}><span className="work-item-copy"><b>{task.title}</b><small>{task.projectName}</small></span><span>Completed</span></button>)}</div>
+     {!history.rows.length&&<p>No completed tasks yet.</p>}
+     {(historyPage>1||history.hasMore)&&<div className="row-actions"><button type="button" disabled={historyPage===1} onClick={()=>setHistoryPage(v=>v-1)}>Previous</button><button type="button" disabled={!history.hasMore} onClick={()=>setHistoryPage(v=>v+1)}>Next</button></div>}
+    </>}
+   </section>:<>
   {(error||operationError)&&<div className="alert error" role="alert"><span>{error||operationError}</span>{error&&<button type="button" className="secondary" onClick={refresh}>Try again</button>}</div>}
   {loading&&<p role="status">Loading your work…</p>}
   {data&&<>
@@ -100,6 +121,7 @@ export default function MyWorkPanel({staff=false,productId,organisationId,token,
    {!staff&&<section className="panel" id="my-work-follow-ups"><div className="panel-head"><div><h3>Personal follow-ups</h3><p>Scheduled follow-ups from trackers and individual actions you can access.</p></div><button type="button" className="text-button" onClick={()=>onNavigate('Personal Tracking')}>Open personal tracking →</button></div><div className="compact-list">{data.followUps.map(action=><button type="button" className="compact-item linked-task" key={action.id} onClick={()=>onNavigate('Personal Tracking',action.id,action.productId,action.tracker.id)}><span className={`priority-dot ${action.priority.toLowerCase()}`}/><span className="work-item-copy"><b>{action.title}</b><small>{action.tracker.title} · Follow up {date(action.followUpAt)} · {action.due?'Due now · ':''}{label(action.status)}</small></span><span aria-hidden="true">→</span></button>)}{!data.followUps.length&&<p className="empty-line">{data.pagination.followUps.total?'No follow-ups on this page.':'No personal follow-ups are scheduled.'}</p>}</div><Pages name="personal follow-ups" value={data.pagination.followUps} onPage={value=>page('followUps',value)}/></section>}
    <section className="panel" id="my-work-notifications"><div className="panel-head"><div><h3>Unread updates</h3><p>Open the related record or mark an update as read.</p></div><button type="button" className="text-button" onClick={()=>onNavigate('Notifications')}>Open notifications →</button></div><div className="compact-list">{data.notifications.map(notification=><div className="compact-item" key={notification.id}><span className="priority-dot high"/><div className="work-item-copy"><b>{notification.title}</b><small>{notification.body} · {new Date(notification.createdAt).toLocaleString()}</small></div><div className="row-actions">{notification.entityType&&workTabForEntity(notification.entityType)&&<button type="button" className="text-button" disabled={!!busy} onClick={()=>markRead(notification.id,true)}>{busy===notification.id?'Opening…':'Open related record'}</button>}<button type="button" className="text-button" disabled={!!busy} onClick={()=>markRead(notification.id)}>Mark read</button></div></div>)}{!data.notifications.length&&<p className="empty-line">{data.pagination.notifications.total?'No updates on this page.':"You're up to date. No unread notifications."}</p>}</div><Pages name="unread updates" value={data.pagination.notifications} onPage={value=>page('notifications',value)}/></section>
    <p className="muted work-footnote">Updates open the original record—no duplicate tasks or separate activity copies.</p>
+  </>}
   </>}
  </div>;
 }

@@ -1,10 +1,10 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { api, json } from '@/lib/api';
+import { api, apiDownload, json } from '@/lib/api';
 import TaskReviewContext from './TaskReviewContext';
 
 type AssignedTask = { id: string; title: string; status: string; pendingReview: boolean };
-type PendingReview = { id: string; targetId: string; title: string; requesterUserId: string; createdAt: string; rationale?: string | null };
+type PendingReview = { id: string; targetId: string; title: string; requesterUserId: string; createdAt: string; rationale?: string | null; submittedDocument?: {id:string;fileName:string}|null };
 type ReviewList = { enabled: boolean; manager?: boolean; assigned: AssignedTask[]; pending: PendingReview[] };
 type Overview = {
   blocked: { id: string; title: string }[];
@@ -123,7 +123,8 @@ export default function TaskReviewPanel({
           onCancel={event => { event.preventDefault(); if (!busy) setReviewing(null); }}>
           <div className="stack">
             <header><p className="eyebrow">Task completion review</p><h2 id="task-review-title">{activeReview.title}</h2></header>
-            <section className="panel"><h3>Staff submission</h3>{activeReview.rationale && <ReviewSubmission rationale={activeReview.rationale}/>}</section>
+            <section className="panel"><h3>Staff submission</h3>{activeReview.rationale && <ReviewSubmission rationale={activeReview.rationale}/>}
+            {activeReview.submittedDocument&&<button type="button" className="text-button" onClick={()=>{const doc=activeReview.submittedDocument!;void apiDownload(`/products/${productId}/documents/${doc.id}/download`,organisationId,token,doc.fileName).catch(()=>setError('Could not download the submission file.'));}}>Download {activeReview.submittedDocument.fileName}</button>}</section>
             <TaskReviewContext key={activeReview.targetId} taskId={activeReview.targetId} organisationId={organisationId} token={token} inReview/>
             {error && <p role="alert" className="alert error">{error}</p>}
             <div className="stack">

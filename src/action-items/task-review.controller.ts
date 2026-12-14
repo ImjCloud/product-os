@@ -1,5 +1,7 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { MAX_FILE_SIZE, fileData, type DocumentFile } from '../project-documents/project-documents.controller';
 import { z } from 'zod';
 import { PrismaService } from '../database/prisma.service';
 import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.guard';
@@ -38,7 +40,7 @@ export class TaskReviewController {
       }),
       this.prisma.approvalRequest.findMany({
         where: { organisationId, productId, targetType: TASK_REVIEW, status: 'PENDING', ...(manager ? {} : { requesterUserId: userId }) },
-        select: { id: true, targetId: true, title: true, requesterUserId: true, createdAt: true, rationale: true },
+        select: { id: true, targetId: true, title: true, requesterUserId: true, createdAt: true, rationale: true, submittedDocument: { select: { id:true, fileName:true } } },
         orderBy: { createdAt: 'asc' },
         take: 100,
       }),
@@ -107,7 +109,8 @@ export class TaskReviewController {
   }
 
   @Post('action-items/:taskId/submit-review')
-  async submit(@Req() req: AuthenticatedRequest, @Param('taskId') taskId: string, @Body() body: unknown) {
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize:MAX_FILE_SIZE, files:1, fields:2 } }))
+  async submit(@Req() req: AuthenticatedRequest, @Param('taskId') taskId: string, @Body() body: unknown, @UploadedFile() upload?: DocumentFile) {
     assertCanWrite(req);
     const parsed = submitSchema.safeParse(body || {});
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
@@ -140,12 +143,23 @@ export class TaskReviewController {
       }
       const summary = parsed.data.note || 'Task completion submitted for review.';
       const rationale = parsed.data.evidenceUrl ? summary + '\n\nEvidence link: ' + parsed.data.evidenceUrl : summary;
+      let submittedDocumentId: string | undefined;
+      if (upload) {
+        const file = fileData(upload);
+        const documentScope = { organisationId, productId:located.productId };
+        const existing = await tx.projectDocument.findFirst({where:{...documentScope,fileHash:file.fileHash},select:{id:true}});
+        const document = existing ?? await tx.projectDocument.create({data:{...documentScope,...file,uploadedById:userId,
+          title:('Task evidence: '+task.title).slice(0,180),documentType:'OTHER'},select:{id:true}});
+        submittedDocumentId=document.id;
+        if(!existing)await tx.auditLog.create({data:{organisationId,actorUserId:userId,entityType:'ProjectDocument',entityId:document.id,
+          action:'UPLOADED',after:{projectId:located.productId,taskId,fileName:file.fileName,version:1}}});
+      }
       const row = await tx.approvalRequest.create({ data: {
         organisationId, productId: located.productId, targetType: TASK_REVIEW, targetId: taskId,
         title: task.title, rationale,
-        requesterUserId: userId, approverUserId: project.projectManagerId,
+        requesterUserId: userId, approverUserId: project.projectManagerId, submittedDocumentId,
       } });
-      await tx.auditLog.create({ data: { organisationId, actorUserId: userId, entityType: 'ApprovalRequest', entityId: row.id, action: 'TASK_SUBMITTED', after: { taskId, projectId: located.productId } } });
+      await tx.auditLog.create({ data: { organisationId, actorUserId: userId, entityType: 'ApprovalRequest', entityId: row.id, action: 'TASK_SUBMITTED', after: { taskId, projectId: located.productId, ...(submittedDocumentId?{submittedDocumentId}:{}) } } });
       await tx.notification.create({ data: {
         organisationId, userId: project.projectManagerId, type: 'TASK_REVIEW_REQUESTED',
         title: 'Task completion awaiting your review', body: task.title, entityType: 'ActionItem', entityId: taskId,

@@ -1,16 +1,16 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
-import { api, json } from '@/lib/api';
+import { api, apiDownload, apiUpload, json } from '@/lib/api';
 
 type VersionReview = {
-  id: string; status: string; version: number; rationale: string | null; decisionNote: string | null; createdAt: string; decidedAt: string | null;
+  id: string; status: string; version: number; rationale: string | null; decisionNote: string | null; createdAt: string; decidedAt: string | null; submittedDocument?:{fileName:string}|null;
 };
 type Detail = {
   id: string; title: string; status: string; description: string; dueAt: string | null; projectName: string; hasReviewer: boolean; needsResume: boolean;
   requirement: { title: string; problem: string; userStory: string; acceptance: string } | null;
   review: { status: string; decisionNote: string | null } | null;
-  taskVersion?: number; versionHistory?: VersionReview[];
+  taskVersion?: number; versionHistory?: VersionReview[]; assignedAt?:string|null;
 };
 const label = (value: string) => ({ TODO: 'To do', IN_PROGRESS: 'In progress', BLOCKED: 'Blocked', DONE: 'Done' }[value] || value);
 const message = (error: unknown) => error instanceof Error ? error.message : 'The assigned task is unavailable.';
@@ -35,11 +35,16 @@ export default function AssignedTaskDialog({ taskId, organisationId, token, canW
     return () => controller.abort();
   }, [path, organisationId, token]);
 
-  async function update(suffix: string, method: string, body: unknown, success: string) {
+  async function update(suffix: string, method: string, body: unknown, success: string, file?:File) {
     if (busy || !canWrite) return;
     setBusy(true); setError(''); setNotice('');
     try {
-      await api(path + suffix, json(method, body), organisationId, token);
+      if(file){
+        const payload=new FormData();
+        for(const [key,value] of Object.entries(body as Record<string,string>))payload.set(key,value);
+        payload.set('file',file);
+        await apiUpload(path+suffix,payload,organisationId,token);
+      }else await api(path + suffix, json(method, body), organisationId, token);
       setDetail(await api<Detail>(path + '/assigned-detail', {}, organisationId, token));
       setNotice(success); setMode(null); onChanged();
     } catch (cause) { setError(message(cause)); }
@@ -59,6 +64,7 @@ export default function AssignedTaskDialog({ taskId, organisationId, token, canW
       {notice && <p role="status" className="alert success">{notice}</p>}
       {!detail && !error && <p role="status">Loading your task…</p>}
       {detail && <>
+        {detail.assignedAt&&<p><strong>Assigned:</strong> {new Date(detail.assignedAt).toLocaleString()}</p>}
         {detail.review?.status === 'REJECTED' && detail.review.decisionNote && <p className="alert"><strong>Returned for changes:</strong> {detail.review.decisionNote}</p>}
         <section>
           <h3>Task instructions</h3>
@@ -78,8 +84,8 @@ export default function AssignedTaskDialog({ taskId, organisationId, token, canW
           <ol className="stack">
             {detail.versionHistory.map(review => <li key={review.id}>
               <strong>Version {review.version} · {review.status === 'REJECTED' ? 'Returned' : review.status === 'APPROVED' ? 'Approved' : 'Awaiting review'}</strong>
-              <p>Submitted {new Date(review.createdAt).toLocaleString()}</p>
-              {review.rationale && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{review.rationale}</p>}
+              <p>Submitted {new Date(review.createdAt).toLocaleString()}{review.decidedAt? ' · Reviewed '+new Date(review.decidedAt).toLocaleString():''}</p>
+              {review.submittedDocument&&<p><button type="button" className="text-button" onClick={()=>void apiDownload(path+'/submission-file/'+review.id,organisationId,token,review.submittedDocument!.fileName).catch(()=>setError('Could not download this submission file.'))}>Download {review.submittedDocument.fileName}</button></p>}{review.rationale && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{review.rationale}</p>}
               {review.decisionNote && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}><strong>Manager’s note:</strong> {review.decisionNote}</p>}
             </li>)}
           </ol>
@@ -99,13 +105,17 @@ export default function AssignedTaskDialog({ taskId, organisationId, token, canW
             event.preventDefault();
             const data = new FormData(event.currentTarget);
             const note = String(data.get('note') || '').trim(), evidenceUrl = String(data.get('evidenceUrl') || '').trim();
+            const picked = data.get('file');
+            const file = mode==='review'&&picked instanceof File&&picked.name ? picked : undefined;
+            if(file && (!file.size || file.size>4*1024*1024)){setError('Choose one supported file up to 4 MB.');return;}
             if (note.length < 3) { setError(mode === 'review' ? 'Tell your reviewer what you completed or changed.' : 'Describe what is blocking you.'); return; }
             void update(mode === 'review' ? '/submit-review' : '/escalate-blocker', 'POST',
               { note, ...(mode === 'review' && evidenceUrl ? { evidenceUrl } : {}) },
-              mode === 'review' ? 'Submitted to your project manager.' : 'Blocker sent to your project manager.');
+              mode === 'review' ? 'Submitted to your project manager.' : 'Blocker sent to your project manager.',file);
           }}>
             <label>{mode === 'review' ? 'What did you complete or change?' : 'What is blocking you?'}
               <textarea name="note" rows={3} maxLength={2000} required minLength={3} disabled={busy}/></label>
+            {mode === 'review' && <label>Attach evidence file (optional)<input name="file" type="file" accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg" disabled={busy}/><small>PDF, DOCX, XLSX, PNG or JPEG, up to 4 MB.</small></label>}
             {mode === 'review' && <label>Evidence link (optional)<input name="evidenceUrl" type="url" maxLength={1000} disabled={busy} placeholder="https://"/></label>}
             <div className="row-actions"><button className="primary" disabled={busy}>{busy ? 'Sending…' : 'Send to project manager'}</button>
               <button type="button" className="secondary" onClick={() => setMode(null)} disabled={busy}>Cancel</button></div>

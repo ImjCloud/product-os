@@ -904,6 +904,7 @@ model ProjectDocument {
   @@unique([productId, fileHash])
   @@unique([rootId, version])
   @@index([organisationId, productId, createdAt])
+  taskReviews ApprovalRequest[] @relation("TaskReviewDocument")
 }
 
 model DocumentImport {
@@ -1387,6 +1388,9 @@ model ApprovalRequest {
   product         Product               @relation(fields: [productId], references: [id], onDelete: Cascade)
   requester       User?                 @relation("ApprovalRequester", fields: [requesterUserId], references: [id], onDelete: SetNull)
   approver        User?                 @relation("ApprovalApprover", fields: [approverUserId], references: [id], onDelete: SetNull)
+
+  submittedDocumentId String?
+  submittedDocument ProjectDocument? @relation("TaskReviewDocument", fields: [submittedDocumentId], references: [id], onDelete: SetNull)
 
   @@index([organisationId, productId, status, dueAt])
   @@index([approverUserId, status, createdAt])
