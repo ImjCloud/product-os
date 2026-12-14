@@ -266,7 +266,8 @@ export default function Workspace(){
   const tools:Tab[]=group.label==='Delivery'?['UAT management','Evidence Centre',...(isAnalyst?['Document Intelligence' as Tab]:[])]
     : isAnalyst&&group.label==='Requirements'?['Analysis registers','Requirements quality']
     : isAnalyst&&group.label==='My Work'?['Personal Tracking']
-    : isAnalyst&&group.label==='Settings'?['Audit','Migration']:[];
+    : isAnalyst&&group.label==='Settings'?['Audit','Migration']
+    : isAnalyst&&group.label==='Home'?['Stakeholder & portfolio']:[];
   return [{...group,items:[...group.items,...tools]}];
  }):navGroups;
  useEffect(()=>{const group=workspaceNavGroups.find(g=>g.items.includes(tab));if(group)setExpandedGroup(group.label);setMobileNavOpen(false);},[tab,orgId,productId,isManager,isAnalyst]);
