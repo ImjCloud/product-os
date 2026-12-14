@@ -188,6 +188,14 @@ try {
     ok((await call(t + '/review', manager, company, method('PATCH', { decision: 'APPROVED', note: 'Accepted the example.' }))).status, 200, 'manager approves revision');
     const afterApproval = (await call(t + '/assigned-detail', staff, company)).data;
     ok(afterApproval.taskVersion, 2, 'approval closes current version without creating another');
+    ok((await call(t, manager, company, method('PATCH', { status: 'IN_PROGRESS' }))).status, 403, 'manager cannot reopen completed project task');
+    ok((await call(p + '/action-items/bulk-update', manager, company, method('POST', { ids:[task.id], status:'BLOCKED' }))).status, 400, 'bulk updates cannot reopen completed project tasks');
+    const managerDetails = await call(t + '/manager-detail', manager, company);
+    ok(managerDetails.status, 200, 'assigned manager can open historical task details');
+    ok(managerDetails.data.reviews[0].status, 'APPROVED', 'read-only detail includes the approval');
+    ok(managerDetails.data.reviews[1].rationale.includes('https://example.test/receipt-evidence'), true, 'first version evidence is retained');
+    ok((await call(t + '/manager-detail', staff, company)).status, 403, 'staff cannot open manager task detail');
+
     ok(afterApproval.versionHistory.map(r => [r.version, r.status]), [[2,'APPROVED'],[1,'REJECTED']], 'approved version and original return both remain visible');
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });

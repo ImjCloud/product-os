@@ -137,3 +137,7 @@
   .executive-decision-panels { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
 @media print { .executive-rail { display: none; } .executive-shell { display: block; } }
+
+.completed-tasks { margin-top: 1.5rem; }
+
+.task-review-queue { max-height: 21rem; overflow-y: auto; }

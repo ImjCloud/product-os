@@ -275,6 +275,7 @@ export class WorkbookController {
     for (const entry of plan.actionPoints) {
       if (entry.operation === 'unchanged') { actionIds.set(entry.reference, entry.before!.id); continue; }
       const data = { ...entry.data, requirementId: entry.requirementReference ? requirementIds.get(entry.requirementReference)! : null };
+      if (entry.before?.visibility === 'SHARED' && entry.before.status === 'DONE' && data.status !== 'DONE') throw new BadRequestException('Completed project tasks cannot be reopened by importing a workbook.');
       const result = entry.before
         ? await db.actionItem.update({ where: { id: entry.before.id }, data })
         : await db.actionItem.create({ data: { ...data, organisationId, productId, createdById: userId } });

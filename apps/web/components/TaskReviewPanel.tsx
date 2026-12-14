@@ -1,6 +1,7 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, json } from '@/lib/api';
+import TaskReviewContext from './TaskReviewContext';
 
 type AssignedTask = { id: string; title: string; status: string; pendingReview: boolean };
 type PendingReview = { id: string; targetId: string; title: string; requesterUserId: string; createdAt: string; rationale?: string | null };
@@ -12,7 +13,7 @@ type Overview = {
   openBlocker: (id: string) => void;
 };
 
-function ReviewSubmission({ rationale }: { rationale: string }) {
+export function ReviewSubmission({ rationale }: { rationale: string }) {
   const match = rationale.match(/\n\nEvidence link: (https?:[^\s]+)$/i);
   let evidence: URL | undefined;
   try {
@@ -37,6 +38,15 @@ export default function TaskReviewPanel({
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [escalating, setEscalating] = useState<string | null>(null);
   const [note, setNote] = useState('');
+  const reviewDialog = useRef<HTMLDialogElement>(null);
+  const activeReview = data?.manager ? data.pending.find(row => row.targetId === reviewing) : undefined;
+  useEffect(() => {
+    if (!activeReview) return;
+    const dialog = reviewDialog.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => { if (dialog?.open) dialog.close(); };
+  }, [activeReview]);
+
   useEffect(() => {
     const controller = new AbortController();
     setData(null); setError(''); setReviewing(null); setEscalating(null); setNote('');
@@ -105,18 +115,29 @@ export default function TaskReviewPanel({
     {!data ? <p className="muted">Loading task review…</p> : <>
       {data.manager ? <>
         <p className="muted small-text">{pending.length ? `${pending.length} task(s) awaiting your decision.` : 'No task completion is awaiting review.'}</p>
-        <div className="compact-list">{pending.map(review => <div className="compact-item" key={review.id}>
-          <div className="work-item-copy"><b>{review.title}</b><small>Completion submitted for review</small>
-            {reviewing === review.targetId && <>{review.rationale && <ReviewSubmission rationale={review.rationale}/>}<label>Review note<textarea autoFocus={focusReviewId === review.targetId} value={note} minLength={3} maxLength={3000} required onChange={event => setNote(event.target.value)} placeholder="Approval confirmation or changes required" /></label></>}
-          </div>
-          <div className="row-actions">
-            {reviewing !== review.targetId
-              ? <button type="button" className="secondary small" onClick={() => { setReviewing(review.targetId); setNote(''); }}>Review</button>
-              : <><button type="button" className="primary small" disabled={!canWrite || busy || note.trim().length < 3} onClick={() => void act(`/action-items/${review.targetId}/review`, 'PATCH', { decision: 'APPROVED', note })}>Approve</button>
-                <button type="button" className="secondary small" disabled={!canWrite || busy || note.trim().length < 3} onClick={() => void act(`/action-items/${review.targetId}/review`, 'PATCH', { decision: 'RETURNED', note })}>Return</button>
-                <button type="button" className="text-button" disabled={busy} onClick={() => setReviewing(null)}>Cancel</button></>}
-          </div>
+        <div className="compact-list task-review-queue">{pending.map(review => <div className="compact-item" key={review.id}>
+          <div className="work-item-copy"><b>{review.title}</b><small>Completion submitted for review</small></div>
+          <button type="button" className="secondary small" onClick={() => { setReviewing(review.targetId); setNote(''); }}>Review</button>
         </div>)}</div>
+        {activeReview && <dialog ref={reviewDialog} className="studio-dialog studio-dialog-wide" aria-labelledby="task-review-title"
+          onCancel={event => { event.preventDefault(); if (!busy) setReviewing(null); }}>
+          <div className="stack">
+            <header><p className="eyebrow">Task completion review</p><h2 id="task-review-title">{activeReview.title}</h2></header>
+            <section className="panel"><h3>Staff submission</h3>{activeReview.rationale && <ReviewSubmission rationale={activeReview.rationale}/>}</section>
+            <TaskReviewContext key={activeReview.targetId} taskId={activeReview.targetId} organisationId={organisationId} token={token} inReview/>
+            {error && <p role="alert" className="alert error">{error}</p>}
+            <div className="stack">
+              <label htmlFor="manager-task-review-note">Review note</label>
+              <textarea id="manager-task-review-note" autoFocus rows={4} value={note} minLength={3} maxLength={3000} required
+                onChange={event => setNote(event.target.value)} placeholder="Confirm approval or explain what needs to change." />
+            </div>
+            <div className="row-actions">
+              <button type="button" className="primary" disabled={!canWrite || busy || note.trim().length < 3} onClick={() => void act(`/action-items/${activeReview.targetId}/review`, 'PATCH', { decision: 'APPROVED', note })}>Approve</button>
+              <button type="button" className="secondary" disabled={!canWrite || busy || note.trim().length < 3} onClick={() => void act(`/action-items/${activeReview.targetId}/review`, 'PATCH', { decision: 'RETURNED', note })}>Return</button>
+              <button type="button" className="text-button" disabled={busy} onClick={() => setReviewing(null)}>Cancel</button>
+            </div>
+          </div>
+        </dialog>}
       </> : <>
         <div className="compact-list">{assigned.filter(task => task.status !== 'DONE').map(task => <div key={task.id} className="compact-item">
           <div className="work-item-copy"><b>{task.title}</b><small>{task.pendingReview ? 'Awaiting project manager review' : task.status.replaceAll('_', ' ').toLowerCase()}</small></div>

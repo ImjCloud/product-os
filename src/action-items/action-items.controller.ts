@@ -33,6 +33,7 @@ export class ActionItemsController {
       const where = { id: { in: ids }, organisationId: org, productId, OR: [{ visibility: 'SHARED' as const }, { createdById: userId }] };
       const rows = await tx.actionItem.findMany({ where, select: { id: true, status: true, visibility: true, requirementId: true } });
       if (rows.length !== ids.length) throw new BadRequestException('Every action item must belong to this product and organisation.');
+      if (status !== 'DONE' && rows.some(row => row.visibility === 'SHARED' && row.status === 'DONE')) throw new BadRequestException('Completed project tasks cannot be reopened.');
       if (rows.some(row => row.visibility === 'SHARED')) {
         const project = await tx.product.findFirst({ where: { id: productId, organisationId: org }, select: { projectManagerId: true } });
         if (project?.projectManagerId) {
@@ -115,6 +116,40 @@ export class ActionItemsController {
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
+  @Get('action-items/:actionItemId/manager-detail')
+  @Header('Cache-Control', 'private, no-store')
+  async managerDetail(@Req() req: AuthenticatedRequest, @Param('actionItemId') id: string) {
+    const { organisationId, userId, businessRole } = req.organisationMembership!;
+    if (businessRole !== 'PROJECT_MANAGER') throw new ForbiddenException('Only the assigned project manager can view task review details.');
+    return this.prisma.$transaction(async tx => {
+      const task = await tx.actionItem.findFirst({
+        where: { id, organisationId, visibility: 'SHARED', product: { organisationId, archivedAt: null, projectManagerId: userId } },
+        select: { title: true, status: true, description: true, productId: true, assigneeId: true, assigneeLabel: true,
+          assignee: { select: { name: true, email: true } },
+          requirement: { select: { title: true, problem: true, userStory: true, acceptance: true, organisationId: true, productId: true } } },
+      });
+      if (!task) throw new NotFoundException('Project task not found.');
+      const scope = { organisationId, productId: task.productId };
+      const [audits, reviews, comments] = await Promise.all([
+        tx.auditLog.findMany({ where: { organisationId, entityType: 'ActionItem', entityId: id, action: { in: ['CREATED','UPDATED','WORKBOOK_CREATED','WORKBOOK_UPDATED'] } },
+          select: { before: true, after: true, createdAt: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }),
+        tx.approvalRequest.findMany({ where: { ...scope, targetType: 'TASK_COMPLETION', targetId: id }, orderBy: [{createdAt:'asc'},{id:'asc'}],
+          select: { id:true, status:true, rationale:true, createdAt:true, decidedAt:true, decisionNote:true } }),
+        tx.actionItemComment.findMany({ where: { organisationId, actionItemId: id }, orderBy: [{ createdAt:'desc' },{id:'desc'}],
+          select: { id:true, body:true, createdAt:true, occurredAt:true, sourceAuthor:true, author:{select:{name:true,email:true}} } }),
+      ]);
+      const assigneeAt = (value: Prisma.JsonValue | null) => value && typeof value === 'object' && !Array.isArray(value) ? value.assigneeId : undefined;
+      const assignment = task.assigneeId ? audits.find(event => assigneeAt(event.after) === task.assigneeId && assigneeAt(event.before) !== task.assigneeId) : undefined;
+      const versions = numberTaskReviews(reviews);
+      const reqt = task.requirement;
+      return { title:task.title, status:task.status, description:task.description,
+        assignee:task.assignee?.name || task.assignee?.email || task.assigneeLabel || null, assignedAt:assignment?.createdAt ?? null,
+        taskVersion:versions.current, reviews:reviews.map(review => ({ ...review, version:versions.byReviewId.get(review.id)! })).reverse(), comments,
+        requirement:reqt?.organisationId===organisationId && reqt.productId===task.productId
+          ? {title:reqt.title, problem:reqt.problem, userStory:reqt.userStory, acceptance:reqt.acceptance} : null };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
   @Patch('action-items/:actionItemId')
   async update(@Req() req: AuthenticatedRequest, @Param('actionItemId') id: string, @Body() body: unknown) {
     assertCanWrite(req);
@@ -134,7 +169,7 @@ export class ActionItemsController {
       // Reread after taking the lock: another member may have changed status, links or visibility.
       const before = await tx.actionItem.findFirst({ where });
       if (!before) throw new NotFoundException('Action item not found.');
-      if (staff && before.status === 'DONE') throw new ForbiddenException('Only the project manager can reopen a completed task.');
+      if (before.visibility === 'SHARED' && before.status === 'DONE' && d.status && d.status !== 'DONE') throw new ForbiddenException('Completed project tasks cannot be reopened.');
       const project = await tx.product.findFirst({ where: { id: before.productId, organisationId: org }, select: { projectManagerId: true } });
       if (project?.projectManagerId && (before.visibility === 'SHARED' || d.visibility === 'SHARED')) {
         const pending = await tx.approvalRequest.findFirst({ where: { organisationId: org, productId: before.productId, targetType: 'TASK_COMPLETION', targetId: id, status: 'PENDING' }, select: { id: true } });
@@ -144,7 +179,6 @@ export class ActionItemsController {
         if (project.projectManagerId !== userId) {
           if (before.assigneeId !== userId) throw new ForbiddenException('Only assigned staff can update progress on a managed task.');
           if (Object.keys(d).some(field => !['status','followUpAt'].includes(field))) throw new ForbiddenException('Only the project manager can change task details, assignment or links.');
-          if (before.status === 'DONE' && d.status && d.status !== 'DONE') throw new ForbiddenException('Only the project manager can reopen approved tasks.');
         }
       }
       const next = { ...before, ...d };

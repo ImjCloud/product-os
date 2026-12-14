@@ -1,0 +1,42 @@
+'use client';
+import { useEffect, useState } from 'react';
+import { api } from '@/lib/api';
+
+type Review = { id:string; version:number; status:string; rationale:string|null; createdAt:string; decidedAt:string|null; decisionNote:string|null };
+type Comment = { id:string; body:string; author:{name:string|null;email:string}; createdAt:string; occurredAt:string|null; sourceAuthor:string|null };
+type Context = { title:string; description:string; status:string; taskVersion:number; assignee:string|null; assignedAt:string|null;
+  requirement:{title:string;problem:string;userStory:string;acceptance:string}|null; reviews:Review[]; comments:Comment[] };
+const time = (value:string) => new Date(value).toLocaleString();
+const label = (value:string) => ({TODO:'Pending',IN_PROGRESS:'In progress',BLOCKED:'Blocked',DONE:'Completed'}[value] || value);
+const state = (value:string) => ({PENDING:'Awaiting review',APPROVED:'Approved',REJECTED:'Returned'}[value] || value);
+
+function Submission({text}:{text:string}){
+ const parts=text.match(/^([\s\S]*)\n\nEvidence link: (https?:[^\s]+)$/i);
+ let url:URL|undefined;
+ try { if(parts){const x=new URL(parts[2]); if(['http:','https:'].includes(x.protocol)&&!x.username&&!x.password)url=x;} } catch {}
+ return <><p className="comment-body">{url&&parts?parts[1]:text}</p>{url&&<a href={url.href} target="_blank" rel="noopener noreferrer">Open submitted evidence</a>}</>;
+}
+export default function TaskReviewContext({taskId,organisationId,token,inReview=false}:{taskId:string;organisationId:string;token:string;inReview?:boolean}){
+ const [data,setData]=useState<Context|null>(null);
+ const [error,setError]=useState('');
+ useEffect(()=>{const abort=new AbortController();api<Context>(`/action-items/${taskId}/manager-detail`,{signal:abort.signal},organisationId,token).then(x=>{if(!abort.signal.aborted)setData(x)}).catch(()=>{if(!abort.signal.aborted)setError('Task details could not be loaded.')});return ()=>abort.abort()},[taskId,organisationId,token]);
+ if(error)return <p role="alert">{error}</p>;
+ if(!data)return <p role="status">Loading task details…</p>;
+ return <div className="stack">
+  {!inReview&&<header><h3>{data.title}</h3><p>{label(data.status)} · Version {data.taskVersion}</p></header>}
+  <section><h3>Assignment</h3><p><strong>Assigned to:</strong> {data.assignee||'Unassigned'}</p>
+   <p><strong>Assigned on:</strong> {data.assignedAt?time(data.assignedAt):'Not recorded'}</p>
+   {data.description&&<p className="comment-body">{data.description}</p>}
+  </section>
+  <section><h3>Linked requirement</h3>{data.requirement?<><p><strong>{data.requirement.title}</strong></p>
+   {data.requirement.acceptance&&<p className="comment-body">{data.requirement.acceptance}</p>}</>:<p>No requirement linked.</p>}</section>
+  {!inReview&&<section><h3>Submission and review history</h3>{data.reviews.length?<ol className="stack">{data.reviews.map(r=><li key={r.id}>
+   <strong>Version {r.version} · {state(r.status)}</strong><p>Submitted {time(r.createdAt)}{r.decidedAt?` · Decided ${time(r.decidedAt)}`:''}</p>
+   {r.rationale&&<Submission text={r.rationale}/>}
+   {r.decisionNote&&<p className="comment-body"><strong>Manager note:</strong> {r.decisionNote}</p>}
+  </li>)}</ol>:<p>No submissions yet.</p>}</section>}
+  {!!data.comments.length&&<details><summary>Task comments ({data.comments.length})</summary><ul>{data.comments.map(c=><li key={c.id}>
+   <strong>{c.sourceAuthor||c.author.name||c.author.email}</strong> · {time(c.occurredAt||c.createdAt)}<p className="comment-body">{c.body}</p>
+  </li>)}</ul></details>}
+ </div>;
+}
