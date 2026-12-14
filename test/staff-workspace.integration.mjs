@@ -85,6 +85,8 @@ try {
   ok(owned.status, 200, JSON.stringify(owned.data));
   ok(owned.data.requirement, { title: requirement.title, problem: requirement.problem, userStory: '', acceptance: requirement.acceptance }, 'only assigned requirement context');
   ok(owned.cache, 'private, no-store', 'staff details are not cacheable');
+  ok(owned.data.taskVersion, 1, 'new assignment starts at version 1');
+  ok(owned.data.versionHistory, [], 'new assignment has no prior submissions');
   ok((await call('/action-items/' + standalone.id + '/assigned-detail', staff, company)).data.requirement, null, 'standalone tasks still usable');
   ok((await call('/action-items/' + otherTask.id + '/assigned-detail', staff, company)).status, 404, 'another person’s task cannot be read');
   ok((await call(t, staff, company, method('PATCH', { title: 'Unapproved edit' }))).status, 403, 'cannot edit task instructions');
@@ -167,6 +169,10 @@ try {
     await page.getByRole('button', { name: 'Refresh', exact: true }).click();
     await page.getByRole('button', { name: 'Open returned task' }).click();
     await dialog.getByText('Attach an example receipt.').waitFor();
+    await dialog.getByText(/In progress · Version 2/).waitFor();
+    await dialog.getByText('Task version history', { exact: true }).click();
+    await dialog.getByText('Version 1 · Returned', { exact: true }).waitFor();
+    await dialog.getByText(/Evidence link: https:\/\/example.test\/receipt-evidence/).waitFor();
     ok(await dialog.getByRole('button', { name: 'Submit for review' }).count(), 0, 'returned task shows no submit before continuing');
     ok((await call(t + '/submit-review', staff, company, method('POST', { note: 'Skipping the requested changes' }))).status, 400, 'server blocks resubmission until staff continue');
     await dialog.getByRole('button', { name: 'Continue work' }).click();
@@ -176,6 +182,13 @@ try {
     await dialog.getByRole('button', { name: 'Send to project manager', exact: true }).click();
     await dialog.getByText('Submitted to your project manager.', { exact: true }).waitFor();
     ok((await call(p + '/task-reviews', manager, company)).data.pending[0].rationale, 'Added an example receipt with the owner and next action.', 'updated note reaches manager without evidence when omitted');
+    const beforeApproval = (await call(t + '/assigned-detail', staff, company)).data;
+    ok(beforeApproval.taskVersion, 2, 'resubmission does not bump the task version');
+    ok(beforeApproval.versionHistory.map(r => [r.version, r.status]), [[2,'PENDING'],[1,'REJECTED']], 'both task submissions remain in version history');
+    ok((await call(t + '/review', manager, company, method('PATCH', { decision: 'APPROVED', note: 'Accepted the example.' }))).status, 200, 'manager approves revision');
+    const afterApproval = (await call(t + '/assigned-detail', staff, company)).data;
+    ok(afterApproval.taskVersion, 2, 'approval closes current version without creating another');
+    ok(afterApproval.versionHistory.map(r => [r.version, r.status]), [[2,'APPROVED'],[1,'REJECTED']], 'approved version and original return both remain visible');
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: /Standalone sample task/ }).click();

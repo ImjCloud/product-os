@@ -3,10 +3,14 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, json } from '@/lib/api';
 
+type VersionReview = {
+  id: string; status: string; version: number; rationale: string | null; decisionNote: string | null; createdAt: string; decidedAt: string | null;
+};
 type Detail = {
   id: string; title: string; status: string; description: string; dueAt: string | null; projectName: string; hasReviewer: boolean; needsResume: boolean;
   requirement: { title: string; problem: string; userStory: string; acceptance: string } | null;
   review: { status: string; decisionNote: string | null } | null;
+  taskVersion?: number; versionHistory?: VersionReview[];
 };
 const label = (value: string) => ({ TODO: 'To do', IN_PROGRESS: 'In progress', BLOCKED: 'Blocked', DONE: 'Done' }[value] || value);
 const message = (error: unknown) => error instanceof Error ? error.message : 'The assigned task is unavailable.';
@@ -48,7 +52,7 @@ export default function AssignedTaskDialog({ taskId, organisationId, token, canW
     <div className="stack">
       <div className="panel-head"><div>
         <h2 id={heading}>{detail?.title || 'Assigned task'}</h2>
-        {detail && <p>{detail.projectName} · {pending ? 'Awaiting review' : label(detail.status)}
+        {detail && <p>{detail.projectName} · {pending ? 'Awaiting review' : label(detail.status)}{detail.taskVersion ? ' · Version ' + detail.taskVersion : ''}
           {detail.dueAt && ' · Due ' + new Date(detail.dueAt).toLocaleDateString(undefined,{timeZone:'UTC'})}</p>}
       </div><button className="secondary" type="button" disabled={busy} onClick={onClose}>Close task</button></div>
       {error && <p role="alert" className="alert error">{error}</p>}
@@ -69,6 +73,17 @@ export default function AssignedTaskDialog({ taskId, organisationId, token, canW
                 <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{value}</p></div>)}
           </> : <p>This is a standalone task. Follow the instructions above.</p>}
         </section>
+        {!!detail.versionHistory?.length && <details>
+          <summary>Task version history</summary>
+          <ol className="stack">
+            {detail.versionHistory.map(review => <li key={review.id}>
+              <strong>Version {review.version} · {review.status === 'REJECTED' ? 'Returned' : review.status === 'APPROVED' ? 'Approved' : 'Awaiting review'}</strong>
+              <p>Submitted {new Date(review.createdAt).toLocaleString()}</p>
+              {review.rationale && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{review.rationale}</p>}
+              {review.decisionNote && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}><strong>Manager’s note:</strong> {review.decisionNote}</p>}
+            </li>)}
+          </ol>
+        </details>}
         {canWrite && detail.status !== 'DONE' && !pending && <>
           {!detail.hasReviewer && <p>A project manager must be assigned before you can request approval or report a blocker.</p>}
           <div className="row-actions">

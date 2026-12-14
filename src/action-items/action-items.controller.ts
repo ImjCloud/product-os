@@ -5,6 +5,7 @@ import { AuthenticatedRequest, OrganisationGuard } from '../auth/organisation.gu
 import { assertCanWrite } from '../auth/roles';
 import { createActionItemSchema, updateActionItemSchema } from './action-items.schemas';
 import { needsStaffResume, STAFF_WORK_STARTED } from './staff-review-progress';
+import { numberTaskReviews } from './task-versions';
 import { buildActionItemActivity } from './action-item-activity';
 import { createReleasesForCompletedRequirements, isCompletionTransition, lockProductForMutation } from '../releases/release-completion';
 import { assertActionReleaseScopeChange } from '../releases/release-work';
@@ -94,15 +95,23 @@ export class ActionItemsController {
           requirement: { select: { title: true, problem: true, userStory: true, acceptance: true, organisationId: true, productId: true } } },
       });
       if (!task) throw new NotFoundException('Assigned task not found.');
-      const review = await tx.approvalRequest.findFirst({
-        where: { organisationId, productId: task.productId, targetType: 'TASK_COMPLETION', targetId: id, requesterUserId: userId },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { status: true, decisionNote: true, decidedAt: true },
+      const scope = { organisationId, productId: task.productId, targetType: 'TASK_COMPLETION' as const, targetId: id };
+      const attempts = await tx.approvalRequest.findMany({
+        where: scope, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        select: { id: true, status: true },
       });
+      const ownReviews = await tx.approvalRequest.findMany({
+        where: { ...scope, requesterUserId: userId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: { id: true, status: true, rationale: true, decisionNote: true, createdAt: true, decidedAt: true },
+      });
+      const review = ownReviews[0] ?? null;
+      const versions = numberTaskReviews(attempts);
+      const versionHistory = ownReviews.map(row => ({ ...row, version: versions.byReviewId.get(row.id)! }));
       const { product, requirement, ...details } = task;
       const allowedRequirement = requirement?.organisationId === organisationId && requirement.productId === task.productId
         ? { title: requirement.title, problem: requirement.problem, userStory: requirement.userStory, acceptance: requirement.acceptance } : null;
       return { ...details, projectName: product.name, hasReviewer: !!product.projectManagerId,
-        requirement: allowedRequirement, review, needsResume: await needsStaffResume(tx, { organisationId, productId: task.productId, userId }, id, review) };
+        requirement: allowedRequirement, review, taskVersion: versions.current, versionHistory, needsResume: await needsStaffResume(tx, { organisationId, productId: task.productId, userId }, id, review) };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 

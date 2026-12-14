@@ -68,6 +68,7 @@
 .project-flow-step .ui-icon { width: 23px; height: 23px; padding: 4px; margin-right: 6px; }
 .executive-create-dialog, .studio-dialog, .modal, .workbook-dialog { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; color: var(--text); box-shadow: 0 24px 80px #182e244a; }
 .studio-dialog { width: min(32rem, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); overflow: auto; padding: clamp(16px, 4vw, 28px); }
+.studio-dialog textarea { resize: none; }
 .studio-dialog h2 { font: 400 30px/1.1 var(--font-display); margin: 0; }
 :is(.executive-create-dialog, .studio-dialog, .workbook-dialog)::backdrop, .modal-backdrop { background: #162a2099; }
 :is(.executive-create-dialog, .studio-dialog) :is(p, details) { margin-block: 6px; }
