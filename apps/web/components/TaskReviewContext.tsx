@@ -5,7 +5,7 @@ import { api, apiDownload } from '@/lib/api';
 type Review = { id:string; version:number; status:string; rationale:string|null; createdAt:string; decidedAt:string|null; decisionNote:string|null; approverUserId?:string|null; submittedDocument?:{id:string;fileName:string}|null };
 type Comment = { id:string; body:string; author:{name:string|null;email:string}; createdAt:string; occurredAt:string|null; sourceAuthor:string|null };
 type Context = { title:string; productId:string; description:string; status:string; taskVersion:number; assignee:string|null; assignedAt:string|null;
-  requirement:{title:string;problem:string;userStory:string;acceptance:string}|null; reviews:Review[]; comments:Comment[] };
+  source?:{id:string;text:string}|null; requirement:{title:string;problem:string;userStory:string;acceptance:string}|null; reviews:Review[]; comments:Comment[] };
 const time = (value:string) => new Date(value).toLocaleString();
 const label = (value:string) => ({TODO:'Pending',IN_PROGRESS:'In progress',BLOCKED:'Blocked',DONE:'Completed'}[value] || value);
 const state = (value:string) => ({PENDING:'Awaiting review',APPROVED:'Approved',REJECTED:'Returned'}[value] || value);
@@ -16,7 +16,7 @@ function Submission({text}:{text:string}){
  try { if(parts){const x=new URL(parts[2]); if(['http:','https:'].includes(x.protocol)&&!x.username&&!x.password)url=x;} } catch {}
  return <><p className="comment-body">{url&&parts?parts[1]:text}</p>{url&&<a href={url.href} target="_blank" rel="noopener noreferrer">Open submitted evidence</a>}</>;
 }
-export default function TaskReviewContext({taskId,organisationId,token,inReview=false}:{taskId:string;organisationId:string;token:string;inReview?:boolean}){
+export default function TaskReviewContext({taskId,organisationId,token,inReview=false,onOpenFeedback}:{taskId:string;organisationId:string;token:string;inReview?:boolean;onOpenFeedback?:(id:string)=>void}){
  const [data,setData]=useState<Context|null>(null);
  const [error,setError]=useState('');
  useEffect(()=>{const abort=new AbortController();api<Context>(`/action-items/${taskId}/manager-detail`,{signal:abort.signal},organisationId,token).then(x=>{if(!abort.signal.aborted)setData(x)}).catch(()=>{if(!abort.signal.aborted)setError('Task details could not be loaded.')});return ()=>abort.abort()},[taskId,organisationId,token]);
@@ -28,6 +28,7 @@ export default function TaskReviewContext({taskId,organisationId,token,inReview=
    <p><strong>Assigned on:</strong> {data.assignedAt?time(data.assignedAt):'Not recorded'}</p>
    {data.description&&<p className="comment-body">{data.description}</p>}
   </section>
+  {data.source&&<section><h3>Client request or feedback</h3><p className="comment-body">{data.source.text}</p>{onOpenFeedback&&<button type="button" className="text-button" onClick={()=>onOpenFeedback(data.source!.id)}>Open client request</button>}</section>}
   <section><h3>Linked requirement</h3>{data.requirement?<><p><strong>{data.requirement.title}</strong></p>
    {data.requirement.acceptance&&<p className="comment-body">{data.requirement.acceptance}</p>}</>:<p>No requirement linked.</p>}</section>
   {!inReview&&<section><h3>Submission and review history</h3>{data.reviews.length?<ol className="stack">{data.reviews.map(r=>{const own=r.approverUserId===null&&r.decisionNote==='Completed by the project manager'; return <li key={r.id}>

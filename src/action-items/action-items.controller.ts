@@ -1,3 +1,4 @@
+import { canReadProjectDocuments } from '../project-documents/project-document-access';
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Header, NotFoundException, Param, Patch, Post, Query, Req, StreamableFile, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
@@ -21,10 +22,54 @@ export class ActionItemsController {
     if (priority && !['LOW','MEDIUM','HIGH','URGENT'].includes(priority)) throw new BadRequestException('Invalid action item priority.');
     const rows = await this.prisma.actionItem.findMany({ where: { organisationId: org, productId, OR: [{ visibility: 'SHARED' }, { createdById: req.organisationMembership!.userId }], ...(status ? { status: status as any } : {}), ...(priority ? { priority: priority as any } : {}) }, include: { assignee: { select: { id: true, name: true, email: true } }, feedback: { select: { id: true, text: true } }, requirement: { select: { id: true, title: true } }, release: { select: { id: true, version: true } }, initiative: { select: { id: true, name: true } } }, orderBy: [{ createdAt: 'desc' }] }); const rank: Record<string, number> = { URGENT: 4, HIGH: 3, MEDIUM: 2, LOW: 1 }; return rows.sort((a, b) => rank[b.priority] - rank[a.priority] || (a.dueAt?.getTime() ?? Number.MAX_SAFE_INTEGER) - (b.dueAt?.getTime() ?? Number.MAX_SAFE_INTEGER));
   }
+  @Get('products/:productId/analyst-tasks')
+  @Header('Cache-Control', 'private, no-store')
+  async analystTasks(@Req() req: AuthenticatedRequest, @Param('productId') productId: string) {
+    const { organisationId, userId, businessRole } = req.organisationMembership!;
+    if (businessRole !== 'BUSINESS_ANALYST') throw new ForbiddenException('This summary is for the project’s business analysts.');
+    return this.prisma.$transaction(async tx => {
+      const project = await tx.product.findFirst({
+        where: { id: productId, organisationId, archivedAt: null },
+        select: { projectManagerId: true, leadAnalystId: true, assistantAnalystId: true },
+      });
+      if (!project || !canReadProjectDocuments(businessRole, userId, project)) throw new NotFoundException('Project not available for analyst oversight.');
+      const scope = { organisationId, productId };
+      const [tasks, pending, assignments] = await Promise.all([
+        tx.actionItem.findMany({ where: { ...scope, visibility: 'SHARED' }, orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+          select: { id: true, title: true, status: true, assigneeId: true, assigneeLabel: true, dueAt: true,
+            assignee: { select: { name: true, email: true } },
+            requirement: { select: { id: true, title: true, organisationId: true, productId: true } },
+            dependsOnTask: { select: { id: true, title: true, organisationId: true, productId: true, visibility: true } } },
+        }),
+        tx.approvalRequest.findMany({ where: { ...scope, targetType: 'TASK_COMPLETION', status: 'PENDING' }, select: { targetId: true, requesterUserId: true } }),
+        tx.$queryRaw<{id:string;assignedAt:Date}[]>`
+          SELECT task.id, assignment."createdAt" AS "assignedAt" FROM "ActionItem" AS task
+          JOIN LATERAL (
+            SELECT audit."createdAt" FROM "AuditLog" AS audit
+            WHERE audit."organisationId" = task."organisationId" AND audit."entityType" = 'ActionItem' AND audit."entityId" = task.id
+              AND audit.action IN ('CREATED','UPDATED','WORKBOOK_CREATED','WORKBOOK_UPDATED')
+              AND audit."after"->>'assigneeId' = task."assigneeId"
+              AND audit."before"->>'assigneeId' IS DISTINCT FROM task."assigneeId"
+            ORDER BY audit."createdAt" DESC, audit.id DESC LIMIT 1
+          ) AS assignment ON TRUE
+          WHERE task."organisationId" = ${organisationId} AND task."productId" = ${productId} AND task.visibility = 'SHARED' AND task."assigneeId" IS NOT NULL
+        `,
+      ]);
+      const awaiting = new Map(pending.map(review => [review.targetId, review.requesterUserId]));
+      const assignedAt = new Map(assignments.map(row => [row.id, row.assignedAt]));
+      return tasks.map(({ requirement, dependsOnTask, assignee, assigneeLabel, assigneeId, ...task }) => ({
+        ...task, status: task.status !== 'DONE' && assigneeId && awaiting.get(task.id) === assigneeId ? 'IN_REVIEW' : task.status,
+        assignedAt: assignedAt.get(task.id) ?? null, assignee: assignee?.name || assignee?.email || assigneeLabel || null,
+        requirement: requirement?.organisationId === organisationId && requirement.productId === productId ? { id: requirement.id, title: requirement.title } : null,
+        dependency: dependsOnTask?.organisationId === organisationId && dependsOnTask.productId === productId && dependsOnTask.visibility === 'SHARED' ? { id: dependsOnTask.id, title: dependsOnTask.title } : null,
+      }));
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
   @Post('products/:productId/action-items/bulk-update')
   async bulkUpdate(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Body() body: unknown) {
     assertCanWrite(req);
-    const { organisationId: org, userId } = req.organisationMembership!;
+    const { organisationId: org, userId, businessRole } = req.organisationMembership!;
     const ids = (body as any)?.ids; const status = (body as any)?.status;
     if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100 || ids.some((id: unknown) => typeof id !== 'string') || new Set(ids).size !== ids.length) throw new BadRequestException('Provide 1–100 unique action item IDs.');
     if (!['TODO','IN_PROGRESS','BLOCKED','DONE'].includes(status)) throw new BadRequestException('Invalid action item status.');
@@ -35,6 +80,7 @@ export class ActionItemsController {
       if (rows.length !== ids.length) throw new BadRequestException('Every action item must belong to this product and organisation.');
       if (status !== 'DONE' && rows.some(row => row.visibility === 'SHARED' && row.status === 'DONE')) throw new BadRequestException('Completed project tasks cannot be reopened.');
       if (rows.some(row => row.visibility === 'SHARED')) {
+        if (businessRole === 'BUSINESS_ANALYST') throw new ForbiddenException('The project manager controls shared task changes.');
         const project = await tx.product.findFirst({ where: { id: productId, organisationId: org }, select: { projectManagerId: true } });
         if (project?.projectManagerId) {
           if (project.projectManagerId !== userId) throw new ForbiddenException('Only the assigned project manager can bulk-update shared project tasks.');
@@ -54,8 +100,9 @@ export class ActionItemsController {
   @Post('products/:productId/action-items')
   async create(@Req() req: AuthenticatedRequest, @Param('productId') productId: string, @Body() body: unknown) {
     assertCanWrite(req);
-    const { organisationId: org, userId } = req.organisationMembership!;
+    const { organisationId: org, userId, businessRole } = req.organisationMembership!;
     const d = parse(createActionItemSchema, body);
+    if (businessRole==='BUSINESS_ANALYST' && d.visibility==='SHARED' && (d.assigneeId || d.assigneeLabel || (d.status && d.status!=='TODO'))) throw new ForbiddenException('Business analysts can propose an unassigned task; the project lead assigns and manages it.');
     this.assertTaskDates(d); this.assertVisibility(d, userId);
     return this.prisma.$transaction(async tx => {
       await lockProductForMutation(tx, org, productId);
@@ -155,12 +202,13 @@ export class ActionItemsController {
   @Header('Cache-Control', 'private, no-store')
   async managerDetail(@Req() req: AuthenticatedRequest, @Param('actionItemId') id: string) {
     const { organisationId, userId, businessRole } = req.organisationMembership!;
-    if (businessRole !== 'PROJECT_MANAGER') throw new ForbiddenException('Only the assigned project manager can view task review details.');
+    if (!['PROJECT_MANAGER','BUSINESS_ANALYST'].includes(businessRole || '')) throw new ForbiddenException('Task review details are restricted to the project manager and business analysts.');
     return this.prisma.$transaction(async tx => {
       const task = await tx.actionItem.findFirst({
-        where: { id, organisationId, visibility: 'SHARED', product: { organisationId, archivedAt: null, projectManagerId: userId } },
+        where: { id, organisationId, visibility: 'SHARED', product: { organisationId, archivedAt: null, ...(businessRole === 'PROJECT_MANAGER' ? { projectManagerId: userId } : { OR: [{ leadAnalystId: null }, { leadAnalystId: userId }, { assistantAnalystId: userId }] }) } },
         select: { title: true, status: true, description: true, productId: true, assigneeId: true, assigneeLabel: true,
           assignee: { select: { name: true, email: true } },
+          feedback: { select: { id:true, text:true, organisationId:true, productId:true } },
           requirement: { select: { title: true, problem: true, userStory: true, acceptance: true, organisationId: true, productId: true } } },
       });
       if (!task) throw new NotFoundException('Project task not found.');
@@ -178,6 +226,7 @@ export class ActionItemsController {
       const versions = numberTaskReviews(reviews);
       const reqt = task.requirement;
       return { title:task.title, productId:task.productId, status:task.status, description:task.description,
+        source: task.feedback?.organisationId===organisationId && task.feedback.productId===task.productId ? {id:task.feedback.id,text:task.feedback.text} : null,
         assignee:task.assignee?.name || task.assignee?.email || task.assigneeLabel || null, assignedAt:assignment?.createdAt ?? null,
         taskVersion:versions.current, reviews:reviews.map(review => ({ ...review, version:versions.byReviewId.get(review.id)! })).reverse(), comments,
         requirement:reqt?.organisationId===organisationId && reqt.productId===task.productId
@@ -206,6 +255,10 @@ export class ActionItemsController {
       if (!before) throw new NotFoundException('Action item not found.');
       if (before.visibility === 'SHARED' && before.status === 'DONE' && d.status && d.status !== 'DONE') throw new ForbiddenException('Completed project tasks cannot be reopened.');
       if (before.visibility === 'SHARED' && before.status === 'DONE' && d.assigneeId !== undefined && d.assigneeId !== before.assigneeId) throw new ForbiddenException('Completed project tasks cannot be reassigned.');
+      if (businessRole==='BUSINESS_ANALYST' && (before.visibility==='SHARED' || d.visibility==='SHARED')
+        && !(before.visibility==='SHARED' && before.assigneeId===userId && Object.keys(d).length===1 && d.status==='IN_PROGRESS')) {
+        throw new ForbiddenException('The project manager controls shared task changes. Open work assigned to you from My Work.');
+      }
       const project = await tx.product.findFirst({ where: { id: before.productId, organisationId: org }, select: { projectManagerId: true } });
       if (project?.projectManagerId && (before.visibility === 'SHARED' || d.visibility === 'SHARED')) {
         const pending = await tx.approvalRequest.findFirst({ where: { organisationId: org, productId: before.productId, targetType: 'TASK_COMPLETION', targetId: id, status: 'PENDING' }, select: { id: true } });
@@ -288,7 +341,7 @@ export class ActionItemsController {
   @Delete('action-items/:actionItemId')
   async remove(@Req() req: AuthenticatedRequest, @Param('actionItemId') id: string) {
     assertCanWrite(req);
-    const { organisationId: org, userId } = req.organisationMembership!;
+    const { organisationId: org, userId, businessRole } = req.organisationMembership!;
     const where = { id, organisationId: org, OR: [{ visibility: 'SHARED' as const }, { createdById: userId }] };
     const located = await this.prisma.actionItem.findFirst({ where, select: { productId: true } });
     if (!located) throw new NotFoundException('Action item not found.');
@@ -297,6 +350,7 @@ export class ActionItemsController {
       const before = await tx.actionItem.findFirst({ where });
       if (!before) throw new NotFoundException('Action item not found.');
       if (before.visibility === 'SHARED') {
+        if (businessRole==='BUSINESS_ANALYST') throw new ForbiddenException('Only the project manager may delete shared project tasks.');
         const project = await tx.product.findFirst({ where: { id: before.productId, organisationId: org }, select: { projectManagerId: true } });
         if (project?.projectManagerId) {
           if (project.projectManagerId !== userId) throw new ForbiddenException('Only the project manager may delete shared project tasks.');

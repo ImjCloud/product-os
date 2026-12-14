@@ -17,6 +17,7 @@ export const createFeedbackSchema = z.object({
   sourceUrl: z.string().url().max(2000).refine(value => /^https?:\/\//i.test(value), 'Use an HTTP or HTTPS source URL.').optional(),
 });
 export const updateFeedbackSchema = z.object({
+  text: z.string().trim().min(3).max(10000).optional(),
   status: z.enum(['OPEN', 'IN_PROGRESS', 'DONE']).optional(),
   owner: z.string().trim().max(160).nullable().optional(),
   severity: z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']).optional(),

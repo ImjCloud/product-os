@@ -4,7 +4,7 @@ import { createRequirementSchema } from '../requirements/requirements.schemas';
 import { createActionItemSchema } from '../action-items/action-items.schemas';
 import { ParsedWorkbook, WorkbookIssue, WorkbookRow } from './workbook-file';
 
-export type WorkbookScope = { organisationId: string; productId: string; userId: string };
+export type WorkbookScope = { organisationId: string; productId: string; userId: string; businessRole?: string | null };
 export type WorkbookSnapshot = {
   requirements: Requirement[];
   actionItems: ActionItem[];

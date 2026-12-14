@@ -9,6 +9,10 @@ describe('Products & Feedback schemas', () => {
   it.each(['https://example.test/feedback', 'http://example.test/feedback'])('accepts web source URL %s', sourceUrl => {
     expect(createFeedbackSchema.safeParse({ text: 'A source signal', sourceUrl }).success).toBe(true);
   });
+  it('accepts corrected client request wording without changing delivery links', () => {
+    expect(updateFeedbackSchema.parse({ text: '  Confirm the agreed handoff date.  ' })).toEqual({ text: 'Confirm the agreed handoff date.' });
+    expect(updateFeedbackSchema.safeParse({ text: ' ' }).success).toBe(false);
+  });
   it('rejects empty updates', () => expect(updateFeedbackSchema.safeParse({}).success).toBe(false));
   it('rejects unknown update fields', () => expect(updateFeedbackSchema.safeParse({ status: 'DONE', organisationId: 'x' }).success).toBe(false));
   it('accepts a trimmed requirement link or explicit unlink', () => {

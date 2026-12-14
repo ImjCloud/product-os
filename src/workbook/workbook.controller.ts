@@ -151,7 +151,7 @@ export class WorkbookController {
   }
 
   private scope(req: AuthenticatedRequest, productId: string): WorkbookScope {
-    return { organisationId: req.organisationMembership!.organisationId, userId: req.organisationMembership!.userId, productId };
+    return { organisationId: req.organisationMembership!.organisationId, userId: req.organisationMembership!.userId, businessRole: req.organisationMembership!.businessRole, productId };
   }
   private async product(db: Db, scope: WorkbookScope) {
     const product = await db.product.findFirst({ where: { id: scope.productId, organisationId: scope.organisationId, archivedAt: null }, select: { id: true } });
@@ -203,6 +203,11 @@ export class WorkbookController {
   private async validateTaskLinks(db: Db, scope: WorkbookScope, plan: WorkbookPlan, snapshot: WorkbookSnapshot) {
     const changedShared = plan.actionPoints.filter(entry => entry.operation !== 'unchanged'
       && (entry.data.visibility === 'SHARED' || entry.before?.visibility === 'SHARED'));
+    if (scope.businessRole==='BUSINESS_ANALYST') for (const entry of changedShared) {
+      if (entry.before?.visibility==='SHARED' || entry.data.assigneeId || entry.data.assigneeLabel || entry.data.status!=='TODO') {
+        plan.issues.push({ sheet: entry.row.sheet, row: entry.row.row, column: 'Status', message: 'Business analysts can propose unassigned tasks. The project manager controls assignment and delivery status.' });
+      }
+    }
     if (changedShared.length) {
       const project = await db.product.findFirst({
         where: { id: scope.productId, organisationId: scope.organisationId }, select: { projectManagerId: true },

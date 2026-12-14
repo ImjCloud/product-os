@@ -50,6 +50,7 @@ export default function FeedbackPanel({ productId, organisationId, token, rows, 
       {detail.sourceUrl && /^https?:\/\//i.test(detail.sourceUrl) && <a href={detail.sourceUrl} target="_blank" rel="noopener noreferrer">Open original source</a>}
       {detail.requirement ? <div className="feedback-connection"><h4>Connected delivery</h4><button className="secondary" onClick={() => onOpenRequirement(detail.requirement!.id)}>{detail.requirement.title} →</button>{detail.requirement.release && <button className="text-button" onClick={() => onOpenRelease(detail.requirement!.release!.id)}>View release {detail.requirement.release.version} →</button>}</div> : <p className="muted small-text">Connect this request to the requirement that will address it.</p>}
       {canWrite && <>
+        <button type="button" className="secondary" onClick={()=>onEdit(detail)}>Edit client request</button>
         <form className="requirement-release-plan" onSubmit={async event => { event.preventDefault(); await save(`/feedback/${detail.id}`, 'PATCH', { requirementId: choice || null }); }}>
           <label>Linked requirement<select aria-label="Linked requirement" value={choice} onChange={event => setChoice(event.target.value)} disabled={busy}><option value="">Not linked</option>{requirements.map(requirement => <option key={requirement.id} value={requirement.id}>{requirement.title}</option>)}</select></label>
           <button className="secondary" disabled={busy || choice === (detail.requirementId || '')}>Save requirement link</button>
